@@ -20,6 +20,14 @@ from app import signin  # noqa: E402
 signin.REQUIRED = False  # test_security.py turns it on for itself
 
 
+@pytest.fixture(autouse=True)
+def _notes_stay_out_of_real_data(tmp_path, monkeypatch):
+    """Handoff notes (auto-compress) and the AIs' work notes go to a throwaway folder, never backend/data."""
+    from app import coding_tools, commands
+    monkeypatch.setattr(commands, "HANDOFF_DIR", tmp_path / "handoff_notes")
+    monkeypatch.setattr(coding_tools, "NOTES_DIR", tmp_path / "work_notes")
+
+
 @pytest.fixture(scope="session")
 def stack(tmp_path_factory):
     """Shared Canvas's real agent (offline mock model) and the real control server, once per run: the

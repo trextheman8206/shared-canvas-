@@ -15,6 +15,10 @@ CUDA runtime for TritMind (`TritMind/runtime/`), the prebuilt Android APK and na
 demo videos, and all personal data (`backend/data/`, `.env` files, account databases). Copy
 `control_mesh/.env.example` to `control_mesh/.env` and fill in your own values.
 
+**About the web UI:** `frontend/dist` is the current built interface (the one `start.bat` serves), plus small
+add-ons in `frontend/public/sc-extras.js`. `frontend/src` is an older React source snapshot. Rebuilding with
+`npm run build` replaces `dist` with that older UI, so keep `dist` unless you plan to rework the frontend.
+
 ```
 backend/                 FastAPI orchestrator
   app/main.py            HTTP endpoints + WebSocket hub wiring
