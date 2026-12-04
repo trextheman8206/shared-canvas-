@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared Canvas · Coder Self-Improvement</title>
+<style>
+  :root { color-scheme: dark; --bg: #0f1117; --card: #181c26; --border: #2a3040; --text: #e6e9f2; --muted: #9aa3b2; --accent: #6d5efc; --ok: #10b981; --bad: #ef4444; --warn: #f59e0b; }
+  body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); padding: 24px; line-height: 1.45; }
+  h1, h2 { margin: 0 0 12px; font-weight: 600; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 15px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; margin-bottom: 16px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 7px 12px; cursor: pointer; font-size: 13px; }
+  button.secondary { background: #262c3d; }
+  button.danger { background: var(--bad); }
+  button.ok { background: var(--ok); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  input, select { background: #10131b; color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .pill { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; background: #262c3d; }
+  .pill.deployed { background: rgba(16,185,129,.2); color: #6ee7b7; }
+  .pill.rejected { background: rgba(239,68,68,.2); color: #fca5a5; }
+  .pill.pending { background: rgba(245,158,11,.2); color: #fcd34d; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .err { color: #fca5a5; font-size: 12px; margin-top: 6px; white-space: pre-wrap; }
+  ul.topics { margin: 4px 0 0 16px; padding: 0; font-size: 12px; }
+</style>
+</head>
+<body>
+  <div class="row" style="justify-content:space-between;margin-bottom:16px">
+    <div>
+      <h1>Coder Self-Improvement Loop</h1>
+      <div class="muted" id="sub">Loading...</div>
+    </div>
+    <div class="row">
+      <label class="row"><input type="checkbox" id="enabled"> Enabled</label>
+      <label class="row">Target agent <select id="agent"></select></label>
+      <button class="secondary" onclick="refresh()">Refresh</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Status &amp; Controls</h2>
+      <div id="status-box" class="muted"></div>
+      <div id="err-box" class="err"></div>
+      <div class="row" style="margin-top:12px">
+        <button onclick="runPhase('seed')">Run Seed</button>
+        <button onclick="runPhase('discover')">Run Discover</button>
+        <button onclick="runPhase('youtube')">Fetch YouTube</button>
+        <button onclick="runPhase('synthetic')">Run Synthetic</button>
+        <button onclick="runPhase('cycle', {force:true})">Run Cycle Now</button>
+        <button class="danger" onclick="rollback()">Rollback Active</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Verified Counts &amp; Gaps</h2>
+      <div id="counts-box"></div>
+      <div id="gaps-box" class="muted" style="margin-top:8px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Credentials (DPAPI)</h2>
+      <div id="creds-status" class="muted" style="margin-bottom:8px"></div>
+      <div class="row" style="flex-direction:column;align-items:stretch">
+        <input id="gh" type="password" placeholder="GitHub Token (optional)">
+        <input id="kuser" type="text" placeholder="Kaggle Username (optional)">
+        <input id="kkey" type="password" placeholder="Kaggle Key (optional)">
+        <input id="hf" type="password" placeholder="Hugging Face Token (optional)">
+        <button onclick="saveCreds()">Save Credentials</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h2>Model Versions</h2>
+    <table>
+      <thead><tr><th>Version</th><th>Status</th><th>Bench</th><th>Eval Losses</th><th>Reason</th></tr></thead>
+      <tbody id="versions-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card" style="margin-bottom:16px">
+    <h2>YouTube Topic Review</h2>
+    <table>
+      <thead><tr><th>Video</th><th>Category</th><th>Topics</th><th>Status</th><th>Action</th></tr></thead>
+      <tbody id="yt-body"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Discovery Candidates</h2>
+    <table>
+      <thead><tr><th>Source</th><th>ID</th><th>License</th><th>Score</th><th>Status</th></tr></thead>
+      <tbody id="cand-body"></tbody>
+    </table>
+  </div>
+
+<script>
+const $ = id => document.getElementById(id);
+async function api(url, opts) {
+  const r = await fetch(url, {headers: {'Content-Type': 'application/json'}, ...opts});
+  if (!r.ok) throw new Error(await r.text());
+  return r.json();
+}
+function fmtLoss(map) {
+  if (!map) return '-';
+  return Object.entries(map).map(([k, v]) => `${k}: ${Number(v).toFixed(3)}`).join(', ');
+}
+async function refresh() {
+  const s = await api('/api/improve/status');
+  $('enabled').checked = !!s.enabled;
+  const sel = $('agent');
+  sel.innerHTML = '<option value="">(active agent)</option>' + (s.agents || []).map(a =>
+    `<option value="${a.id}" ${s.settings.target_agent === a.id ? 'selected' : ''}>${a.name}</option>`).join('');
+  const activeVer = (s.active || {}).version || 'none';
+  $('sub').textContent = `Active: ${activeVer} (${(s.active || {}).gguf || 'base'}) · Untrained verified: ${s.untrained_count}`;
+  $('status-box').textContent = `Phase: ${s.state.running_phase || 'idle'} · Seeded: ${s.state.seeded} · sec/ex: ${s.state.seconds_per_example ?? 'n/a'} · Window: ${(s.settings.window || []).join(':00–')}:00`;
+  $('err-box').textContent = s.state.last_error || '';
+  $('creds-status').textContent = `Configured: GitHub=${s.creds.github} · Kaggle=${s.creds.kaggle} · HF=${s.creds.hf}`;
+  $('counts-box').innerHTML = Object.entries(s.verified_counts || {}).map(([k, v]) => `<span class="pill" style="margin:2px">${k}: ${v}</span>`).join('');
+  $('gaps-box').textContent = 'Gaps: ' + ((s.gaps || []).join(', ') || 'none');
+
+  const vRows = Object.values(s.versions || {}).sort((a, b) => (b.created_at || 0) - (a.created_at || 0));
+  $('versions-body').innerHTML = vRows.map(v => `<tr>
+    <td><strong>${v.version}</strong></td>
+    <td><span class="pill ${v.status}">${v.status}</span></td>
+    <td>${v.bench_pass ?? '-'} / ${v.bench_total ?? '-'}</td>
+    <td class="muted">${fmtLoss(v.eval_losses)}</td>
+    <td class="muted">${v.reason || ''}</td>
+  </tr>`).join('') || '<tr><td colspan="5" class="muted">No versions yet.</td></tr>';
+
+  $('yt-body').innerHTML = (s.youtube || []).map((y, idx) => `<tr>
+    <td><a href="${y.url}" target="_blank" rel="noreferrer">${y.title}</a><div class="muted">${y.channel || ''}</div></td>
+    <td>${y.category}</td>
+    <td><ul class="topics">${(y.topics || []).map(t => `<li>${t}</li>`).join('')}</ul></td>
+    <td><span class="pill ${y.status}">${y.status}</span></td>
+    <td>${y.status === 'pending' ? `<button class="ok" onclick="reviewYt(${idx}, true)">Approve</button> <button class="danger" onclick="reviewYt(${idx}, false)">Reject</button>` : ''}</td>
+  </tr>`).join('') || '<tr><td colspan="5" class="muted">No YouTube videos queued.</td></tr>';
+
+  $('cand-body').innerHTML = (s.candidates || []).slice(0, 50).map(c => `<tr>
+    <td>${c.source}${c.via ? ' (' + c.via + ')' : ''}</td>
+    <td>${c.id}</td>
+    <td>${c.license}</td>
+    <td>${c.score}</td>
+    <td><span class="pill">${c.status}</span></td>
+  </tr>`).join('') || '<tr><td colspan="5" class="muted">No candidates yet.</td></tr>';
+}
+$('enabled').onchange = () => api('/api/improve/settings', {method: 'POST', body: JSON.stringify({enabled: $('enabled').checked})}).then(refresh);
+$('agent').onchange = () => api('/api/improve/settings', {method: 'POST', body: JSON.stringify({target_agent: $('agent').value || null})}).then(refresh);
+async function runPhase(phase, extra = {}) {
+  try { await api('/api/improve/run', {method: 'POST', body: JSON.stringify({phase, ...extra})}); refresh(); }
+  catch (e) { alert(e.message); }
+}
+async function reviewYt(idx, approve) {
+  await api(`/api/improve/youtube/${idx}`, {method: 'POST', body: JSON.stringify({approve})});
+  refresh();
+}
+async function rollback() {
+  if (!confirm('Roll back to the previous coder version?')) return;
+  try { await api('/api/improve/rollback', {method: 'POST'}); refresh(); }
+  catch (e) { alert(e.message); }
+}
+async function saveCreds() {
+  await api('/api/improve/creds', {method: 'POST', body: JSON.stringify({
+    github_token: $('gh').value || null, kaggle_username: $('kuser').value || null,
+    kaggle_key: $('kkey').value || null, hf_token: $('hf').value || null,
+  })});
+  $('gh').value = $('kkey').value = $('hf').value = '';
+  refresh();
+}
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

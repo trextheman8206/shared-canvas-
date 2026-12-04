@@ -1,0 +1,26 @@
+# Core (TritMind itself only needs the standard library + numpy)
+numpy
+
+# Local brain on a GPU (Colab / your own NVIDIA GPU)
+torch
+transformers
+accelerate
+bitsandbytes
+pillow
+
+# Learning from videos
+youtube-transcript-api
+yt-dlp
+opencv-python-headless
+# faster-whisper   # optional, faster speech-to-text for videos without captions
+
+# Claude brain (optional)
+anthropic
+
+# Notebook UI / web search (optional)
+ipywidgets
+ddgs
+matplotlib
+
+# Tests
+pytest

@@ -1,0 +1,4 @@
+﻿{"name": "sorrel-27b", "vocab_size": 128000, "d_model": 5376, "n_layers": 62, "n_heads": 42, "n_kv_heads": 14, "d_ff": 21504,
+ "max_seq_len": 8192, "n_emotions": 7,
+ "plan": {"purpose": "scaling target only (needs multi-GPU FSDP/DeepSpeed; not trainable on one Colab GPU)",
+          "train_tokens": 540000000000, "precision": "bf16 + FSDP full sharding", "context": 8192}}

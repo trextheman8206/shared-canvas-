@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tritmind"
+version = "1.0.0"
+description = "An AI built from scratch with ternary (-1/0/+1) emotions: codes, thinks, sees, learns from its bugs and from videos."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["numpy"]
+
+[project.optional-dependencies]
+local = ["torch", "transformers", "accelerate", "bitsandbytes", "pillow"]
+video = ["youtube-transcript-api", "yt-dlp", "opencv-python-headless", "pillow"]
+claude = ["anthropic", "pillow"]
+ui = ["ipywidgets", "matplotlib"]
+search = ["ddgs"]
+all = ["tritmind[local,video,claude,ui,search]"]
+test = ["pytest"]
+
+[tool.setuptools]
+packages = ["tritmind", "tritmind.brains"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

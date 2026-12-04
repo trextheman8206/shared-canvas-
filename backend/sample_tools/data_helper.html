@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cw-icon" content="🔎">
+<meta name="description" content="Paste anything: it says what it is in plain words and shows the useful versions (decoded, prettier, as a date, as a colour…), each one click to copy. Everything stays on this page.">
+<title>Data Helper</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2330;--muted:#6b7385;--line:#d9dce3;--accent:#6d5efc;--good:#0f9960}
+@media (prefers-color-scheme:dark){:root{--bg:#14161b;--card:#1f232b;--ink:#e7e9ee;--muted:#8e95a5;--line:#323744}}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column}
+header{padding:14px 16px 6px}h1{font-size:18px;margin:0}header p{margin:2px 0 0;color:var(--muted);font-size:13px}
+textarea{margin:8px 16px;min-height:120px;border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card);color:var(--ink);font:13px/1.5 ui-monospace,Consolas,monospace;resize:vertical}
+textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.bar{display:flex;gap:6px;flex-wrap:wrap;padding:0 16px 8px}
+button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:999px;padding:4px 10px;cursor:pointer}
+button:hover{border-color:var(--accent)}
+#what{margin:4px 16px 8px;padding:10px 12px;border-radius:12px;background:color-mix(in srgb,var(--accent) 10%,var(--card));font-size:13px}
+#out{flex:1;overflow:auto;padding:0 16px 16px;display:grid;gap:8px;align-content:start}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.card .head{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px}
+.card b{font-size:13px}.card pre{margin:0;white-space:pre-wrap;word-break:break-all;font:12px/1.45 ui-monospace,Consolas,monospace;max-height:260px;overflow:auto}
+.swatch{display:inline-block;width:18px;height:18px;border-radius:5px;vertical-align:middle;border:1px solid var(--line);margin-right:6px}
+.copied{color:var(--good)}
+</style>
+</head>
+<body>
+<header><h1>🔎 Data Helper</h1><p>Paste anything below. It works out what it is and shows the useful versions. Nothing leaves this page.</p></header>
+<textarea id="input" placeholder="Paste text, a link, a code, a token, a number, a colour…" aria-label="What to look at" spellcheck="false"></textarea>
+<div class="bar" aria-label="Make something">
+  <button data-make="uuid">New random ID</button><button data-make="password">Strong password</button><button data-make="now">Today's date and time</button>
+  <button data-make="clear">Clear</button>
+</div>
+<div id="what" role="status">Paste something to start.</div>
+<div id="out" aria-live="polite"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+
+// -- the conversions: each is (title, function) -> text, or throws when it doesn't apply ------------------------
+const b64decode = (s) => { const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/").replace(/\s+/g, "") + "===".slice((s.length + 3) % 4)); return new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); };
+const b64encode = (s) => btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+const hexdecode = (s) => new TextDecoder("utf-8", { fatal: true }).decode(Uint8Array.from(s.replace(/\s+|0x/gi, "").match(/../g).map((h) => parseInt(h, 16))));
+async function digest(algo, s) { const d = await crypto.subtle.digest(algo, new TextEncoder().encode(s)); return [...new Uint8Array(d)].map((b) => b.toString(16).padStart(2, "0")).join(""); }
+function dateFromNumber(n) {
+  const ms = n > 1e14 ? n / 1000 : n > 1e11 ? n : n * 1000;  // microseconds, milliseconds or seconds
+  const d = new Date(ms);
+  if (isNaN(d) || d.getFullYear() < 1971 || d.getFullYear() > 2200) throw 0;
+  return `${d.toLocaleString(undefined, { dateStyle: "full", timeStyle: "long" })}\n${d.toISOString()} (world time)`;
+}
+function color(s) {
+  const c = document.createElement("canvas").getContext("2d");
+  c.fillStyle = "#000"; c.fillStyle = s; const hex = c.fillStyle;
+  if (hex === "#000000" && !/^(#0{3,8}|black|rgba?\(\s*0\s*,\s*0\s*,\s*0)/i.test(s.trim())) throw 0;
+  const v = parseInt(hex.slice(1), 16), r = v >> 16, g = (v >> 8) & 255, b = v & 255;
+  const max = Math.max(r, g, b) / 255, min = Math.min(r, g, b) / 255, l = (max + min) / 2, dlt = max - min;
+  const sat = dlt ? dlt / (1 - Math.abs(2 * l - 1)) : 0;
+  let h = 0; if (dlt) { const [R, G, B] = [r / 255, g / 255, b / 255]; h = max === R ? ((G - B) / dlt) % 6 : max === G ? (B - R) / dlt + 2 : (R - G) / dlt + 4; h = Math.round(h * 60 + 360) % 360; }
+  return { hex, text: `${hex}\nrgb(${r}, ${g}, ${b})\nhsl(${h}, ${Math.round(sat * 100)}%, ${Math.round(l * 100)}%)` };
+}
+function jwt(s) {
+  const [h, p] = s.split(".");
+  const head = JSON.parse(b64decode(h)), body = JSON.parse(b64decode(p));
+  const when = (k) => body[k] ? `\n${k === "exp" ? "Expires" : k === "iat" ? "Made" : "Valid from"}: ${new Date(body[k] * 1000).toLocaleString()}` : "";
+  return `Header:\n${JSON.stringify(head, null, 2)}\n\nWhat it says:\n${JSON.stringify(body, null, 2)}${when("iat")}${when("nbf")}${when("exp")}`;
+}
+
+async function look(raw) {
+  const s = raw.trim();
+  const out = [], says = [];
+  const add = (title, text, extra) => out.push({ title, text, extra });
+  const tryIt = (fn) => { try { return fn(); } catch { return null; } };
+  if (!s) return { says: "Paste something to start.", out };
+  // what it is
+  if (/^[\w-]+\.[\w-]+\.[\w-]*$/.test(s) && tryIt(() => jwt(s))) { says.push("This is a login token (a JWT). Here's what's inside it. Treat it like a password: don't share it."); add("What the token says", jwt(s)); }
+  if (/^https?:\/\//i.test(s)) {
+    const u = tryIt(() => new URL(s));
+    if (u) { says.push("This is a web link."); add("The link, taken apart", `Site: ${u.hostname}\nPage: ${decodeURIComponent(u.pathname)}${[...u.searchParams].length ? "\nExtras:\n" + [...u.searchParams].map(([k, v]) => `  ${k} = ${v}`).join("\n") : ""}`);
+      const clean = new URL(u); [...clean.searchParams.keys()].filter((k) => /^(utm_|fbclid|gclid|si$|igsh|ref|mc_)/i.test(k)).forEach((k) => clean.searchParams.delete(k));
+      if (clean.href !== u.href) add("The link without trackers", clean.href); }
+  }
+  if (/^[\[{]/.test(s)) { const j = tryIt(() => JSON.parse(s)); if (j !== null) { says.push("This is JSON (data for programs)."); add("Easier to read", JSON.stringify(j, null, 2)); add("All on one line", JSON.stringify(j)); } }
+  if (/^-?\d{9,16}(\.\d+)?$/.test(s)) { const d = tryIt(() => dateFromNumber(Number(s))); if (d) { says.push("This number looks like a date and time as computers store it."); add("As a date", d); } }
+  const c = tryIt(() => color(s)); if (c && s.length < 40) { says.push("This is a colour."); add("The colour in other forms", c.text, c.hex); }
+  if (/^[A-Za-z0-9+/_-]{8,}={0,2}$/.test(s.replace(/\s+/g, "")) && s.length % 4 !== 1) { const d = tryIt(() => b64decode(s)); if (d && /^[\x09\x0a\x0d\x20-\x7e -￿]*$/.test(d)) { says.push("This is base64 (text written in a scrambled-looking but standard way)."); add("Decoded", d); } }
+  if (/^(0x)?([0-9a-f]{2}\s?){4,}$/i.test(s)) { const d = tryIt(() => hexdecode(s)); if (d && /^[\x09\x0a\x0d\x20-\x7e]*$/.test(d)) { says.push("This is text written as hex numbers."); add("Decoded", d); } }
+  if (/%[0-9a-f]{2}/i.test(s)) { const d = tryIt(() => decodeURIComponent(s)); if (d && d !== s) { says.push("This has web-link codes in it (like %20 for a space)."); add("Decoded", d); } }
+  if (/&(#\d+|#x[0-9a-f]+|[a-z]+);/i.test(s)) { const t = document.createElement("textarea"); t.innerHTML = s; if (t.value !== s) { says.push("This has web-page codes in it (like &amp;amp;)."); add("Decoded", t.value); } }
+  if (/^[0-9a-f]{32}$/i.test(s)) says.push("This looks like an MD5 fingerprint (a hash). Hashes can't be turned back into what they came from.");
+  else if (/^[0-9a-f]{40}$/i.test(s)) says.push("This looks like a SHA-1 fingerprint (a hash). It can't be turned back.");
+  else if (/^[0-9a-f]{64}$/i.test(s)) says.push("This looks like a SHA-256 fingerprint (a hash). It can't be turned back.");
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s)) says.push("This is a unique ID (a UUID).");
+  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(s)) says.push(/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|127\.)/.test(s) ? "This is an address on a home or office network (private)." : "This is an internet address (IPv4).");
+  if (!says.length) says.push("This looks like ordinary text.");
+  // always handy
+  const words = s.split(/\s+/).filter(Boolean).length;
+  add("Counts", `${s.length.toLocaleString()} characters · ${words.toLocaleString()} words · ${s.split(/\n/).length} lines`);
+  add("UPPER CASE", s.toUpperCase()); add("lower case", s.toLowerCase());
+  add("Title Case", s.toLowerCase().replace(/\b\p{L}/gu, (m) => m.toUpperCase()));
+  add("As base64", tryIt(() => b64encode(s)) || "");
+  add("For a web link (encoded)", encodeURIComponent(s));
+  add("SHA-256 fingerprint", await digest("SHA-256", s));
+  return { says: says.join(" "), out };
+}
+
+// Tools run in a locked-down frame where the newer clipboard API may be refused, so the older way is the fallback.
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return; } catch { /* fall through */ }
+  const area = Object.assign(document.createElement("textarea"), { value: text });
+  area.style.cssText = "position:fixed;opacity:0"; document.body.append(area); area.select(); document.execCommand("copy"); area.remove();
+}
+
+function show({ says, out }) {
+  $("what").textContent = says;
+  $("out").replaceChildren(...out.filter((o) => o.text).map((o) => {
+    const card = el("div", "card"), head = el("div", "head"), title = el("b", "", o.title), copy = el("button", "", "Copy");
+    if (o.extra) { const sw = el("span", "swatch"); sw.style.background = o.extra; title.prepend(sw); }
+    copy.onclick = async () => { await copyText(o.text); copy.textContent = "Copied"; copy.classList.add("copied"); setTimeout(() => { copy.textContent = "Copy"; copy.classList.remove("copied"); }, 1500); };
+    head.append(title, copy); card.append(head, el("pre", "", o.text)); return card;
+  }));
+}
+let timer = null;
+$("input").oninput = () => { clearTimeout(timer); timer = setTimeout(async () => { show(await look($("input").value)); CW.set("input", $("input").value.slice(0, 20000)); }, 150); };
+const make = {
+  uuid: () => crypto.randomUUID(),
+  password: () => { const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*?-_"; const r = crypto.getRandomValues(new Uint32Array(20)); return [...r].map((v) => chars[v % chars.length]).join(""); },
+  now: () => `${new Date().toLocaleString(undefined, { dateStyle: "full", timeStyle: "long" })}\n${new Date().toISOString()}\n${Math.floor(Date.now() / 1000)} (seconds since 1970)`,
+  clear: () => "",
+};
+document.querySelectorAll("[data-make]").forEach((b) => { b.onclick = () => { $("input").value = make[b.dataset.make](); $("input").dispatchEvent(new Event("input")); $("input").focus(); }; });
+
+CW.ready({
+  name: "Data Helper",
+  description: "Paste-anything helper. Element \"input\" holds what's pasted. It recognises links, JSON, JWT login tokens, base64, hex, web-link and web-page codes, timestamps, colours, hashes, IDs and IP addresses, and shows decoded and converted versions.",
+  suggestions: ["What is this code?", "Make me a strong password"],
+  elements: { input: { type: "string" } },
+  actions: { look: { description: "Work out what some text is and return its useful versions. args: {text}", params: { text: "string" } },
+             make: { description: "Make a new random ID, strong password, or today's date. args: {what: uuid|password|now}", params: { what: "string" } } },
+}, { input: "" });
+CW.onAction("look", async ({ text }) => { $("input").value = String(text || ""); const r = await look($("input").value); show(r); return { what_it_is: r.says, versions: r.out.slice(0, 8).map((o) => ({ title: o.title, text: o.text.slice(0, 2000) })) }; });
+CW.onAction("make", ({ what }) => { const v = (make[what] || make.password)(); $("input").value = v; $("input").dispatchEvent(new Event("input")); return { made: v }; });
+CW.onApply(() => { if (document.activeElement !== $("input") && $("input").value !== (CW.state.input || "")) { $("input").value = CW.state.input || ""; look($("input").value).then(show); } });
+if (CW.state.input) { $("input").value = CW.state.input; look(CW.state.input).then(show); }
+</script>
+</body>
+</html>

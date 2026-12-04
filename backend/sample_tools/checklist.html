@@ -1,0 +1,200 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="✅">
+<meta name="description" content="A to-do list with priorities, due dates, filters and a progress bar.">
+<title>Checklist</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#6d5efc; --ai:#fff1bf;
+          --high:#e5484d; --normal:#6d5efc; --low:#30a46c; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1f232b; --ink:#e7e9ee; --muted:#8e95a5; --line:#323744; --ai:#4d3f12; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  .wrap { max-width: 720px; margin: 0 auto; padding: 18px 16px 40px; }
+  input, select, button { font: inherit; color: inherit; }
+  .title { width: 100%; font-size: 20px; font-weight: 700; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 4px 6px; margin-left: -6px; }
+  .title:hover { border-color: var(--line); } .title:focus { outline: 2px solid var(--accent); }
+  .progress { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; margin: 6px 0 14px; }
+  .track { flex: 1; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+  .fill { height: 100%; background: var(--accent); transition: width .4s; }
+  .add { display: flex; gap: 8px; margin-bottom: 10px; }
+  .add input { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+  .add input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 8px 14px; cursor: pointer; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 4px 0 10px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--muted); border-radius: 0; padding: 4px 10px; font-size: 12px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .toolbar select { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 3px 6px; font-size: 12px; }
+  .link { background: none; color: var(--muted); padding: 2px 4px; font-size: 12px; text-decoration: underline; margin-left: auto; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+  li { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; transition: background .8s; }
+  li.ai { background: var(--ai); transition: none; }
+  li.done .text { text-decoration: line-through; color: var(--muted); }
+  li input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); flex: none; cursor: pointer; }
+  .text { flex: 1; min-width: 0; border: 0; background: transparent; padding: 2px 0; }
+  .text:focus { outline: none; }
+  .prio { flex: none; border-radius: 999px; padding: 1px 8px; font-size: 11px; font-weight: 600; cursor: pointer; border: 1px solid currentColor; background: transparent; }
+  .prio.high { color: var(--high); } .prio.normal { color: var(--normal); } .prio.low { color: var(--low); }
+  .due { flex: none; font-size: 12px; background: transparent; border: 1px solid transparent; border-radius: 6px; color: var(--muted); width: 128px; }
+  .due:hover, .due:focus { border-color: var(--line); }
+  .due.late { color: var(--high); font-weight: 600; }
+  .x { flex: none; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; opacity: 0; }
+  li:hover .x, li:focus-within .x { opacity: 1; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 0; }
+  @media (max-width: 520px) { .due { width: 108px; } .prio { display: none; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <input class="title" id="title" data-key="title" aria-label="List title">
+  <div class="progress"><div class="track"><div class="fill" id="fill"></div></div><span id="count"></span></div>
+  <form class="add" id="addForm">
+    <input id="newItem" data-key="add" placeholder="Add an item — paste several lines to add many" aria-label="New item">
+    <button>Add</button>
+  </form>
+  <div class="toolbar">
+    <div class="seg" id="filter"><button data-f="all">All</button><button data-f="active">Active</button><button data-f="done">Done</button></div>
+    <select id="sort" aria-label="Sort"><option value="order">My order</option><option value="priority">Priority</option><option value="due">Due date</option><option value="text">A–Z</option></select>
+    <button class="link" id="clear">Clear completed</button>
+  </div>
+  <ul id="list"></ul>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const PRIOS = ["high", "normal", "low"];
+let filter = "all", rendering = false;
+
+const INITIAL = { "title": "My list" };
+
+const MANIFEST = {
+  name: "Checklist",
+  suggestions: ["Add milk, eggs and bread", "Clear completed"],
+  description: "A to-do list. Each item is its own element with id \"item:<slug>\" and value {text: string, done: boolean, " +
+    "priority: \"high\"|\"normal\"|\"low\", due: \"YYYY-MM-DD\" or \"\", order: number}. The element \"title\" is the list's " +
+    "name. To tick an item off, set done to true (send the full object). Prefer the actions for adding several items or sorting.",
+  elements: {
+    "item:*": { type: "object", properties: { text: "string", done: "boolean", priority: "high|normal|low", due: "YYYY-MM-DD", order: "number" } },
+    "title": { type: "string" },
+  },
+  actions: {
+    add_items: { description: "Add items. args: {items: [\"text\", ...], priority?: high|normal|low, due?: YYYY-MM-DD}", params: { items: "string[]", priority: "string", due: "string" } },
+    complete: { description: "Tick off the item whose text best matches. args: {item}", params: { item: "string" } },
+    clear_done: { description: "Delete every completed item", params: {} },
+    sort: { description: "Reorder the list. args: {by: priority|due|text}", params: { by: "string" } },
+  },
+  agent_tips: "Use add_items for several items at once. Use complete to tick something off by its text.",
+};
+
+const items = () => Object.entries(CW.state).filter(([id, v]) => id.startsWith("item:") && v && typeof v === "object");
+const slug = (t) => (t || "item").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 28) || "item";
+const today = () => new Date().toISOString().slice(0, 10);
+const nextOrder = () => Math.max(0, ...items().map(([, v]) => v.order || 0)) + 1;
+const SORTS = {
+  order: (a, b) => (a[1].order || 0) - (b[1].order || 0),
+  priority: (a, b) => PRIOS.indexOf(a[1].priority || "normal") - PRIOS.indexOf(b[1].priority || "normal") || SORTS.order(a, b),
+  due: (a, b) => (a[1].due || "9999") .localeCompare(b[1].due || "9999") || SORTS.order(a, b),
+  text: (a, b) => (a[1].text || "").localeCompare(b[1].text || ""),
+};
+
+function addItems(texts, extra = {}) {
+  const ids = [];
+  let order = nextOrder();
+  for (const raw of texts) {
+    const text = String(raw).replace(/^\s*[-*•\d.)\]]+\s*/, "").trim();
+    if (!text) continue;
+    let id = "item:" + slug(text);
+    while (CW.state[id]) id += "-" + Math.random().toString(36).slice(2, 5);
+    CW.set(id, { text, done: false, priority: PRIOS.includes(extra.priority) ? extra.priority : "normal", due: extra.due || "", order: order++ });
+    ids.push(id);
+  }
+  return ids;
+}
+
+function findItem(q) {
+  q = String(q || "").toLowerCase().trim();
+  const list = items();
+  return (list.find(([id, v]) => id === q || v.text.toLowerCase() === q)
+    || list.find(([, v]) => v.text.toLowerCase().includes(q))
+    || list.find(([, v]) => q.split(/\s+/).filter((w) => w.length > 2).some((w) => v.text.toLowerCase().includes(w))) || [])[0];
+}
+
+function render(flash = []) {
+  rendering = true;
+  const active = document.activeElement, key = active?.dataset?.key, caret = key ? [active.selectionStart, active.selectionEnd] : null;
+  const title = $("#title");
+  if (document.activeElement !== title) title.value = CW.state.title || "";
+  const all = items(), done = all.filter(([, v]) => v.done).length;
+  $("#fill").style.width = all.length ? `${(done / all.length) * 100}%` : "0";
+  $("#count").textContent = `${done} of ${all.length} done`;
+  document.querySelectorAll("#filter button").forEach((b) => b.classList.toggle("on", b.dataset.f === filter));
+  const shown = all.filter(([, v]) => filter === "all" || (filter === "done" ? v.done : !v.done)).sort(SORTS[$("#sort").value]);
+  const list = $("#list");
+  list.textContent = "";
+  for (const [id, v] of shown) {
+    const li = document.createElement("li");
+    li.className = (v.done ? "done" : "") + (flash.includes(id) ? " ai" : "");
+    const late = v.due && !v.done && v.due < today();
+    li.innerHTML = `<input type="checkbox" aria-label="Done"><input class="text" aria-label="Item text">
+      <button class="prio ${v.priority || "normal"}" title="Priority — click to change">${v.priority || "normal"}</button>
+      <input class="due ${late ? "late" : ""}" type="date" aria-label="Due date"><button class="x" title="Delete">×</button>`;
+    const [box, text, prio, due, del] = li.children;
+    box.checked = !!v.done; text.value = v.text || ""; text.dataset.key = id; due.value = v.due || "";
+    const save = (patch) => CW.set(id, { ...CW.state[id], ...patch });
+    box.onchange = () => { save({ done: box.checked }); render(); };
+    text.onfocus = () => { if (!rendering) CW.focus(id, true); };
+    text.onblur = () => { if (!rendering) CW.focus(id, false); };
+    text.oninput = () => save({ text: text.value });
+    text.onkeydown = (e) => { if (e.key === "Enter") text.blur(); };
+    prio.onclick = () => { save({ priority: PRIOS[(PRIOS.indexOf(v.priority || "normal") + 1) % 3] }); render(); };
+    due.onchange = () => { save({ due: due.value }); render(); };
+    del.onclick = () => { CW.set(id, null); render(); };
+    list.append(li);
+    if (flash.includes(id)) requestAnimationFrame(() => requestAnimationFrame(() => li.classList.remove("ai")));
+  }
+  if (!shown.length) list.innerHTML = `<div class="empty">${all.length ? "Nothing here with this filter." : "No items yet — add one above, or ask the agent."}</div>`;
+  if (key && key.startsWith("item:")) {
+    const t = list.querySelector(`[data-key="${CSS.escape(key)}"]`);
+    if (t) { t.focus(); try { t.setSelectionRange(...caret); } catch (_) {} }
+  }
+  rendering = false;
+}
+
+$("#addForm").onsubmit = (e) => { e.preventDefault(); const v = $("#newItem").value; if (v.trim()) { addItems(v.split(/\n|;/)); $("#newItem").value = ""; render(); } };
+$("#newItem").addEventListener("paste", (e) => {
+  const t = e.clipboardData.getData("text");
+  if (t.includes("\n")) { e.preventDefault(); addItems(t.split("\n")); render(); }
+});
+$("#title").onfocus = () => CW.focus("title", true);
+$("#title").onblur = () => CW.focus("title", false);
+$("#title").oninput = () => CW.set("title", $("#title").value);
+document.querySelectorAll("#filter button").forEach((b) => (b.onclick = () => { filter = b.dataset.f; render(); }));
+$("#sort").onchange = () => render();
+$("#clear").onclick = () => { items().filter(([, v]) => v.done).forEach(([id]) => CW.set(id, null)); render(); };
+
+CW.onApply((patch, source) => render(source === "ai" || source === "action" ? Object.keys(patch) : []));
+CW.onAction("add_items", ({ items: list, priority, due }) => {
+  const texts = Array.isArray(list) ? list : String(list || "").split(/\n|,|;/);
+  const ids = addItems(texts, { priority, due }); render(ids); return { added: ids.length, ids };
+});
+CW.onAction("complete", ({ item }) => {
+  const id = findItem(item);
+  if (!id) throw new Error(`no item matches "${item}"`);
+  CW.set(id, { ...CW.state[id], done: true }); render([id]); return { completed: CW.state[id].text };
+});
+CW.onAction("clear_done", () => {
+  const ids = items().filter(([, v]) => v.done).map(([id]) => id);
+  ids.forEach((id) => CW.set(id, null)); render(); return { deleted: ids.length };
+});
+CW.onAction("sort", ({ by }) => {
+  const key = SORTS[by] ? by : "priority";
+  items().sort(SORTS[key]).forEach(([id, v], i) => CW.set(id, { ...v, order: i + 1 }));
+  $("#sort").value = "order"; render(); return { sorted_by: key };
+});
+
+CW.ready(MANIFEST, INITIAL);
+render();
+</script>
+</body>
+</html>

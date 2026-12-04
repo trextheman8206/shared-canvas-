@@ -1,0 +1,600 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="🎨">
+<meta name="description" content="Sticky notes, shapes, arrows and freehand drawing for brainstorming.">
+<title>Whiteboard</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#6d5efc; --dot:#d4d8e0; --ai:#ffcf3f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1f232b; --ink:#e7e9ee; --muted:#8e95a5; --line:#323744; --dot:#2c313c; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
+  button, input, textarea { font: inherit; color: inherit; }
+  .bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--card); }
+  .tools { display: flex; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; }
+  .tools button { background: transparent; border: 0; padding: 5px 10px; cursor: pointer; color: var(--muted); font-size: 13px; }
+  .tools button.on { background: var(--accent); color: #fff; }
+  .swatches { display: flex; gap: 4px; }
+  .swatches button { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+  .swatches button.on { border-color: var(--ink); }
+  .act { background: transparent; border: 1px solid var(--line); border-radius: 9px; padding: 5px 10px; cursor: pointer; color: var(--muted); font-size: 13px; }
+  .act:disabled { opacity: .5; cursor: default; }
+  .hint { color: var(--muted); font-size: 12px; margin-left: auto; }
+  .stage { position: relative; flex: 1; min-height: 0; }
+  svg { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; user-select: none; }
+  svg.panning { cursor: grabbing !important; }
+  svg.pen, svg.shape { cursor: crosshair; } svg.sticky { cursor: copy; } svg.erase { cursor: not-allowed; }
+  .item { cursor: grab; } .item.dragging { cursor: grabbing; opacity: .85; }
+  .item.picked { outline: none; filter: drop-shadow(0 0 4px var(--accent)) drop-shadow(0 0 2px var(--accent)); }
+  .act[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .note { width: 100%; height: 100%; padding: 10px 12px; border-radius: 6px; font-size: 17px; line-height: 1.3; color: #1d2330;
+          box-shadow: 0 2px 6px rgba(0,0,0,.15); overflow: hidden; overflow-wrap: anywhere; white-space: pre-wrap; transition: box-shadow .8s; }
+  .note.ai { box-shadow: 0 0 0 4px var(--ai), 0 2px 6px rgba(0,0,0,.15); transition: none; }
+  .grip { display: none; cursor: nwse-resize; }
+  svg.select .grip, svg.sticky .grip { display: inline; }
+  .label { font-size: 15px; fill: var(--ink); text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+  #note-edit { position: absolute; z-index: 2; }
+  #editor { display: block; width: 100%; border: 2px solid var(--accent); border-radius: 6px; padding: 8px 10px; resize: none; font-size: 15px; line-height: 1.3; }
+  .note-actions { display: flex; gap: 4px; margin-top: 4px; }
+  .note-actions button { background: var(--card); color: var(--ink); }
+  .note-actions #save-note { background: var(--accent); color: white; border-color: var(--accent); }
+  .empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <div class="tools" id="tools">
+    <button data-tool="select" title="Move things (V)">↖ Move</button>
+    <button data-tool="sticky" title="Click to add a sticky note (S)">🗒 Sticky</button>
+    <button data-tool="rect" title="Drag to draw a box (R)">▭ Box</button>
+    <button data-tool="ellipse" title="Drag to draw an ellipse (O)">◯ Ellipse</button>
+    <button data-tool="diamond" title="Drag to draw a diamond, for yes/no questions in a flowchart (D)">◇ Diamond</button>
+    <button data-tool="arrow" title="Drag between two things to connect them (A)">→ Arrow</button>
+    <button data-tool="pen" title="Draw freehand (P)">✎ Pen</button>
+    <button data-tool="erase" title="Click something to delete it (E)">⌫ Erase</button>
+  </div>
+  <div class="swatches" id="swatches"></div>
+  <button class="act" id="undo" title="Undo (Ctrl+Z)" aria-keyshortcuts="Control+Z">Undo</button>
+  <button class="act" id="redo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" aria-keyshortcuts="Control+Y Control+Shift+Z">Redo</button>
+  <button class="act" id="tidy" title="Arrange the sticky notes in a grid">Tidy up</button>
+  <button class="act" id="sketchy" title="Hand-drawn look for shapes, arrows and drawings" aria-pressed="false">✏️ Hand-drawn</button>
+  <button class="act" id="clear">Clear</button>
+  <button class="act" id="zoomOut" title="Zoom out">−</button>
+  <button class="act" id="zoomFit" title="Fit everything on screen">Fit</button>
+  <button class="act" id="zoomIn" title="Zoom in">+</button>
+  <span class="hint" id="hint"></span>
+</div>
+<div class="stage" id="stage">
+  <svg id="board" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid meet" aria-label="Whiteboard">
+    <defs>
+      <pattern id="dots" width="40" height="40" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="2" fill="var(--dot)"/></pattern>
+      <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="context-stroke"/></marker>
+    </defs>
+    <rect x="-6400" y="-4000" width="14400" height="9000" fill="url(#dots)"/>
+    <g id="layer"></g>
+    <path id="draft" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>
+  <div id="note-edit" hidden>
+    <textarea id="editor" aria-label="Sticky text"></textarea>
+    <div class="note-actions"><button class="act" id="save-note">Save note</button><button class="act" id="cancel-note">Cancel</button></div>
+  </div>
+  <div class="empty" id="empty">Empty board — pick 🗒 Sticky and click, or ask the agent: "add stickies: ideas, risks, next steps".</div>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const W = 1600, H = 1000, NOTE_W = 180, NOTE_H = 120, GAP = 60;
+const COLORS = { yellow: "#ffe58a", pink: "#ffb3c7", blue: "#a8d8ff", green: "#b6f0b0", purple: "#d7c4ff", orange: "#ffc58a" };
+const INK = { black: "var(--ink)", red: "#e5484d", blue: "#2f6fed", green: "#30a46c", purple: "#6d5efc" };
+let tool = "select", color = "yellow", drag = null, editing = null, editingNew = false, picked = null;
+const sketchy = () => !!CW.state["board:look"]?.sketchy;
+const NS = "http://www.w3.org/2000/svg";
+const remember = CW.editHistory(render, { undo: $("#undo"), redo: $("#redo"), available: () => !drag && !editing });
+
+const INITIAL = {};
+
+const MANIFEST = {
+  name: "Whiteboard",
+  suggestions: ["Add stickies: ideas, risks, next steps", "Tidy the board"],
+  description: "A shared whiteboard on a 1600×1000 board (x right, y down). Elements: sticky notes \"sticky:<slug>\" " +
+    "{text, x, y, w?, h?, color: yellow|pink|blue|green|purple|orange} (default 180×120, x/y = top-left); shapes \"shape:<id>\" " +
+    "{type: rect|ellipse|text, x, y, w, h, color, text} or arrows {type: \"arrow\", from: element id, to: element id, color, text}; " +
+    "freehand strokes \"stroke:<id>\" {d: \"x,y x,y …\", color, width}. Prefer the actions: they pick free spots and find notes by text.",
+  elements: {
+    "sticky:*": { type: "object", properties: { text: "string", x: "number", y: "number", w: "number", h: "number", color: "string" } },
+    "shape:*": { type: "object", properties: { type: "rect|ellipse|text|arrow", x: "number", y: "number", w: "number", h: "number", from: "id", to: "id", text: "string", color: "string" } },
+    "stroke:*": { type: "object", properties: { d: "string", color: "string", width: "number" } },
+  },
+  actions: {
+    add_sticky: { description: "Add sticky notes in free spots. Use text:\"\" for a blank note. args: {text} or {items: [\"text\", ...]}, color?, x?, y?, w?, h?", params: { text: "string", items: "string[]", color: "string", x: "number", y: "number", w: "number", h: "number" } },
+    resize_sticky: { description: "Resize a sticky note found by ID or text. args: {note, w?, h?}", params: { note: "string", w: "number", h: "number" } },
+    connect: { description: "Draw an arrow between two notes/shapes found by their text. args: {from, to, label?}", params: { from: "string", to: "string", label: "string" } },
+    flowchart: { description: "Draw a whole flowchart at once: boxes in order with arrows between. A step ending in ? becomes a yes/no diamond. args: {steps: [\"Wake up\", \"Hungry?\", \"Eat\", \"Go to work\"], links?: [[\"Hungry?\", \"Eat\", \"yes\"], [\"Hungry?\", \"Go to work\", \"no\"], ...] (for branches; without links each step points to the next), direction?: down|right}", params: { steps: "string[]", links: "array", direction: "string" } },
+    look: { description: "Hand-drawn look on or off. args: {sketchy: true|false}", params: { sketchy: "boolean" } },
+    add_shape: { description: "Draw a shape. args: {type: rect|ellipse|diamond|text, text?, color?, x?, y?, w?, h?}", params: { type: "string", text: "string", color: "string", x: "number", y: "number", w: "number", h: "number" } },
+    arrange_grid: { description: "Tidy the sticky notes into a neat grid. args: {columns?}", params: { columns: "number" } },
+    clear: { description: "Remove everything from the board", params: {} },
+    list: { description: "List the sticky notes and shapes with their text, so you can describe the board.", params: {} },
+  },
+  agent_tips: "Brainstorms: add_sticky with items. Processes and steps: flowchart (one call). Relationships: connect {from, to}. Messy board: arrange_grid.",
+};
+
+const all = (prefix) => Object.entries(CW.state).filter(([id, v]) => id.startsWith(prefix) && v && typeof v === "object");
+const slug = (t) => (t || "note").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "note";
+const uid = (prefix, base) => { let id = prefix + slug(base); while (CW.state[id]) id += "-" + Math.random().toString(36).slice(2, 5); return id; };
+const fill = (c) => COLORS[c] || (/^#/.test(c || "") ? c : COLORS.yellow);
+const ink = (c) => INK[c] || COLORS[c] || (/^#/.test(c || "") ? c : INK.black);
+
+// ---- geometry ------------------------------------------------------------------------------------
+const size = (value, fallback, min, max) => Number.isFinite(value) ? Math.min(max, Math.max(min, Math.round(value))) : fallback;
+const noteSize = (v) => ({ w: size(v.w, NOTE_W, 100, W - 120), h: size(v.h, NOTE_H, 64, H - 120) });
+function box(id) {
+  const v = CW.state[id];
+  if (!v || !/^(sticky|shape):/.test(id)) return null;
+  if (id.startsWith("sticky:")) return { x: v.x, y: v.y, ...noteSize(v) };
+  if (v.type === "arrow" || id.startsWith("stroke:")) return null;
+  return { x: v.x, y: v.y, w: v.w || 160, h: v.h || 90 };
+}
+const overlaps = (a, b) => a.x < b.x + b.w + 10 && b.x < a.x + a.w + 10 && a.y < b.y + b.h + 10 && b.y < a.y + a.h + 10;
+function freeSpot(w = NOTE_W, h = NOTE_H) {
+  const taken = Object.keys(CW.state).map(box).filter(Boolean);
+  for (let y = 60; y + h <= H; y += h + GAP) for (let x = 60; x + w <= W; x += w + GAP) {
+    const r = { x, y, w, h };
+    if (!taken.some((t) => overlaps(r, t))) return r;
+  }
+  return { x: 60 + Math.random() * (W - w - 120), y: 60 + Math.random() * (H - h - 120), w, h };
+}
+// Point on the edge of box b along the line from its centre towards (tx, ty).
+function edge(b, tx, ty) {
+  const cx = b.x + b.w / 2, cy = b.y + b.h / 2, dx = tx - cx, dy = ty - cy;
+  if (!dx && !dy) return [cx, cy];
+  const s = Math.min(Math.abs((b.w / 2) / (dx || 1e-9)), Math.abs((b.h / 2) / (dy || 1e-9)));
+  return [cx + dx * s, cy + dy * s];
+}
+function findItem(q) {
+  q = String(q || "").toLowerCase().replace(/^(the )?(sticky|note|box|shape) /, "").trim();
+  if (!q) return;
+  const items = [...all("sticky:"), ...all("shape:").filter(([, v]) => v.type !== "arrow")];
+  return (items.find(([id, v]) => id === q || (v.text || "").toLowerCase() === q)
+    || items.find(([, v]) => (v.text || "").toLowerCase().includes(q))
+    || items.find(([, v]) => q.split(/\s+/).filter((w) => w.length > 2).some((w) => (v.text || "").toLowerCase().includes(w))) || [])[0];
+}
+
+// ---- edits shared by the UI and the actions -----------------------------------------------------
+function addSticky(text, opts = {}) {
+  const dims = noteSize(opts);
+  const spot = Number.isFinite(opts.x) && Number.isFinite(opts.y) ? { x: opts.x, y: opts.y } : freeSpot(dims.w, dims.h);
+  const id = uid("sticky:", text);
+  CW.set(id, { text: String(text || ""), x: Math.round(spot.x), y: Math.round(spot.y), ...dims, color: COLORS[opts.color] ? opts.color : color in COLORS ? color : "yellow" });
+  return id;
+}
+function connect(from, to, label = "") {
+  const id = uid("shape:", `${from}-${to}`);
+  CW.set(id, { type: "arrow", from, to, color: "black", text: label || "" });
+  return id;
+}
+function remove(id) {
+  CW.set(id, null);
+  for (const [aid, v] of all("shape:")) if (v.type === "arrow" && (v.from === id || v.to === id)) CW.set(aid, null);
+}
+function arrange(columns) {
+  const notes = all("sticky:").sort((a, b) => a[1].y - b[1].y || a[1].x - b[1].x);
+  const cols = Math.max(1, Math.min(8, Math.round(columns) || Math.ceil(Math.sqrt(notes.length * 1.6))));
+  let y = GAP;
+  for (let i = 0; i < notes.length; i += cols) {
+    let x = GAP, rowHeight = 0;
+    for (const [id, v] of notes.slice(i, i + cols)) {
+      const { w, h } = noteSize(v);
+      CW.set(id, { ...v, x, y });
+      x += w + GAP;
+      rowHeight = Math.max(rowHeight, h);
+    }
+    y += rowHeight + GAP;
+  }
+  return cols;
+}
+function duplicate(id) {
+  const v = CW.state[id];
+  if (!v || v.type === "arrow") return null;
+  const copy = uid(id.split(":")[0] + ":", (v.text || "copy") + " copy");
+  remember(() => CW.set(copy, id.startsWith("stroke:")
+    ? { ...v, d: (v.d || "").split(" ").map((p) => p.split(",").map(Number)).map(([a, b]) => `${a + 30},${b + 30}`).join(" ") }
+    : { ...v, x: v.x + 30, y: v.y + 30 }));
+  return copy;
+}
+// A flowchart from a list of steps: boxes in reading order with arrows between; a step ending in "?" is a diamond.
+// links (optional): [[from step, to step, label?], ...] for branches; without them, each step points to the next.
+function flowchart(steps, links, direction = "down") {
+  const below = Math.max(0, ...Object.keys(CW.state).map(box).filter(Boolean).map((b) => b.y + b.h));
+  const across = direction === "right", w = 200, h = 90, gap = 70, top = below ? below + gap : 60;
+  const texts = steps.map((s) => String(typeof s === "string" ? s : s.text || "").trim());
+  const key = (t) => String(t).toLowerCase().trim();
+  const index = Object.fromEntries(texts.map((t, i) => [key(t), i]));
+  const pairs = links?.length ? links : texts.slice(1).map((t, i) => [texts[i], t]);
+  // Where each box goes. With branches: rows by how many steps from the start (longest way), side by side within a row.
+  // Without: in order, snaking back and forth so no arrow has to jump across the board.
+  const spot = [];
+  if (links?.length) {
+    const level = texts.map(() => 0);
+    for (let pass = 0; pass < texts.length; pass++) {
+      let moved = false;
+      for (const [a, b] of pairs) { const i = index[key(a)], j = index[key(b)]; if (i != null && j != null && i !== j && level[j] < level[i] + 1 && level[i] + 1 < texts.length) { level[j] = level[i] + 1; moved = true; } }
+      if (!moved) break;
+    }
+    const rows = {};
+    level.forEach((l, i) => (rows[l] = rows[l] || []).push(i));
+    const widest = Math.max(...Object.values(rows).map((r) => r.length));
+    for (const [l, members] of Object.entries(rows)) members.forEach((i, k) => {
+      const offset = (widest - members.length) / 2 + k;
+      spot[i] = across ? { x: 60 + l * (w + gap * 1.5), y: top + offset * (h + gap) } : { x: 60 + offset * (w + gap), y: top + l * (h + gap) };
+    });
+  } else {
+    const perLine = across ? Math.max(1, Math.floor((W - 120) / (w + gap))) : Math.max(1, Math.floor((H - 60) / (h + gap)));
+    texts.forEach((_, i) => {
+      const line = Math.floor(i / perLine), pos = line % 2 ? perLine - 1 - (i % perLine) : i % perLine;
+      spot[i] = across ? { x: 60 + pos * (w + gap), y: top + line * (h + gap * 1.5) } : { x: 60 + line * (w + gap * 2), y: top + pos * (h + gap) };
+    });
+  }
+  const ids = texts.map((text, i) => {
+    const s = steps[i];
+    const type = typeof s === "object" && s.shape ? s.shape : /\?$/.test(text) ? "diamond" : i === 0 || (i === texts.length - 1 && !links?.length) ? "ellipse" : "rect";
+    const id = uid("shape:", text);
+    const big = type === "diamond";
+    CW.set(id, { type, x: Math.round(spot[i].x - (big ? 10 : 0)), y: Math.round(spot[i].y - (big ? 15 : 0)), w: big ? w + 20 : w, h: big ? h + 30 : h,
+      color: big ? "red" : type === "ellipse" ? "green" : "blue", text });
+    return [key(text), id];
+  });
+  const byText = Object.fromEntries(ids);
+  let arrows = 0;
+  for (const [a, b, label] of pairs) {
+    const from = byText[key(a)] || findItem(a), to = byText[key(b)] || findItem(b);
+    if (from && to && from !== to) { connect(from, to, label || ""); arrows++; }
+  }
+  return { boxes: ids.map(([, id]) => id), arrows };
+}
+function clearBoard() { const ids = [...all("sticky:"), ...all("shape:"), ...all("stroke:")].map(([id]) => id); ids.forEach((id) => CW.set(id, null)); return ids.length; }
+
+// ---- the hand-drawn look: each outline drawn twice with a little wobble, the same wobble every time (seeded by its id)
+function rng(seed) {
+  let s = 0; for (const c of String(seed)) s = (s * 31 + c.charCodeAt(0)) | 0;
+  return () => { s = (s * 1664525 + 1013904223) | 0; return ((s >>> 0) % 10000) / 10000; };
+}
+function roughOutline(type, x, y, w, h, seed) {
+  const r = rng(seed), j = (n) => (r() - 0.5) * n;
+  const wob = Math.min(6, Math.max(2, Math.min(w, h) * 0.03));
+  let d = "";
+  for (let pass = 0; pass < 2; pass++) {
+    if (type === "ellipse") {
+      const cx = x + w / 2, cy = y + h / 2, start = r() * Math.PI * 2, pts = [];
+      for (let k = 0; k <= 20; k++) { const a = start + (k / 20) * Math.PI * 2.08; pts.push([cx + Math.cos(a) * (w / 2 + j(wob)), cy + Math.sin(a) * (h / 2 + j(wob))]); }
+      d += "M" + pts.map((p) => p.map((n) => n.toFixed(1)).join(",")).join(" L");
+      continue;
+    }
+    const corners = type === "diamond" ? [[x + w / 2, y], [x + w, y + h / 2], [x + w / 2, y + h], [x, y + h / 2]] : [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    corners.forEach(([ax, ay], k) => {
+      const [bx, by] = corners[(k + 1) % 4];
+      const mx = (ax + bx) / 2 + j(wob * 1.5), my = (ay + by) / 2 + j(wob * 1.5);
+      d += `M${(ax + j(wob)).toFixed(1)},${(ay + j(wob)).toFixed(1)} Q${mx.toFixed(1)},${my.toFixed(1)} ${(bx + j(wob)).toFixed(1)},${(by + j(wob)).toFixed(1)}`;
+    });
+  }
+  return d;
+}
+
+// ---- rendering -------------------------------------------------------------------------------------
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  let style = attrs.style || "";
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === "fill" || k === "stroke") style += `;${k}:${v}`;  // as CSS so var(--ink) follows the theme
+    else if (k !== "style") e.setAttribute(k, v);
+  }
+  if (style) e.setAttribute("style", style);
+  if (parent) parent.append(e);
+  return e;
+}
+function render(flash = []) {
+  const layer = $("#layer");
+  layer.textContent = "";
+  const blocks = Object.keys(CW.state).map((id) => ({ id, ...box(id) })).filter((b) => Number.isFinite(b.x));  // what arrows steer around
+  for (const [id, v] of all("stroke:"))
+    el("polyline", { points: v.d || "", fill: "none", stroke: ink(v.color), "stroke-width": v.width || 4, "stroke-linecap": "round", "stroke-linejoin": "round", "data-id": id,
+      class: "item" + (id === picked ? " picked" : "") }, layer);
+  for (const [id, v] of all("shape:")) {
+    if (v.type === "arrow") {
+      const a = box(v.from), b = box(v.to);
+      if (!a || !b) continue;
+      const [x1, y1] = edge(a, b.x + b.w / 2, b.y + b.h / 2), [x2, y2] = edge(b, a.x + a.w / 2, a.y + a.h / 2);
+      const g = el("g", { "data-id": id, class: "item" + (id === picked ? " picked" : "") }, layer);
+      // Bend around anything in the way (a branch that skips a step); a slight wobble in the hand-drawn look.
+      const len = Math.max(1, Math.hypot(x2 - x1, y2 - y1)), nx = -(y2 - y1) / len, ny = (x2 - x1) / len;
+      let bend = sketchy() ? (rng(id)() - 0.5) * 0.12 * len : 0;
+      if (blocks.some((o) => o.id !== v.from && o.id !== v.to && [0.25, 0.4, 0.5, 0.6, 0.75].some((t) => {
+        const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t;
+        return px > o.x - 6 && px < o.x + o.w + 6 && py > o.y - 6 && py < o.y + o.h + 6;
+      }))) bend = Math.max(a.w, b.w) * 1.3 + 40;  // the curve's middle ends up about half this far out: clear of the box
+      const cx = (x1 + x2) / 2 + nx * bend, cy = (y1 + y2) / 2 + ny * bend;
+      const d = bend ? `M${x1},${y1} Q${cx},${cy} ${x2},${y2}` : `M${x1},${y1} L${x2},${y2}`;
+      el("path", { d, fill: "none", stroke: "transparent", "stroke-width": 16 }, g);
+      el("path", { d, fill: "none", stroke: ink(v.color), "stroke-width": sketchy() ? 2.5 : 3, "stroke-linecap": "round", "marker-end": "url(#head)" }, g);
+      if (v.text) el("text", { x: (x1 + x2) / 2 + nx * bend / 2, y: (y1 + y2) / 2 + ny * bend / 2 - 12, class: "label" }, g).textContent = v.text;
+      continue;
+    }
+    const g = el("g", { "data-id": id, class: "item" + (id === picked ? " picked" : "") }, layer), w = v.w || 160, h = v.h || 90;
+    const style = { fill: v.type === "text" ? "transparent" : "color-mix(in srgb, " + ink(v.color) + " 12%, transparent)", stroke: v.type === "text" ? "none" : ink(v.color), "stroke-width": flash.includes(id) ? 6 : 3 };
+    const hand = sketchy() && v.type !== "text";
+    const plain = hand ? { ...style, stroke: "none" } : style;  // hand-drawn: the fill stays smooth, the outline is drawn twice by "hand" on top
+    if (v.type === "ellipse") el("ellipse", { cx: v.x + w / 2, cy: v.y + h / 2, rx: w / 2, ry: h / 2, ...plain }, g);
+    else if (v.type === "diamond") el("polygon", { points: `${v.x + w / 2},${v.y} ${v.x + w},${v.y + h / 2} ${v.x + w / 2},${v.y + h} ${v.x},${v.y + h / 2}`, ...plain }, g);
+    else el("rect", { x: v.x, y: v.y, width: w, height: h, rx: hand ? 3 : 8, ...plain }, g);
+    if (hand) el("path", { d: roughOutline(v.type, v.x, v.y, w, h, id), fill: "none", stroke: ink(v.color), "stroke-width": flash.includes(id) ? 3.5 : 2, "stroke-linecap": "round" }, g);
+    if (v.text) el("text", { x: v.x + w / 2, y: v.y + h / 2, class: "label", style: v.type === "text" ? "font-size:24px;font-weight:600" : "" }, g).textContent = v.text;
+  }
+  for (const [id, v] of all("sticky:")) {
+    const { w, h } = noteSize(v);
+    const g = el("g", { "data-id": id, class: "item" + (id === picked ? " picked" : "") }, layer);
+    const fo = el("foreignObject", { x: v.x, y: v.y, width: w, height: h }, g);
+    const div = document.createElement("div");
+    div.className = "note" + (flash.includes(id) ? " ai" : "");
+    div.style.background = fill(v.color);
+    div.textContent = v.text || "";
+    fo.append(div);
+    const grip = el("g", { class: "grip", "data-resize": "", transform: "translate(" + (v.x + w - 24) + " " + (v.y + h - 24) + ")" }, g);
+    el("title", {}, grip).textContent = "Drag to resize note";
+    el("rect", { width: 24, height: 24, fill: "transparent" }, grip);
+    el("path", { d: "M8 18 L18 8 M13 18 L18 13", fill: "none", stroke: "#63583f", "stroke-width": 2 }, grip);
+    if (flash.includes(id)) requestAnimationFrame(() => requestAnimationFrame(() => div.classList.remove("ai")));
+  }
+  $("#empty").style.display = layer.children.length ? "none" : "";
+}
+
+// ---- pointer interaction -----------------------------------------------------------------------------
+const svg = $("#board");
+function pt(e) { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; const r = p.matrixTransform(svg.getScreenCTM().inverse()); return [Math.round(r.x), Math.round(r.y)]; }
+const itemAt = (e) => e.target.closest?.("[data-id]")?.dataset.id;
+
+// ---- zoom and pan: only the view changes, so saved positions and the AI's coordinates stay the same -
+let view = { x: 0, y: 0, w: W, h: H }, spaceHeld = false;
+function setView(next) {
+  view = next;
+  svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
+}
+function zoomAt(factor, cx = view.x + view.w / 2, cy = view.y + view.h / 2) {
+  const w = Math.min(W * 4, Math.max(W / 8, view.w * factor)), s = w / view.w;
+  setView({ x: cx - (cx - view.x) * s, y: cy - (cy - view.y) * s, w, h: w * H / W });
+}
+function fitView() {
+  const boxes = Object.keys(CW.state).map(box).filter(Boolean);
+  for (const [, v] of all("stroke:")) for (const p of (v.d || "").split(" ")) { const [x, y] = p.split(",").map(Number); if (Number.isFinite(x) && Number.isFinite(y)) boxes.push({ x, y, w: 0, h: 0 }); }
+  if (!boxes.length) return setView({ x: 0, y: 0, w: W, h: H });
+  const x0 = Math.min(...boxes.map((b) => b.x)) - GAP, y0 = Math.min(...boxes.map((b) => b.y)) - GAP;
+  const x1 = Math.max(...boxes.map((b) => b.x + b.w)) + GAP, y1 = Math.max(...boxes.map((b) => b.y + b.h)) + GAP;
+  const w = Math.min(W * 4, Math.max(W / 8, x1 - x0, (y1 - y0) * W / H)), h = w * H / W;
+  setView({ x: (x0 + x1 - w) / 2, y: (y0 + y1 - h) / 2, w, h });
+}
+svg.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (editing) finishEdit(true);
+  const [x, y] = pt(e); zoomAt(Math.exp(e.deltaY * 0.0015), x, y);
+}, { passive: false });
+$("#zoomIn").onclick = () => zoomAt(1 / 1.25);
+$("#zoomOut").onclick = () => zoomAt(1.25);
+$("#zoomFit").onclick = fitView;
+
+svg.addEventListener("pointerdown", (e) => {
+  if (editing || drag) return;
+  const [x, y] = pt(e), id = itemAt(e);
+  if (tool === "select" && !id && picked) { picked = null; render(); }  // a click on empty board lets go
+  if (spaceHeld || e.button === 1 || (tool === "select" && !id)) {  // drag empty board, or hold space anywhere
+    e.preventDefault(); svg.setPointerCapture(e.pointerId); svg.classList.add("panning");
+    drag = { kind: "pan", cx: e.clientX, cy: e.clientY, from: { ...view }, scale: svg.getScreenCTM().a };
+    return;
+  }
+  if (tool === "erase") { if (id) { remember(() => remove(id)); render(); } return; }
+  if (e.button === 0 && (tool === "select" || tool === "sticky") && id?.startsWith("sticky:") && e.target.closest?.("[data-resize]")) {
+    e.preventDefault();
+    svg.setPointerCapture(e.pointerId);
+    drag = { kind: "resize", id, x, y, orig: { ...CW.state[id] } };
+    CW.focus(id, true);
+    return;
+  }
+  if (tool === "sticky" && e.button === 0) {
+    if (id?.startsWith("sticky:")) { e.preventDefault(); edit(id); return; }
+    // Keep focus on the editor opened by this pointer action.
+    e.preventDefault();
+    const nid = addSticky("", { x: x - NOTE_W / 2, y: y - NOTE_H / 2 });
+    render();
+    edit(nid, true);
+    return;
+  }
+  if (tool === "sticky") return;
+  if (tool === "select" && (!id || CW.state[id]?.type === "arrow")) { if (id) { picked = id; render(); } return; }
+  svg.setPointerCapture(e.pointerId);
+  if (tool === "select") {
+    picked = id;
+    drag = { kind: "move", id, x, y, orig: JSON.parse(JSON.stringify(CW.state[id])) };
+    CW.focus(id, true);
+  } else if (tool === "pen") {
+    drag = { kind: "pen", pts: [[x, y]] };
+  } else if (tool === "rect" || tool === "ellipse" || tool === "diamond") {
+    drag = { kind: "shape", x, y };
+  } else if (tool === "arrow") {
+    drag = { kind: "arrow", from: id && !id.startsWith("stroke:") ? id : null, x, y };
+  }
+});
+svg.addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (drag.kind === "pan") { setView({ ...drag.from, x: drag.from.x - (e.clientX - drag.cx) / drag.scale, y: drag.from.y - (e.clientY - drag.cy) / drag.scale }); return; }
+  const [x, y] = pt(e), d = $("#draft");
+  if (drag.kind === "resize") {
+    const { w, h } = noteSize(drag.orig);
+    CW.state[drag.id] = { ...drag.orig, ...noteSize({ w: w + x - drag.x, h: h + y - drag.y }) };
+    drag.moved = true; render();
+  } else if (drag.kind === "move") {
+    const v = drag.orig, dx = x - drag.x, dy = y - drag.y;
+    if (drag.id.startsWith("stroke:")) CW.state[drag.id] = { ...v, d: (v.d || "").split(" ").map((p) => p.split(",").map(Number)).map(([a, b]) => `${a + dx},${b + dy}`).join(" ") };
+    else CW.state[drag.id] = { ...v, x: v.x + dx, y: v.y + dy };  // local preview only; saved on release
+    drag.moved = true; render();
+  } else if (drag.kind === "pen") {
+    const last = drag.pts[drag.pts.length - 1];
+    if (Math.hypot(x - last[0], y - last[1]) >= 4) drag.pts.push([x, y]);
+    d.setAttribute("d", "M" + drag.pts.map((p) => p.join(",")).join(" L"));
+    d.style.stroke = ink(color); d.setAttribute("stroke-width", 4);
+  } else {
+    const x0 = Math.min(drag.x, x), y0 = Math.min(drag.y, y);
+    d.style.stroke = ink(color); d.setAttribute("stroke-width", 3);
+    d.setAttribute("d", drag.kind === "arrow" ? `M${drag.x},${drag.y} L${x},${y}` : `M${x0},${y0} h${Math.abs(x - drag.x)} v${Math.abs(y - drag.y)} h${-Math.abs(x - drag.x)} z`);
+  }
+});
+svg.addEventListener("pointerup", (e) => {
+  if (!drag) return;
+  const [x, y] = pt(e), d = drag;
+  drag = null; $("#draft").setAttribute("d", "");
+  if (d.kind === "pan") { svg.classList.remove("panning"); return; }
+  if (d.kind === "move" || d.kind === "resize") {
+    if (d.moved) {
+      const next = CW.state[d.id];
+      CW.state[d.id] = d.orig;
+      remember(() => CW.set(d.id, next));
+    }
+    CW.focus(d.id, false);
+  } else remember(() => {
+    if (d.kind === "pen" && d.pts.length > 1) CW.set(uid("stroke:", "s"), { d: d.pts.map((p) => p.join(",")).join(" "), color: color in INK ? color : "black", width: 4 });
+    else if (d.kind === "shape" && Math.abs(x - d.x) > 10 && Math.abs(y - d.y) > 10)
+      CW.set(uid("shape:", tool), { type: tool, x: Math.min(d.x, x), y: Math.min(d.y, y), w: Math.abs(x - d.x), h: Math.abs(y - d.y), color: color in INK ? color : "purple", text: "" });
+    else if (d.kind === "arrow") {
+      const to = document.elementFromPoint(e.clientX, e.clientY)?.closest?.("[data-id]")?.dataset.id;
+      if (d.from && to && to !== d.from && !to.startsWith("stroke:")) connect(d.from, to);
+    }
+  });
+  render();
+});
+svg.addEventListener("pointercancel", () => {
+  const d = drag;
+  if (!d) return;
+  drag = null; $("#draft").setAttribute("d", ""); svg.classList.remove("panning");
+  if (d.kind === "move" || d.kind === "resize") {
+    CW.state[d.id] = d.orig;
+    CW.focus(d.id, false);
+  }
+  render();
+});
+svg.addEventListener("dblclick", (e) => { const id = itemAt(e); if (!editing && id && !e.target.closest?.("[data-resize]") && !id.startsWith("stroke:")) edit(id); });
+
+// Edit a sticky's (or shape's) text in a textarea laid over it.
+function edit(id, isNew = false) {
+  const v = CW.state[id], b = box(id) || { x: 700, y: 480, w: 200, h: 40 };
+  const m = svg.getScreenCTM(), r = $("#stage").getBoundingClientRect(), ta = $("#editor"), wrap = $("#note-edit");
+  editing = id; editingNew = isNew; CW.focus(id, true);
+  $("#hint").textContent = "Click outside or press Ctrl+Enter to save · Esc to cancel";
+  const width = Math.min(r.width, Math.max(145, b.w * m.a)), height = Math.min(Math.max(60, r.height - 40), Math.max(60, b.h * m.d));
+  Object.assign(wrap.style, { left: Math.max(0, Math.min(r.width - width, b.x * m.a + m.e - r.left)) + "px",
+    top: Math.max(0, Math.min(r.height - height - 40, b.y * m.d + m.f - r.top)) + "px", width: width + "px" });
+  Object.assign(ta.style, { height: height + "px", background: id.startsWith("sticky:") ? fill(v.color) : "var(--card)",
+    color: id.startsWith("sticky:") ? "#1d2330" : "var(--ink)" });
+  wrap.hidden = false;
+  ta.value = v.text || ""; ta.focus(); ta.select();
+}
+function finishEdit(save = true) {
+  const ta = $("#editor"), id = editing;
+  if (!id) return;
+  const isNew = editingNew;
+  editing = null; editingNew = false; $("#note-edit").hidden = true;
+  if (CW.state[id]) {
+    if (save) {
+      const next = { ...CW.state[id], text: ta.value };
+      if (isNew) delete CW.state[id]; // The draft already exists on the server. Its first save is one undoable addition.
+      remember(() => CW.set(id, next));
+    }
+    else if (isNew) remove(id);
+  }
+  CW.focus(id, false); $("#hint").textContent = HINTS[tool]; render();
+}
+$("#note-edit").addEventListener("focusout", (e) => { if (!e.currentTarget.contains(e.relatedTarget)) finishEdit(true); });
+$("#note-edit").onkeydown = (e) => {
+  if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
+    e.preventDefault(); finishEdit(e.key !== "Escape");
+  }
+};
+$("#save-note").onclick = () => finishEdit(true);
+$("#cancel-note").onclick = () => finishEdit(false);
+
+// ---- toolbar ---------------------------------------------------------------------------------------
+const HINTS = { select: "Drag a note's corner to resize · double-click to edit · wheel to zoom", sticky: "Click the board to add a note · drag a corner to resize", rect: "Drag to draw a box", ellipse: "Drag to draw an ellipse",
+  arrow: "Drag from one note to another", pen: "Draw freehand", erase: "Click something to delete it", diamond: "Drag to draw a diamond (a yes/no question)" };
+HINTS.select += " · Delete removes · Ctrl+D copies";
+function setTool(t) { tool = t; if (t !== "select" && picked) { picked = null; render(); } svg.setAttribute("class", t === "rect" || t === "ellipse" || t === "diamond" || t === "arrow" ? "shape" : t); document.querySelectorAll("#tools button").forEach((b) => b.classList.toggle("on", b.dataset.tool === t)); $("#hint").textContent = HINTS[t]; }
+document.querySelectorAll("#tools button").forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+for (const [name, hex] of Object.entries(COLORS)) {
+  const b = document.createElement("button");
+  b.style.background = hex; b.title = name; b.dataset.color = name;
+  b.onclick = () => { color = name; document.querySelectorAll("#swatches button").forEach((s) => s.classList.toggle("on", s.dataset.color === name)); };
+  $("#swatches").append(b);
+}
+$("#swatches").firstChild.classList.add("on");
+$("#tidy").onclick = () => { remember(arrange); render(); };
+const showLook = () => $("#sketchy").setAttribute("aria-pressed", String(sketchy()));
+$("#sketchy").onclick = () => { remember(() => CW.set("board:look", { sketchy: !sketchy() })); showLook(); render(); };
+$("#clear").onclick = () => { remember(clearBoard); render(); };
+document.addEventListener("keyup", (e) => { if (e.code === "Space") spaceHeld = false; });
+document.addEventListener("keydown", (e) => {
+  if (editing || e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT") return;
+  if (picked && CW.state[picked] && (e.key === "Delete" || e.key === "Backspace") && !e.ctrlKey && !e.metaKey) {
+    e.preventDefault(); const id = picked; picked = null; remember(() => remove(id)); render(); return;
+  }
+  if (picked && CW.state[picked] && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+    e.preventDefault(); const copy = duplicate(picked); if (copy) { picked = copy; render([copy]); } return;
+  }
+  if (e.key === "Escape" && picked) { picked = null; render(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.code === "Space") { spaceHeld = true; e.preventDefault(); return; }
+  const t = { v: "select", s: "sticky", r: "rect", o: "ellipse", d: "diamond", a: "arrow", p: "pen", e: "erase" }[e.key.toLowerCase()];
+  if (t) setTool(t);
+});
+
+// ---- bridge ----------------------------------------------------------------------------------------
+CW.onApply((patch, source) => { if (!drag) render(source === "ai" || source === "action" ? Object.keys(patch) : []); });
+CW.onAction("add_sticky", ({ text, items, color: c, x, y, w, h } = {}) => {
+  const texts = Array.isArray(items) && items.length ? items : typeof items === "string" ? items.split(/\n|,|;/).map((t) => t.trim()).filter(Boolean) : [text];
+  const ids = texts.filter((t) => typeof t === "string").map((t, i) => addSticky(t.trim(), { color: c, w, h, x: i ? undefined : x, y: i ? undefined : y }));
+  if (!ids.length) throw new Error('Provide text, or use text:"" for a blank sticky note');
+  render(ids); return { added: ids.length, ids };
+});
+CW.onAction("resize_sticky", ({ note, w, h } = {}) => {
+  const id = findItem(note);
+  if (!id?.startsWith("sticky:")) throw new Error("No sticky note matches " + String(note));
+  const dims = noteSize({ ...noteSize(CW.state[id]), ...(Number.isFinite(w) ? { w } : {}), ...(Number.isFinite(h) ? { h } : {}) });
+  CW.set(id, { ...CW.state[id], ...dims }); render([id]); return { id, ...dims };
+});
+CW.onAction("connect", ({ from, to, label } = {}) => {
+  const a = findItem(from), b = findItem(to);
+  if (!a) throw new Error(`no note matches "${from}"`);
+  if (!b) throw new Error(`no note matches "${to}"`);
+  const id = connect(a, b, label); render([id]); return { connected: `${CW.state[a].text} → ${CW.state[b].text}`, id };
+});
+CW.onAction("add_shape", ({ type, text, color: c, x, y, w, h } = {}) => {
+  type = ["rect", "ellipse", "diamond", "text"].includes(type) ? type : /circle|oval|ellipse/.test(type || "") ? "ellipse" : /rhomb|decision/.test(type || "") ? "diamond" : type === "label" ? "text" : "rect";
+  const size = { w: Number(w) || (type === "text" ? 260 : 200), h: Number(h) || (type === "text" ? 50 : 120) };
+  const spot = Number.isFinite(x) && Number.isFinite(y) ? { x, y } : freeSpot(size.w, size.h);
+  const id = uid("shape:", text || type);
+  CW.set(id, { type, x: Math.round(spot.x), y: Math.round(spot.y), ...size, color: INK[c] || COLORS[c] ? c : "purple", text: text || "" });
+  render([id]); return { id };
+});
+CW.onAction("flowchart", ({ steps, links, direction } = {}) => {
+  steps = Array.isArray(steps) ? steps : typeof steps === "string" ? steps.split(/\n|->|→/).map((s) => s.trim()).filter(Boolean) : [];
+  if (steps.length < 2) throw new Error("Give at least two steps");
+  const out = flowchart(steps.slice(0, 40), Array.isArray(links) ? links : null, direction);
+  render(out.boxes); fitView(); return out;
+});
+CW.onAction("look", ({ sketchy: on } = {}) => { CW.set("board:look", { sketchy: !!on }); showLook(); render(); return { sketchy: !!on }; });
+CW.onAction("arrange_grid", ({ columns } = {}) => { const cols = arrange(columns); render(all("sticky:").map(([id]) => id)); return { columns: cols, notes: all("sticky:").length }; });
+CW.onAction("clear", () => { const n = clearBoard(); render(); return { removed: n }; });
+CW.onAction("list", () => [...all("sticky:"), ...all("shape:").filter(([, v]) => v.type !== "arrow")].map(([id, v]) => ({ title: v.text || `(${v.type || "note"})`, id })));
+
+CW.ready(MANIFEST, INITIAL);
+setTool("select");
+showLook();
+render();
+</script>
+</body>
+</html>

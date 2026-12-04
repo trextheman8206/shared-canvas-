@@ -1,0 +1,347 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="📊">
+<meta name="description" content="A small spreadsheet with formulas (SUM, AVERAGE, …), sorting and new rows/columns.">
+<title>Table</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --head:#eceef2; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#6d5efc; --ai:#fff1bf; --err:#e5484d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1b1e25; --head:#23272f; --ink:#e7e9ee; --muted:#8e95a5; --line:#323744; --ai:#4d3f12; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
+  input, button { font: inherit; color: inherit; }
+  header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .title { font-size: 16px; font-weight: 700; background: transparent; border: 1px solid transparent; border-radius: 6px; padding: 3px 6px; min-width: 120px; }
+  .title:hover { border-color: var(--line); } .title:focus { outline: 2px solid var(--accent); }
+  button { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  .fbar { display: flex; gap: 6px; align-items: center; padding: 6px 12px; border-bottom: 1px solid var(--line); }
+  .ref { width: 52px; text-align: center; font-weight: 600; color: var(--muted); }
+  .fbar input { flex: 1; min-width: 0; background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font-family: ui-monospace, Consolas, monospace; }
+  .fbar input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .grid { flex: 1; overflow: auto; }
+  table { border-collapse: collapse; background: var(--card); }
+  th, td { border: 1px solid var(--line); height: 28px; padding: 0 8px; white-space: nowrap; }
+  th { background: var(--head); color: var(--muted); font-weight: 600; position: sticky; top: 0; z-index: 1; min-width: 96px; }
+  th.rown { position: sticky; left: 0; z-index: 2; min-width: 38px; width: 38px; text-align: center; }
+  td.rown { background: var(--head); color: var(--muted); text-align: center; position: sticky; left: 0; font-weight: 600; }
+  td { max-width: 260px; overflow: hidden; text-overflow: ellipsis; cursor: cell; transition: background .8s; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.err { color: var(--err); font-weight: 600; }
+  tr.head td:not(.rown) { font-weight: 700; background: color-mix(in srgb, var(--head) 55%, var(--card)); }
+  td.sel { outline: 2px solid var(--accent); outline-offset: -2px; }
+  td.ai { background: var(--ai); transition: none; }
+  td.locked { box-shadow: inset 0 0 0 2px #e5484d55; }
+  td input { width: 100%; border: 0; outline: 0; background: transparent; padding: 0; font: inherit; }
+  .hint { color: var(--muted); font-size: 11px; padding: 6px 12px; border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <input class="title" id="title" data-key="title" aria-label="Table title">
+  <button id="addRow">+ Row</button>
+  <button id="addCol">+ Column</button>
+  <button id="sortAsc" title="Sort by the selected column, ascending">Sort A→Z</button>
+  <button id="sortDesc" title="Sort by the selected column, descending">Sort Z→A</button>
+  <button id="copyCsv" title="Copy the whole table as CSV, ready to paste anywhere">Copy CSV</button>
+</header>
+<div class="fbar"><span class="ref" id="ref">A1</span><input id="formula" aria-label="Cell contents" placeholder="Value or formula, e.g. =SUM(B2:B5)"></div>
+<div class="grid"><table id="grid"></table></div>
+<div class="hint">Type to edit · Enter to confirm · arrows/Tab to move · Delete to clear · paste CSV or spreadsheet cells at the selected cell · formulas: =SUM(A2:A9) =AVERAGE() =MIN() =MAX() =COUNT() =ROUND(x,2) =ABS() and + − × ÷ ^</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const MAX_COLS = 26, MAX_ROWS = 500;
+let sel = "A1", editing = null, rendering = false;
+
+const INITIAL = { title: "Untitled", cols: 4, rows: 6 };
+
+const MANIFEST = {
+  name: "Table",
+  suggestions: ["Add a row", "Sort by Total descending", "Export the table as CSV"],
+  description: "A spreadsheet. Each cell is its own element with id \"cell:<COLUMN><ROW>\" (e.g. \"cell:B3\") whose value is " +
+    "the raw text: a number, text, or a formula starting with = (e.g. \"=SUM(B2:B5)\", \"=B2*C2\"). Delete a cell element to " +
+    "clear it. \"cols\" and \"rows\" (numbers) set the grid size; \"title\" is the table's name. Row 1 is the header row. " +
+    "Formulas: SUM, AVERAGE, MIN, MAX, COUNT, ROUND(x, digits), ABS, + - * / ^ and ranges like A2:A9.",
+  elements: {
+    "cell:*": { type: "string", description: "raw cell text or =formula" },
+    cols: { type: "number" }, rows: { type: "number" }, title: { type: "string" },
+  },
+  actions: {
+    set_cell: { description: "Set one cell. args: {cell: \"B3\", value}", params: { cell: "string", value: "string" } },
+    fill: { description: "Write a block of values starting at a cell. args: {start: \"A2\", rows: [[\"Rent\", 900], ...]}", params: { start: "string", rows: "array" } },
+    add_row: { description: "Append a row. args: {values?: [..]} (left to right)", params: { values: "array" } },
+    add_column: { description: "Append a column. args: {header?: \"Name\"}", params: { header: "string" } },
+    sort_by: { description: "Sort the data rows (below the header) by a column letter or header name. args: {column, descending?}", params: { column: "string", descending: "boolean" } },
+    import_csv: { description: "Load CSV or tab-separated text. With no start cell it replaces the whole table. args: {csv, start?}", params: { csv: "string", start: "string" } },
+    export_csv: { description: "Return the table as CSV text, showing calculated values (formulas: true keeps the formulas). args: {formulas?}", params: { formulas: "boolean" } },
+  },
+  agent_tips: "Use fill to enter several values at once. Put totals in formulas so they update when the human edits numbers. To save the table to a file, call export_csv and write the returned csv with the files tool.",
+};
+
+// ------------------------------------------------------------------------------------------
+// addresses
+const colName = (i) => String.fromCharCode(65 + i);             // 0 -> A
+const colIndex = (c) => c.toUpperCase().charCodeAt(0) - 65;      // A -> 0
+const parseRef = (r) => { const m = /^([A-Za-z])(\d+)$/.exec(String(r).trim()); return m ? [colIndex(m[1]), +m[2]] : null; };
+const key = (c, r) => `cell:${colName(c)}${r}`;
+const raw = (c, r) => CW.state[key(c, r)] ?? "";
+const nCols = () => Math.min(MAX_COLS, Math.max(1, +CW.state.cols || 1));
+const nRows = () => Math.min(MAX_ROWS, Math.max(1, +CW.state.rows || 1));
+
+// ------------------------------------------------------------------------------------------
+// formulas: a tiny recursive-descent parser (no eval)
+class FormulaError extends Error {}
+const FUNCS = {
+  SUM: (a) => a.reduce((s, v) => s + v, 0),
+  AVERAGE: (a) => (a.length ? FUNCS.SUM(a) / a.length : 0), AVG: (a) => FUNCS.AVERAGE(a),
+  MIN: (a) => (a.length ? Math.min(...a) : 0), MAX: (a) => (a.length ? Math.max(...a) : 0),
+  COUNT: (a) => a.length,
+  ROUND: (a) => { const f = 10 ** (a[1] || 0); return Math.round(a[0] * f) / f; },
+  ABS: (a) => Math.abs(a[0]),
+};
+
+function cellValue(c, r, seen) {
+  const id = `${colName(c)}${r}`;
+  if (seen.has(id)) throw new FormulaError("#CYCLE");
+  return evaluate(raw(c, r), new Set(seen).add(id));
+}
+
+function evaluate(text, seen = new Set()) {
+  text = String(text ?? "");
+  if (!text.startsWith("=")) { const n = Number(text); return text.trim() !== "" && !isNaN(n) ? n : text; }
+  const toks = text.slice(1).match(/\d+(?:\.\d+)?|[A-Za-z]\d+:[A-Za-z]\d+|[A-Za-z]+\(|[A-Za-z]\d+|[-+*/^(),]|\S/g) || [];
+  let i = 0;
+  const peek = () => toks[i], next = () => toks[i++];
+  const num = (v) => { if (v === "") return 0; if (typeof v !== "number") throw new FormulaError("#VALUE"); return v; };
+  const range = (t) => {
+    const [a, b] = t.split(":").map(parseRef); const out = [];
+    for (let c = Math.min(a[0], b[0]); c <= Math.max(a[0], b[0]); c++)
+      for (let r = Math.min(a[1], b[1]); r <= Math.max(a[1], b[1]); r++) { const v = cellValue(c, r, seen); if (typeof v === "number") out.push(v); }
+    return out;
+  };
+  function primary() {
+    const t = next();
+    if (t === undefined) throw new FormulaError("#ERR");
+    if (/^\d/.test(t)) return +t;
+    if (t === "(") { const v = expr(); if (next() !== ")") throw new FormulaError("#ERR"); return v; }
+    if (/^[A-Za-z]+\($/.test(t)) {
+      const fn = FUNCS[t.slice(0, -1).toUpperCase()]; if (!fn) throw new FormulaError("#NAME");
+      const args = [];
+      if (peek() !== ")") do { args.push(...(/:/.test(peek() || "") ? range(next()) : [num(expr())])); } while (peek() === "," && next());
+      if (next() !== ")") throw new FormulaError("#ERR");
+      return fn(args);
+    }
+    if (/^[A-Za-z]\d+:/.test(t)) return FUNCS.SUM(range(t));
+    if (/^[A-Za-z]\d+$/.test(t)) { const [c, r] = parseRef(t); return cellValue(c, r, seen); }
+    throw new FormulaError("#ERR");
+  }
+  function factor() { if (peek() === "-") { next(); return -num(factor()); } if (peek() === "+") { next(); return num(factor()); }
+    const b = primary(); if (peek() === "^") { next(); return num(b) ** num(factor()); } return b; }
+  function term() { let v = factor(); while (peek() === "*" || peek() === "/") { const op = next(), r = num(factor());
+    if (op === "/" && r === 0) throw new FormulaError("#DIV/0"); v = op === "*" ? num(v) * r : num(v) / r; } return v; }
+  function expr() { let v = term(); while (peek() === "+" || peek() === "-") { const op = next(), r = num(term()); v = op === "+" ? num(v) + r : num(v) - r; } return v; }
+  try { const v = expr(); if (i < toks.length) throw new FormulaError("#ERR"); return v; }
+  catch (e) { return e instanceof FormulaError ? { error: e.message } : { error: "#ERR" }; }
+}
+
+const show = (v) => (v && v.error) ? v.error : typeof v === "number" ? String(Math.round(v * 1e6) / 1e6) : v;
+
+// ------------------------------------------------------------------------------------------
+function render(flash = []) {
+  rendering = true;
+  const t = $("#title"); if (document.activeElement !== t) t.value = CW.state.title || "";
+  const cols = nCols(), rows = nRows(), grid = $("#grid");
+  let html = `<thead><tr><th class="rown"></th>${Array.from({ length: cols }, (_, c) => `<th>${colName(c)}</th>`).join("")}</tr></thead><tbody>`;
+  for (let r = 1; r <= rows; r++) {
+    html += `<tr class="${r === 1 ? "head" : ""}"><td class="rown">${r}</td>`;
+    for (let c = 0; c < cols; c++) {
+      const id = `${colName(c)}${r}`, v = evaluate(raw(c, r));
+      const cls = [typeof v === "number" ? "num" : "", v && v.error ? "err" : "", id === sel ? "sel" : "", flash.includes("cell:" + id) ? "ai" : ""].join(" ");
+      html += `<td data-id="${id}" class="${cls}" title="${String(raw(c, r)).replace(/"/g, "&quot;")}">${String(show(v)).replace(/</g, "&lt;")}</td>`;
+    }
+    html += "</tr>";
+  }
+  grid.innerHTML = html + "</tbody>";
+  for (const td of grid.querySelectorAll("td.ai")) requestAnimationFrame(() => requestAnimationFrame(() => td.classList.remove("ai")));
+  $("#ref").textContent = sel;
+  const f = $("#formula"); if (document.activeElement !== f) f.value = CW.state["cell:" + sel] ?? "";
+  if (editing) startEdit(editing.id, editing.value, true);
+  rendering = false;
+}
+
+function select(id) {
+  const p = parseRef(id); if (!p) return;
+  sel = `${colName(Math.max(0, Math.min(nCols() - 1, p[0])))}${Math.max(1, Math.min(nRows(), p[1]))}`;
+  render();
+  document.querySelector(`td[data-id="${sel}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+}
+
+function commit(id, value) {
+  const k = "cell:" + id;
+  value = String(value ?? "");
+  if ((CW.state[k] ?? "") !== value) CW.set(k, value === "" ? null : value);
+}
+
+function startEdit(id, initial, restoring = false) {
+  const td = document.querySelector(`td[data-id="${id}"]`); if (!td) return;
+  if (!restoring) { editing = { id, value: initial ?? (CW.state["cell:" + id] ?? "") }; CW.focus("cell:" + id, true); }
+  td.innerHTML = `<input aria-label="Edit ${id}">`;
+  const input = td.firstChild; input.value = editing.value;
+  input.focus(); input.setSelectionRange(input.value.length, input.value.length);
+  input.oninput = () => { editing.value = input.value; $("#formula").value = input.value; };
+  input.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); finishEdit(true); const [c, r] = parseRef(id); select(e.key === "Tab" ? `${colName(c + 1)}${r}` : `${colName(c)}${r + 1}`); }
+    else if (e.key === "Escape") { finishEdit(false); }
+  };
+  input.onblur = () => { if (!rendering && editing) finishEdit(true); };
+}
+
+function finishEdit(save) {
+  if (!editing) return;
+  const { id, value } = editing; editing = null;
+  CW.focus("cell:" + id, false);
+  if (save) commit(id, value);
+  render();
+}
+
+// keyboard navigation on the grid
+document.addEventListener("keydown", (e) => {
+  if (editing || document.activeElement === $("#formula") || document.activeElement === $("#title")) return;
+  const [c, r] = parseRef(sel);
+  const moves = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0], Tab: [1, 0] };
+  if (moves[e.key]) { e.preventDefault(); select(`${colName(Math.max(0, c + moves[e.key][0]))}${r + moves[e.key][1]}`); }
+  else if (e.key === "Enter" || e.key === "F2") { e.preventDefault(); startEdit(sel); }
+  else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); commit(sel, ""); render(); }
+  else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); startEdit(sel, e.key); }
+});
+$("#grid").addEventListener("click", (e) => { const td = e.target.closest("td[data-id]"); if (td && !editing) select(td.dataset.id); });
+$("#grid").addEventListener("dblclick", (e) => { const td = e.target.closest("td[data-id]"); if (td) startEdit(td.dataset.id); });
+
+const formula = $("#formula");
+formula.onfocus = () => CW.focus("cell:" + sel, true);
+formula.onblur = () => { CW.focus("cell:" + sel, false); commit(sel, formula.value); render(); };
+formula.onkeydown = (e) => { if (e.key === "Enter") { formula.blur(); } };
+$("#title").onfocus = () => CW.focus("title", true);
+$("#title").onblur = () => CW.focus("title", false);
+$("#title").oninput = () => CW.set("title", $("#title").value);
+
+// ------------------------------------------------------------------------------------------
+// structure operations (shared by the buttons and the AI actions)
+function addRow(values = []) {
+  const r = nRows() + 1;
+  if (r > MAX_ROWS) throw new Error("too many rows");
+  CW.set("rows", r);
+  values.slice(0, MAX_COLS).forEach((v, c) => { if (c >= nCols()) CW.set("cols", c + 1); if (v !== "" && v != null) CW.set(key(c, r), String(v)); });
+  return r;
+}
+function addColumn(header) {
+  const c = nCols(); if (c >= MAX_COLS) throw new Error("at most 26 columns");
+  CW.set("cols", c + 1);
+  if (header) CW.set(key(c, 1), String(header));
+  return colName(c);
+}
+function fill(start, rows) {
+  const s = parseRef(start || "A1"); if (!s) throw new Error("bad start cell");
+  const changed = [];
+  (rows || []).forEach((row, dr) => (Array.isArray(row) ? row : [row]).forEach((v, dc) => {
+    const c = s[0] + dc, r = s[1] + dr;
+    if (c >= MAX_COLS || r > MAX_ROWS) return;
+    if (c >= nCols()) CW.set("cols", c + 1);
+    if (r > nRows()) CW.set("rows", r);
+    CW.set(key(c, r), v == null || v === "" ? null : String(v)); changed.push(key(c, r));
+  }));
+  return changed;
+}
+function sortBy(column, descending) {
+  let c = /^[A-Za-z]$/.test(String(column || "")) ? colIndex(column) : -1;
+  if (c < 0) for (let i = 0; i < nCols(); i++) if (String(raw(i, 1)).toLowerCase() === String(column).toLowerCase()) c = i;
+  if (c < 0 || c >= nCols()) throw new Error(`no column "${column}"`);
+  // The data region: contiguous non-empty rows under the header. A blank row or a summary row
+  // ("Total", "Subtotal", "Average"…) ends it, so totals stay at the bottom.
+  const rows = [];
+  for (let r = 2; r <= nRows(); r++) {
+    const cells = Array.from({ length: nCols() }, (_, i) => raw(i, r));
+    if (!cells.some((v) => v !== "") || /^\s*(grand\s+)?(sub)?(total|sum|average|avg)\b/i.test(cells[0])) break;
+    rows.push({ r, cells, v: evaluate(raw(c, r)) });
+  }
+  const cmp = (a, b) => (typeof a.v === "number" && typeof b.v === "number") ? a.v - b.v : String(show(a.v)).localeCompare(String(show(b.v)));
+  rows.sort((a, b) => (descending ? -cmp(a, b) : cmp(a, b)));
+  rows.forEach((row, i) => {
+    const to = i + 2;  // rewrite same-row references (=B2*C2 moving to row 5 becomes =B5*C5)
+    row.cells.forEach((v, ci) => CW.set(key(ci, to), v === "" ? null : String(v).replace(new RegExp(`\\b([A-Za-z])${row.r}\\b`, "g"), `$1${to}`)));
+  });
+  return colName(c);
+}
+
+// CSV: quotes may hold commas and line breaks; tabs are what spreadsheets put on the clipboard.
+function parseCsv(text) {
+  text = String(text ?? "").replace(/\r\n?/g, "\n").replace(/\n+$/, "");
+  const firstLine = text.split("\n", 1)[0];
+  const sep = firstLine.includes("\t") ? "\t" : ",";
+  const rows = [[]]; let cell = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { cell += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cell += ch;
+    } else if (ch === '"' && cell === "") quoted = true;
+    else if (ch === sep) { rows[rows.length - 1].push(cell); cell = ""; }
+    else if (ch === "\n") { rows[rows.length - 1].push(cell); cell = ""; rows.push([]); }
+    else cell += ch;
+  }
+  rows[rows.length - 1].push(cell);
+  return rows;
+}
+function toCsv(formulas = false) {
+  const quote = (v) => { const s = String(v ?? ""); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const lines = [];
+  for (let r = 1; r <= nRows(); r++) lines.push(Array.from({ length: nCols() }, (_, c) => quote(formulas ? raw(c, r) : show(evaluate(raw(c, r))))).join(","));
+  return lines.join("\n");
+}
+function importCsv(text, start) {
+  const rows = parseCsv(text);
+  if (!text || !rows.some((row) => row.some((v) => v !== ""))) throw new Error("no CSV text to import");
+  if (!start) {
+    Object.keys(CW.state).filter((id) => id.startsWith("cell:")).forEach((id) => CW.set(id, null));
+    CW.set("cols", Math.min(MAX_COLS, Math.max(...rows.map((row) => row.length))));
+    CW.set("rows", Math.min(MAX_ROWS, rows.length));
+  }
+  return { changed: fill(start || "A1", rows), rows: rows.length };
+}
+$("#copyCsv").onclick = () => {
+  // The sandboxed canvas has no clipboard API, but a real click may still copy a selection.
+  const area = document.createElement("textarea");
+  area.value = toCsv(); document.body.append(area); area.select();
+  const ok = document.execCommand("copy"); area.remove();
+  $("#copyCsv").textContent = ok ? "Copied" : "Copy failed";
+  setTimeout(() => { $("#copyCsv").textContent = "Copy CSV"; }, 1500);
+};
+document.addEventListener("paste", (e) => {
+  const text = e.clipboardData?.getData("text") || "";
+  if (!/[\n\t]/.test(text.replace(/\n+$/, "")) || e.target === $("#title") || e.target === $("#formula")) return;  // one value: a normal paste
+  e.preventDefault(); render(importCsv(text, sel).changed);
+});
+
+$("#addRow").onclick = () => { addRow(); render(); };
+$("#addCol").onclick = () => { addColumn(); render(); };
+$("#sortAsc").onclick = () => { try { sortBy(sel[0], false); render(); } catch (e) { alert(e.message); } };
+$("#sortDesc").onclick = () => { try { sortBy(sel[0], true); render(); } catch (e) { alert(e.message); } };
+
+CW.onApply((patch, source) => render(source === "ai" || source === "action" ? Object.keys(patch) : []));
+CW.onAction("set_cell", ({ cell, value }) => { const p = parseRef(cell); if (!p) throw new Error("cell must look like B3"); fill(cell, [[value]]); render([key(...p)]); return { cell, shows: show(evaluate(raw(...p))) }; });
+CW.onAction("fill", ({ start, rows }) => { const changed = fill(start, rows); render(changed); return { cells: changed.length }; });
+CW.onAction("add_row", ({ values }) => { const r = addRow(values || []); render(); return { row: r }; });
+CW.onAction("add_column", ({ header }) => { const c = addColumn(header); render(); return { column: c }; });
+CW.onAction("sort_by", ({ column, descending }) => { const c = sortBy(column, !!descending); render(); return { sorted_by: c, descending: !!descending }; });
+
+CW.onAction("import_csv", ({ csv, start }) => { const { changed, rows } = importCsv(csv, start); render(changed); return { rows, cells: changed.length }; });
+CW.onAction("export_csv", ({ formulas } = {}) => ({ csv: toCsv(!!formulas), rows: nRows(), columns: nCols() }));
+
+CW.ready(MANIFEST, INITIAL);
+render();
+</script>
+</body>
+</html>

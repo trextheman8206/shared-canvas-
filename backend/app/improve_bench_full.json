@@ -1,0 +1,46 @@
+[
+  {"id": "html-01", "category": "html-app", "ask": "make a pomodoro timer with start, pause, reset buttons and a visual countdown"},
+  {"id": "html-02", "category": "html-app", "ask": "build a unit converter for length, weight, and temperature that updates as you type"},
+  {"id": "html-03", "category": "html-app", "ask": "create a simple color palette generator with copyable hex codes and a regenerate button"},
+  {"id": "html-04", "category": "html-app", "ask": "write a tip calculator with bill amount, tip percentage slider, and split count"},
+
+  {"id": "game-01", "category": "game", "ask": "make a snake game on a canvas with score tracking and arrow key controls"},
+  {"id": "game-02", "category": "game", "ask": "build a memory card matching game with flip counts and a restart button"},
+  {"id": "game-03", "category": "game", "ask": "create a brick breaker arcade game with paddle, ball, score, and lives"},
+  {"id": "game-04", "category": "game", "ask": "make a whack-a-mole mini game with a 30 second timer, score, and start button"},
+
+  {"id": "css-layout-01", "category": "css-layout", "ask": "design a responsive pricing table with 3 tiers using CSS grid and a highlighted middle card"},
+  {"id": "css-layout-02", "category": "css-layout", "ask": "make an admin dashboard layout with a sidebar, top header, and stat cards using flexbox and grid"},
+  {"id": "css-layout-03", "category": "css-layout", "ask": "build a clean photo gallery masonry-style grid with captions and hover zoom"},
+  {"id": "css-layout-04", "category": "css-layout", "ask": "create a split-screen landing page with hero text on the left and a styled feature grid on the right"},
+
+  {"id": "css-anim-01", "category": "css-animation", "ask": "make a showcase of 4 animated CSS loading spinners and pulsing indicators using keyframes"},
+  {"id": "css-anim-02", "category": "css-animation", "ask": "build interactive 3D flip cards using CSS transitions and transforms when clicked or hovered"},
+  {"id": "css-anim-03", "category": "css-animation", "ask": "create a morphing gradient background hero with floating animated cards using CSS keyframes"},
+  {"id": "css-anim-04", "category": "css-animation", "ask": "design animated toggle switches and sliding tabs with smooth CSS transitions"},
+
+  {"id": "threejs-01", "category": "threejs", "ask": "build a rotating 3D solar system scene with glowing sun and orbiting planets using three.js"},
+  {"id": "threejs-02", "category": "threejs", "ask": "make a 3D bouncing cubes physics toy with lights and shadows using three.js"},
+  {"id": "threejs-03", "category": "threejs", "ask": "create an interactive 3D particle galaxy vortex that swirls continuously using three.js"},
+  {"id": "threejs-04", "category": "threejs", "ask": "build a low-poly 3D floating island with a windmill tower and four rotating windmill blades using three.js"},
+
+  {"id": "threejs-asset-01", "category": "threejs-asset", "slug": "knight", "kind": "character", "ask": "build a complete 3D medieval knight character with torso, helmet, jointed arms and legs, grounded boots, a shield held properly on the left arm, and a sword gripped in the right hand"},
+  {"id": "threejs-asset-02", "category": "threejs-asset", "slug": "cottage", "kind": "building", "ask": "build a 3D medieval stone-and-timber cottage with a pitched shingled roof, framed glowing windows, arched door, and a smoking stone chimney"},
+  {"id": "threejs-asset-03", "category": "threejs-asset", "slug": "pine_tree", "kind": "tree", "ask": "build a 3D volumetric pine tree with a tapered bark trunk, surface roots, radial branches, dense 3D needle foliage tiers, and gentle wind sway"},
+  {"id": "threejs-asset-04", "category": "threejs-asset", "slug": "lantern_cart", "kind": "vehicle", "ask": "build a 3D wooden supply cart with a glowing hanging lantern, spoked rotating wheels on an axle, wooden side rails, and stacked oak crates"},
+
+  {"id": "together-01", "category": "together", "ask": "make a kanban board with columns, add/delete tasks, dark mode styling, and localStorage saving"},
+  {"id": "together-02", "category": "together", "ask": "build a habit tracker dashboard with weekly grid, streak stats, CSS animations, and localStorage persistence"},
+  {"id": "together-03", "category": "together", "ask": "create a personal expense tracker with category filter, summary cards, CSS layout, and localStorage"},
+  {"id": "together-04", "category": "together", "ask": "build a markdown note taking app with live preview, sidebar list, styled dark UI, and localStorage"},
+
+  {"id": "python-01", "category": "python", "ask": "write a Python priority task scheduler using heapq with add, pop_next, and self-test assertions"},
+  {"id": "python-02", "category": "python", "ask": "write a Python CSV aggregator that parses multiline CSV rows and computes per-category sums with self-check asserts"},
+  {"id": "python-03", "category": "python", "ask": "write a Python LRU cache class with capacity eviction, O(1) get/put, and assert tests"},
+  {"id": "python-04", "category": "python", "ask": "write a Python Dijkstra shortest-path solver on weighted graphs with path reconstruction and self-test asserts"},
+
+  {"id": "rust-01", "category": "rust", "ask": "write a Rust KeyValueStore struct with insert, get, remove, len methods and #[cfg(test)] unit tests"},
+  {"id": "rust-02", "category": "rust", "ask": "write a Rust bounded RingBuffer<T> with push, pop, is_full, len methods and #[cfg(test)] unit tests"},
+  {"id": "rust-03", "category": "rust", "ask": "write a Rust arithmetic expression evaluator supporting +, -, *, / and parentheses returning Result<i64, String> with #[cfg(test)] tests"},
+  {"id": "rust-04", "category": "rust", "ask": "write a Rust thread-safe TokenBucket rate limiter struct or pure refillable counter with Result checks and #[cfg(test)] unit tests"}
+]

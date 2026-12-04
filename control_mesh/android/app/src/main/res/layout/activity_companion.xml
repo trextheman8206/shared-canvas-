@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#0B1020">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="24dp">
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Agent Mesh Companion"
+            android:textColor="#F2F5FB"
+            android:textSize="24sp"
+            android:textStyle="bold" />
+        <EditText
+            android:id="@+id/host_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="https://your-host:8765"
+            android:inputType="textUri"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#96A3BB" />
+        <EditText
+            android:id="@+id/pairing_key"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:hint="Mobile pairing key (12+ characters)"
+            android:inputType="textPassword"
+            android:maxLength="128"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#96A3BB" />
+        <Button
+            android:id="@+id/stop_button"
+            android:layout_width="match_parent"
+            android:layout_height="60dp"
+            android:layout_marginTop="18dp"
+            android:backgroundTint="#B3263A"
+            android:text="STOP EVERYTHING"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+        <TextView
+            android:id="@+id/status"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:text="STOP cancels inference and queued actions on the host."
+            android:textColor="#96A3BB" />
+    </LinearLayout>
+</ScrollView>

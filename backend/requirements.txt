@@ -1,0 +1,25 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+httpx>=0.27
+python-multipart>=0.0.9
+pyautogui>=0.9.54
+pyperclip>=1.8  # types text pyautogui can't, like emoji and curly quotes
+mss>=9.0
+pillow>=10.0
+uiautomation>=2.0
+send2trash>=1.8
+pynput>=1.7
+imageio>=2.30
+imageio-ffmpeg>=0.5
+faster-whisper>=1.1  # local speech-to-text for the mic button (model downloads on first use)
+sounddevice>=0.4  # the laptop's microphone, for tapping the hologram and the arrow tool
+psutil>=6  # CPU and memory on the phone overview
+nvidia-ml-py>=12  # GPU on the phone overview
+pywebview>=5  # the desktop app's own window
+yt-dlp>=2024.1  # learning from video links
+playwright>=1.40  # the invisible browser (uses Edge, so nothing else to download)
+segno>=1.6
+huggingface_hub>=0.30  # uploading your own datasets and AIs
+sherpa-onnx>=1.12  # noise removal and telling voices apart, on this computer
+PyAudioWPatch>=0.2.12; sys_platform == "win32"  # hears what's playing on this computer, for Voice Notes
+markitdown[pdf,docx,pptx,xlsx]==0.1.8  # Notebook and Files read PDF, Word, PowerPoint and Excel (MIT)

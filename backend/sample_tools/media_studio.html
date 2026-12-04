@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cw-icon" content="🎨">
+<meta name="description" content="Make pictures, short videos and speech with the models on this laptop. Pick the model, type what you want, and it's made here.">
+<title>Media Studio</title>
+<style>
+:root{--bg:#f6f7fb;--panel:#fff;--line:#e3e6ef;--ink:#151a2d;--muted:#667089;--accent:#6d5efc;--soft:#efedff;--bad:#dc2626;--ok:#059669}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1120;--panel:#151b2e;--line:#273049;--ink:#e6ebf5;--muted:#8d97b1;--soft:#231f4d}}
+*{box-sizing:border-box}html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,"Segoe UI",sans-serif;display:grid;grid-template-columns:minmax(300px,420px) 1fr;min-height:100%}
+@media (max-width:760px){body{display:block;height:auto}aside{border-right:0;border-bottom:1px solid var(--line);overflow:visible}}
+aside{background:var(--panel);border-right:1px solid var(--line);padding:18px;display:flex;flex-direction:column;gap:14px;overflow:auto}
+h1{font-size:18px;margin:0}h2{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 6px}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tabs button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;padding:9px 6px;font:inherit;font-weight:600;cursor:pointer}
+.tabs button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:#fff}
+.models{display:flex;flex-direction:column;gap:6px}
+.model{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--line);border-radius:10px;padding:9px 10px;cursor:pointer}
+.model:has(input:checked){border-color:var(--accent);background:var(--soft)}
+.model input{margin-top:3px;accent-color:var(--accent)}
+.model b{display:block}.model small{color:var(--muted);display:block}
+.tag{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:0 7px;margin-left:4px;vertical-align:1px}
+.tag.rec{background:#d1fae5;color:#065f46}.tag.you{background:#e0e7ff;color:#3730a3}.tag.dl{background:#fef3c7;color:#92400e}
+textarea{width:100%;min-height:110px;resize:vertical;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);font:inherit;padding:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+select{border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);font:inherit;padding:6px 8px}
+#make{background:var(--accent);color:#fff;border:0;border-radius:10px;padding:11px;font:inherit;font-weight:700;cursor:pointer}
+#make:disabled{opacity:.6;cursor:wait}
+#status{min-height:20px;color:var(--muted)}#status.bad{color:var(--bad)}#status.ok{color:var(--ok)}
+.bar{height:8px;border-radius:99px;background:var(--line);overflow:hidden;display:none}.bar.on{display:block}.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width .3s}
+main{padding:18px;overflow:auto}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden;display:flex;flex-direction:column;cursor:pointer;text-align:left;padding:0;color:inherit;font:inherit}
+.card:hover{border-color:var(--accent)}
+.thumb{aspect-ratio:1;background:var(--soft);display:grid;place-items:center;font-size:44px}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.card .meta{padding:8px 10px}.card .meta small{color:var(--muted);display:block}
+.empty{color:var(--muted);text-align:center;margin-top:12vh}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Media Studio</h1>
+  <div class="tabs" role="group" aria-label="What to make">
+    <button data-kind="image">Picture</button><button data-kind="video">Video</button><button data-kind="voice">Voice</button>
+  </div>
+  <div><h2>Model</h2><div class="models" id="models"><small>Looking for models…</small></div></div>
+  <div>
+    <h2 id="promptLabel">Describe it</h2>
+    <textarea id="prompt"></textarea>
+  </div>
+  <div class="row" id="options"></div>
+  <button id="make">Make it</button>
+  <div class="bar" id="bar" aria-hidden="true"><i></i></div>
+  <div id="status" role="status"></div>
+</aside>
+<main>
+  <h2>Made here</h2>
+  <div class="grid" id="made"></div>
+</main>
+<script>
+const MANIFEST = {
+  name: "Media Studio",
+  suggestions: ["Make a picture of a fox in a snowy forest", "Say “good morning” in a natural voice", "Make a short video of waves at sunset"],
+  description: "Makes pictures, short videos and speech with the laptop's own models. 'made' lists what's been made. To make something, call the make action; it waits until it's done.",
+  elements: { made: { type: "array" }, kind: { type: "string" } },
+  actions: {
+    make: { description: "Make something. args: {kind: image|video|voice, prompt: what to show or the words to say, model?: id from the list}", params: { kind: "string", prompt: "string", model: "string" } },
+  },
+};
+const ICON = { image: "🖼️", video: "🎬", voice: "🔊" };
+const PLACEHOLDER = { image: "A fox curled up asleep in a snowy forest at dusk, soft light", video: "Waves rolling onto a beach at sunset", voice: "Type the words to say out loud." };
+const $ = (s) => document.querySelector(s);
+let kind = "image", models = {}, chosen = {}, busy = false;
+const waiting = new Map();
+const rid = () => Math.random().toString(36).slice(2, 10);
+const ask = (op, input) => CW.event("media", { op, input });
+const size = (b) => !b ? "" : b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.round(b / 1e6)} MB`;
+
+function say(text, tone = "") { $("#status").textContent = text || ""; $("#status").className = tone; }
+function bar(percent) { $("#bar").classList.toggle("on", percent != null); $("#bar i").style.width = `${percent || 0}%`; }
+
+function setKind(next) {
+  kind = next;
+  document.querySelectorAll(".tabs button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.kind === kind)));
+  $("#promptLabel").textContent = kind === "voice" ? "Words to say" : "Describe it";
+  $("#prompt").placeholder = PLACEHOLDER[kind];
+  $("#options").innerHTML = kind === "image"
+    ? `<label>Shape <select id="shape"><option value="square">Square</option><option value="wide">Wide</option><option value="tall">Tall</option></select></label>`
+    : kind === "video" ? `<label>Length <select id="seconds">${[2, 4, 6, 8, 10].map((s) => `<option ${s === 4 ? "selected" : ""}>${s}</option>`).join("")}</select> seconds</label>`
+    : `<label>Voice <select id="voice"><option value="female">Female</option><option value="male">Male</option></select></label>`;
+  renderModels();
+  if (!models[kind]) loadModels(kind);
+}
+
+function loadModels(k) {
+  const request_id = rid();
+  waiting.set(request_id, (m) => { models[k] = m.models || []; if (k === kind) renderModels(); });
+  ask("models", { request_id, kind: k });
+}
+
+function renderModels() {
+  const list = models[kind];
+  const box = $("#models");
+  if (!list) { box.innerHTML = "<small>Looking for models…</small>"; return; }
+  if (!chosen[kind] || !list.some((m) => m.id === chosen[kind])) chosen[kind] = (list.find((m) => m.recommended) || list[0] || {}).id;
+  box.innerHTML = "";
+  for (const m of list) {
+    const label = document.createElement("label");
+    label.className = "model";
+    const tags = (m.recommended ? `<span class="tag rec">Recommended for this laptop</span>` : "") + (m.custom ? `<span class="tag you">Made by you</span>` : "") + (!m.installed ? `<span class="tag dl">Downloads first</span>` : "");
+    label.innerHTML = `<input type="radio" name="model"><span><b></b><small class="note"></small></span>`;
+    label.querySelector("b").innerHTML = "";
+    label.querySelector("b").append(m.name + (m.size ? ` · ${size(m.size)}` : ""));
+    label.querySelector("b").insertAdjacentHTML("beforeend", tags);
+    label.querySelector(".note").textContent = m.note || "";
+    const radio = label.querySelector("input");
+    radio.checked = m.id === chosen[kind];
+    radio.onchange = () => { chosen[kind] = m.id; };
+    box.append(label);
+  }
+  if (!list.length) box.innerHTML = "<small>No models for this yet.</small>";
+}
+
+function make(k, prompt, model, extra = {}) {
+  return new Promise((done, fail) => {
+    const request_id = rid();
+    busy = true; $("#make").disabled = true; say("Starting…");
+    waiting.set(request_id, (m) => {
+      if (m.detail && !m.done) { say(m.percent != null ? `${m.percent}% · ${m.detail}` : m.detail); bar(m.percent); return false; }
+      busy = false; $("#make").disabled = false; bar(null);
+      if (m.error) { say(m.error, "bad"); fail(new Error(m.error)); return; }
+      const item = { ...m.asset, kind: k, prompt: prompt.slice(0, 200), model };
+      CW.set("made", [item, ...(CW.state.made || [])].slice(0, 24));
+      render();
+      say(`Made in ${m.asset.seconds_taken} s. Click it to open.`, "ok");
+      done(item);
+    });
+    ask("make", { request_id, kind: k, model, prompt, ...extra });
+  });
+}
+
+function render() {
+  const made = CW.state.made || [];
+  const box = $("#made");
+  box.innerHTML = made.length ? "" : `<p class="empty">Pictures, videos and voices you make show up here.</p>`;
+  for (const item of made) {
+    const card = document.createElement("button");
+    card.className = "card";
+    card.innerHTML = `<div class="thumb"></div><div class="meta"><b></b><small></small></div>`;
+    const thumb = card.querySelector(".thumb");
+    if (item.thumb) { const img = document.createElement("img"); img.src = item.thumb; img.alt = item.prompt; thumb.append(img); }
+    else thumb.textContent = ICON[item.kind] || "📄";
+    card.querySelector("b").textContent = item.prompt || item.name;
+    card.querySelector("small").textContent = `${item.kind === "voice" ? "Voice" : item.kind === "video" ? "Video" : "Picture"} · ${item.model || ""}`;
+    card.onclick = () => CW.event("media_preview", { input: { id: item.id, kind: item.kind === "voice" ? "audio" : item.kind, name: item.prompt || item.name } });
+    box.append(card);
+  }
+}
+
+document.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => { setKind(b.dataset.kind); CW.set("kind", kind); }));
+$("#make").onclick = () => {
+  const prompt = $("#prompt").value.trim();
+  if (!prompt) { say(kind === "voice" ? "Type what to say first." : "Describe what to make first.", "bad"); return; }
+  if (busy) return;
+  const extra = kind === "image" ? { shape: $("#shape").value } : kind === "video" ? { seconds: Number($("#seconds").value) } : { voice: $("#voice").value };
+  make(kind, prompt, chosen[kind] || "", extra).catch(() => {});
+};
+
+CW.onAction("media_reply", (m) => {
+  const handler = waiting.get(m.request_id);
+  if (!handler) return;
+  if (handler(m) !== false) waiting.delete(m.request_id);
+});
+CW.onAction("make", async (args) => {
+  const k = ["image", "video", "voice"].includes(args.kind) ? args.kind : "image";
+  setKind(k);
+  if (!models[k]) await new Promise((r) => setTimeout(r, 800));
+  const item = await make(k, String(args.prompt || ""), args.model || chosen[k] || "", {});
+  return `Made ${item.name}. It's in Media Studio and the person's files.`;
+});
+CW.onApply(() => render());
+CW.ready(MANIFEST, { made: [], kind: "image" });
+setTimeout(() => { setKind(CW.state.kind || "image"); render(); }, 0);
+</script>
+</body>
+</html>

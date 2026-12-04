@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to Shared Canvas</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}
+[hidden]{display:none!important}/* label's display:grid would otherwise show the "again" box on the normal sign-in */
+html,body{height:100%;margin:0;background:#030d2e;color:#e6ebf5;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{display:grid;place-items:center;padding:16px}
+form{width:100%;max-width:360px;background:#111a36;border:1px solid #2a3550;border-radius:14px;padding:22px;display:grid;gap:12px}
+h1{font-size:20px;margin:0}p{margin:0;color:#93a0b8;font-size:13px}
+label{display:grid;gap:4px;font-size:13px}
+input{font:inherit;color:inherit;background:#0b1226;border:1px solid #2a3550;border-radius:9px;padding:9px 11px;width:100%}
+input:focus{outline:2px solid #22d3ee;outline-offset:1px}
+button{font:inherit;font-weight:600;cursor:pointer;background:#22d3ee;color:#04222a;border:0;border-radius:9px;padding:10px}button:disabled{opacity:.6;cursor:default}
+#error{color:#fca5a5;font-size:13px;min-height:1.4em}
+</style>
+</head>
+<body>
+<form id="form">
+  <h1 id="title">Sign in to Shared Canvas</h1>
+  <p id="hint">Use the host name and password you made for this laptop.</p>
+  <label>Host name<input id="name" autocomplete="username" autocapitalize="off" spellcheck="false" required autofocus></label>
+  <label>Password<input id="password" type="password" autocomplete="current-password" required></label>
+  <label id="againRow" hidden>Type the password again<input id="again" type="password" autocomplete="new-password"></label>
+  <div id="error" role="alert"></div>
+  <button id="go">Sign in</button>
+</form>
+<script>
+const $ = (id) => document.getElementById(id);
+let setup = false;
+// A brand-new install has no host yet: make one here instead of signing in.
+fetch("/api/auth/state").then((r) => r.json()).then((s) => {
+  if (!s.setup) return;
+  setup = true;
+  document.title = "Set up Shared Canvas";
+  $("title").textContent = "Welcome to Shared Canvas";
+  $("hint").textContent = "Make your host account. You'll sign in with it on this laptop, and only you should know the password. Names are 3-32 letters or numbers (_ . - allowed); passwords need at least 8 characters.";
+  $("password").autocomplete = "new-password";
+  $("againRow").hidden = false;
+  $("again").required = true;
+  $("go").textContent = "Create account";
+}).catch(() => {});
+$("form").onsubmit = async (e) => {
+  e.preventDefault();
+  $("error").textContent = "";
+  if (setup && $("password").value !== $("again").value) {
+    $("error").textContent = "Those passwords don't match.";
+    $("again").value = "";
+    $("again").focus();
+    return;
+  }
+  $("go").disabled = true;
+  try {
+    const r = await fetch(setup ? "/api/auth/setup" : "/api/auth/signin", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: $("name").value.trim(), password: $("password").value }) });
+    if (r.ok) {
+      const back = new URLSearchParams(location.search);
+      location.replace(back.get("gmail") === "1" ? "/gmail-assistant" : back.get("colab") === "1" ? "/colab" : "/");
+      return;
+    }
+    $("error").textContent = (await r.json().catch(() => ({}))).detail || "That didn't work.";
+    $("password").value = "";
+    $("password").focus();
+  } catch { $("error").textContent = "Can't reach the app. Is it still starting?"; }
+  $("go").disabled = false;
+};
+</script>
+</body>
+</html>

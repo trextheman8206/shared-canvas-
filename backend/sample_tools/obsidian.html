@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cw-icon" content="💎">
+<meta name="cw-kind" content="mcp">
+<meta name="description" content="The real Obsidian inside Shared Canvas. Use it with your hands here or on your phone, and the AI can use your notes through MCP.">
+<title>Obsidian</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141b2e;--line:#2a3550;--ink:#e6ebf5;--muted:#93a0b8;--accent:#7c3aed}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+button{font:inherit;cursor:pointer;white-space:nowrap;flex:none;color:var(--ink);background:#1c2540;border:1px solid var(--line);border-radius:9px;padding:4px 10px}button.main{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;padding:8px 16px}button.on{background:var(--accent);border-color:var(--accent);color:#fff}button:disabled{opacity:.5}
+#start{height:100%;display:grid;place-content:center;text-align:center;gap:12px;padding:16px}#start h1{margin:0;font-size:24px}#start p{margin:0;color:var(--muted);max-width:430px}#choices{display:flex;flex-direction:column;gap:6px;align-items:center}
+#live{height:100%;display:flex;flex-direction:column}#bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:4px 8px;background:var(--panel);border-bottom:1px solid var(--line)}.grow{flex:1;min-width:60px}#touch{display:inline-flex;gap:4px}
+#dot{width:9px;height:9px;border-radius:50%;background:#22c55e;flex:none}
+#view{flex:1;min-height:0;background:#000;display:grid;place-items:center;overflow:hidden;outline:none;position:relative}#pic{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain;display:block;touch-action:none;user-select:none;-webkit-user-select:none}#wait{color:var(--muted)}
+#note{position:absolute;left:50%;top:10px;transform:translateX(-50%);max-width:90%;background:#000c;color:#fff;padding:6px 12px;border-radius:10px;font-size:13px;text-align:center;pointer-events:none}
+#typing{position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0}
+</style>
+</head>
+<body>
+<script>
+window.APP = { drag: "scroll", slug: "obsidian", name: "Obsidian", icon: "💎", about: "The real Obsidian, running hidden inside Shared Canvas. It isn't on your taskbar.", tell: "Obsidian is open in this tool. Use the mcp__Obsidian__ tools to find, read, write and add to notes, and app_hands to use its window." };
+/*CW_APP_VIEW*/
+</script>
+</body>
+</html>

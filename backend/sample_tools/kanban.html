@@ -1,0 +1,140 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="📋">
+<meta name="description" content="Cards in To do / Doing / Done columns — drag them, or ask the AI to add and move tasks.">
+<title>Kanban board</title>
+<style>
+  :root { --bg:#f6f7f9; --col:#eceef2; --card:#fff; --ink:#1d2330; --muted:#6b7385; --accent:#6d5efc; --ai:#fff1bf; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --col:#1d2027; --card:#272b34; --ink:#e7e9ee; --muted:#8e95a5; --ai:#4d3f12; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 14px 18px 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  h1 { font-size: 16px; margin: 0; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .history { background: var(--card); color: var(--ink); border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
+  .history:disabled { opacity: .5; cursor: default; }
+  .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 18px 18px; }
+  @media (max-width: 640px) { .board { grid-template-columns: 1fr; } }
+  .col { background: var(--col); border-radius: 10px; padding: 10px; min-height: 180px; display: flex; flex-direction: column; gap: 8px; }
+  .col.over { outline: 2px dashed var(--accent); outline-offset: -2px; }
+  .col h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 2px 4px; display: flex; justify-content: space-between; }
+  .card { background: var(--card); border-radius: 8px; padding: 7px 6px 7px 10px; box-shadow: 0 1px 2px rgba(0,0,0,.08); display: flex; gap: 6px; align-items: center; cursor: grab; transition: background .8s; }
+  .card.ai { background: var(--ai); transition: none; }
+  .card input { flex: 1; min-width: 0; border: 0; background: transparent; color: inherit; font: inherit; outline: none; }
+  .card .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 16px; line-height: 1; opacity: 0; }
+  .card:hover .x, .card:focus-within .x { opacity: 1; }
+  .add { border: 1px dashed transparent; background: transparent; color: var(--ink); font: inherit; padding: 6px 8px; border-radius: 8px; width: 100%; }
+  .add::placeholder { color: var(--muted); }
+  .add:focus { outline: none; border-color: var(--accent); background: var(--card); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Sprint board</h1>
+  <span class="sub">Drag cards between columns · click a title to edit · the agent can't touch a card while you're editing it</span>
+  <button class="history" id="undo" title="Undo (Ctrl+Z)" aria-keyshortcuts="Control+Z">Undo</button>
+  <button class="history" id="redo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" aria-keyshortcuts="Control+Y Control+Shift+Z">Redo</button>
+</header>
+<div class="board" id="board"></div>
+<script>
+const COLUMNS = [["todo", "To do"], ["doing", "In progress"], ["done", "Done"]];
+const board = document.getElementById("board");
+let rendering = false;
+const remember = CW.editHistory(render, { undo: document.getElementById("undo"), redo: document.getElementById("redo") });
+
+const INITIAL = {};
+
+const MANIFEST = {
+  name: "Kanban board",
+  suggestions: ["Add Write docs to doing", "Clear done cards"],
+  description: "A task board with three columns: todo, doing, done. Each card is its own element with " +
+    "id \"card:<slug>\" and value {title: string, column: \"todo\"|\"doing\"|\"done\", order: number}. " +
+    "Create a card by writing a new card:<slug> id; delete it by deleting the element. Lower order = higher in the column.",
+  elements: { "card:*": { type: "object", properties: { title: "string", column: "todo|doing|done", order: "number" } } },
+  actions: { clear_done: { description: "Delete every card in the done column", params: {} } },
+};
+
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+const cards = () => Object.entries(CW.state).filter(([id, v]) => id.startsWith("card:") && v && typeof v === "object");
+const nextOrder = (col) => Math.max(0, ...cards().filter(([, c]) => c.column === col).map(([, c]) => c.order || 0)) + 1;
+const slug = (t) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "card";
+
+function render(highlight = []) {
+  rendering = true;
+  // Preserve whatever the human is typing in across the rebuild.
+  const active = document.activeElement;
+  const activeKey = active && active.dataset ? active.dataset.key : null;
+  const activeValue = activeKey ? active.value : null;
+  const caret = activeKey ? [active.selectionStart, active.selectionEnd] : null;
+
+  board.textContent = "";
+  for (const [colId, colName] of COLUMNS) {
+    const col = el("div", "col");
+    const list = cards().filter(([, c]) => c.column === colId).sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
+    const h = el("h2"); h.append(colName, el("span", null, String(list.length)));
+    col.append(h);
+    for (const [id, c] of list) col.append(cardEl(id, c, highlight.includes(id)));
+
+    const add = el("input", "add"); add.placeholder = "+ Add card"; add.dataset.key = "add:" + colId;
+    add.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && add.value.trim()) {
+        const title = add.value.trim(); add.value = "";
+        remember(() => CW.set(`card:${slug(title)}-${Math.random().toString(36).slice(2, 6)}`, { title, column: colId, order: nextOrder(colId) }));
+        render();
+      }
+    });
+    col.append(add);
+
+    col.addEventListener("dragover", (e) => { e.preventDefault(); col.classList.add("over"); });
+    col.addEventListener("dragleave", () => col.classList.remove("over"));
+    col.addEventListener("drop", (e) => {
+      e.preventDefault(); col.classList.remove("over");
+      const id = e.dataTransfer.getData("text/plain"), c = CW.state[id];
+      if (c && c.column !== colId) { remember(() => CW.set(id, { ...c, column: colId, order: nextOrder(colId) })); render(); }
+    });
+    board.append(col);
+  }
+
+  if (activeKey) {
+    const target = board.querySelector(`[data-key="${CSS.escape(activeKey)}"]`);
+    if (target) {
+      if (activeKey.startsWith("add:")) target.value = activeValue;
+      target.focus();
+      try { target.setSelectionRange(caret[0], caret[1]); } catch (_) {}
+    }
+  }
+  rendering = false;
+}
+
+function cardEl(id, c, flash) {
+  const card = el("div", "card" + (flash ? " ai" : ""));
+  card.draggable = true;
+  card.addEventListener("dragstart", (e) => e.dataTransfer.setData("text/plain", id));
+  const input = el("input"); input.value = c.title || ""; input.dataset.key = id; input.setAttribute("aria-label", "Card title");
+  input.addEventListener("focus", () => { if (!rendering) CW.focus(id, true); });
+  input.addEventListener("blur", () => { if (!rendering) CW.focus(id, false); });
+  input.addEventListener("input", () => CW.set(id, { ...CW.state[id], title: input.value }));
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") input.blur(); });
+  const x = el("button", "x", "×"); x.title = "Delete card";
+  x.addEventListener("click", () => { remember(() => CW.set(id, null)); render(); });
+  card.append(input, x);
+  if (flash) requestAnimationFrame(() => requestAnimationFrame(() => card.classList.remove("ai")));
+  return card;
+}
+
+CW.onApply((patch, source) => render(source === "ai" || source === "action" ? Object.keys(patch) : []));
+
+CW.onAction("clear_done", () => {
+  const ids = cards().filter(([, c]) => c.column === "done").map(([id]) => id);
+  ids.forEach((id) => CW.set(id, null));
+  render();
+  return { deleted: ids.length };
+});
+
+CW.ready(MANIFEST, INITIAL);
+render();
+</script>
+</body>
+</html>

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_about">Lets your Shared Canvas AI open apps, tap and type on this phone when you ask it to. It asks you first, each time, and a yes lasts 10 minutes. It only acts on what you asked for in your own chat.</string>
+</resources>

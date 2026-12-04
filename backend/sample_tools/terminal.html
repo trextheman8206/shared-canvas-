@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cw-icon" content="⌘">
+<meta name="description" content="A terminal for your laptop and your phone, with a set list of commands that only look: memory, processor, storage, battery, network and more.">
+<title>Terminal</title>
+<style>
+:root{--bg:#0b0e14;--panel:#131824;--line:#252d3d;--ink:#d7e0ee;--muted:#7f8aa3;--green:#4ade80;--laptop:#60a5fa;--phone:#f472b6;--bad:#f87171}
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:13px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;display:grid;grid-template-rows:auto 1fr auto}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:4px 10px;cursor:pointer}
+button.on{color:#000;border-color:transparent}button.on.laptop{background:var(--laptop)}button.on.phone{background:var(--phone)}
+#top{display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:8px;background:var(--panel);border-bottom:1px solid var(--line);font-family:system-ui,sans-serif}
+#top .grow{flex:1}#top small{color:var(--muted)}
+#out{overflow:auto;padding:10px 12px;white-space:pre-wrap;word-break:break-word}
+.cmd{margin-top:10px}.cmd b{font-weight:600}.where{font-size:11px;border-radius:5px;padding:0 5px;margin-right:6px;color:#000}
+.where.laptop{background:var(--laptop)}.where.phone{background:var(--phone)}.ans{color:var(--ink)}.ans.bad{color:var(--bad)}.wait{color:var(--muted)}
+#chips{display:flex;gap:5px;flex-wrap:wrap;padding:6px 8px 0}
+#chips button{font-size:12px;padding:2px 8px}
+form{display:flex;gap:6px;padding:8px;border-top:1px solid var(--line)}
+form span{align-self:center;color:var(--green)}
+input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);border-radius:8px;color:var(--ink);font:inherit;padding:7px 9px}
+</style>
+</head>
+<body>
+<div id="top">
+  <b>Terminal</b>
+  <button id="laptop" class="laptop">Command for laptop</button>
+  <button id="phone" class="phone">Command for phone</button>
+  <span class="grow"></span>
+  <small>About 200 set commands for security, defense, pentesting your own network and more. They only look: nothing can be changed from here.</small>
+  <button id="clear">Clear</button>
+</div>
+<div id="out"></div>
+<div>
+  <div id="chips"></div>
+  <form id="form"><span id="prompt">laptop&gt;</span><input id="line" autocomplete="off" spellcheck="false" placeholder="Type a command, or tap one above. help shows them all."><button>Run</button></form>
+</div>
+<script>
+const MANIFEST = {
+  name: "Terminal",
+  suggestions: ["Check my laptop's RAM", "How much storage is left on my phone?", "Ping google.com"],
+  description: "A terminal with a fixed list of read-only commands for the laptop and the phone. \"log\" holds the last commands and answers. " +
+    "To run one yourself, use your terminal function (target laptop or phone); the run action here shows it in this window too.",
+  elements: { log: { type: "array" } },
+  actions: {
+    run: { description: "Run a command and show it here. args: {target: laptop|phone, line: e.g. ram}", params: { target: "string", line: "string" } },
+  },
+};
+const COMMANDS = {
+  laptop: ["status", "ram", "cpu", "gpu", "disk", "processes", "battery", "network", "ping google.com", "system", "uptime", "temps", "time",
+           "secscore", "harden-check", "listening", "startup", "lan-devices", "portscan", "router-check",
+           "help security", "help defense", "help pentest", "help network", "help system", "help"],
+  phone: ["status", "ram", "storage", "battery", "cpu", "device", "network", "uptime", "apps", "help"],
+};
+const $ = (s) => document.querySelector(s);
+let target = "laptop", seq = 0;
+const waiting = new Map();
+const history = []; let back = 0;
+
+function setTarget(t) {
+  target = t;
+  for (const k of ["laptop", "phone"]) $("#" + k).classList.toggle("on", k === t);
+  $("#prompt").textContent = `${t}>`;
+  $("#chips").replaceChildren(...COMMANDS[t].map((c) => Object.assign(document.createElement("button"), { textContent: c, onclick: () => run(t, c) })));
+  $("#line").focus();
+}
+function show(where, line, answer, bad) {
+  const box = document.createElement("div"); box.className = "cmd";
+  const head = document.createElement("div");
+  head.append(Object.assign(document.createElement("span"), { className: `where ${where}`, textContent: where }), Object.assign(document.createElement("b"), { textContent: `> ${line}` }));
+  const body = Object.assign(document.createElement("div"), { className: answer == null ? "wait" : `ans${bad ? " bad" : ""}`, textContent: answer ?? "running…" });
+  box.append(head, body); $("#out").append(box); $("#out").scrollTop = 1e9;
+  return body;
+}
+function run(where, line) {
+  line = String(line || "").trim();
+  if (!line) return Promise.resolve(null);
+  history.push(line); back = history.length;
+  const id = `c${++seq}`, body = show(where, line, null);
+  return new Promise((done) => {
+    waiting.set(id, (reply) => {
+      body.className = `ans${reply.ok ? "" : " bad"}`; body.textContent = reply.text || "(nothing)";
+      $("#out").scrollTop = 1e9;
+      const log = [...(CW.state.log || []), { where, line, text: (reply.text || "").slice(0, 2000), ok: !!reply.ok }].slice(-30);
+      CW.set("log", log);
+      done(reply);
+    });
+    CW.event("terminal", { op: "run", input: { id, target: where, line } });
+  });
+}
+CW.onAction("terminal_reply", (reply) => { const done = waiting.get(reply.id); if (done) { waiting.delete(reply.id); done(reply); } return { shown: true }; });
+CW.onAction("run", async ({ target: t = "laptop", line } = {}) => { const reply = await run(t === "phone" ? "phone" : "laptop", line); return reply ? { ok: reply.ok, output: reply.text } : { ok: false }; });
+
+$("#laptop").onclick = () => setTarget("laptop");
+$("#phone").onclick = () => setTarget("phone");
+$("#clear").onclick = () => { $("#out").textContent = ""; CW.set("log", []); };
+$("#form").onsubmit = (e) => { e.preventDefault(); const v = $("#line").value; $("#line").value = ""; run(target, v); };
+$("#line").onkeydown = (e) => {
+  if (e.key === "ArrowUp" && back > 0) { $("#line").value = history[--back]; e.preventDefault(); }
+  else if (e.key === "ArrowDown") { back = Math.min(history.length, back + 1); $("#line").value = history[back] || ""; e.preventDefault(); }
+};
+CW.ready(MANIFEST, { log: [] });
+for (const r of CW.state.log || []) show(r.where, r.line, r.text, !r.ok);
+setTarget("laptop");
+</script>
+</body>
+</html>

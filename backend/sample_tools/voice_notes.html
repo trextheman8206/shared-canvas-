@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cw-icon" content="🎙">
+<meta name="description" content="Written notes of your conversations, saying who said what, on any call or in the room. Ask them what someone said.">
+<title>Voice Notes</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141b2e;--line:#2a3550;--ink:#e6ebf5;--muted:#93a0b8;--accent:#22d3ee;--accent-ink:#04222a;--bad:#f87171;--you:#34d399}
+*{box-sizing:border-box}[hidden]{display:none!important}html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button,input{font:inherit;color:var(--ink);background:#1c2540;border:1px solid var(--line);border-radius:9px;padding:5px 11px}button{cursor:pointer;white-space:nowrap}button.main{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}button.stop{background:var(--bad);border-color:var(--bad);color:#2a0606;font-weight:600}input{min-width:0}
+#top{display:flex;gap:8px;align-items:center;padding:8px 10px;border-bottom:1px solid var(--line);background:var(--panel);flex-wrap:wrap}#state{flex:1;min-width:140px;font-size:13px;color:var(--muted)}#state b{color:var(--ink)}.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--bad);margin-right:5px}
+#main{flex:1;min-height:0;display:flex}#list{width:250px;flex:none;border-right:1px solid var(--line);overflow:auto;padding:6px}
+.note{display:block;width:100%;text-align:left;background:none;border:1px solid transparent;border-radius:9px;padding:6px 9px;white-space:normal}.note.on{border-color:var(--accent);background:#14272c}.note small{display:block;color:var(--muted);font-size:11px}
+#right{flex:1;min-width:0;display:flex;flex-direction:column}#head{display:flex;gap:6px;align-items:center;padding:8px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap}#head h1{font-size:15px;margin:0;flex:1;min-width:120px;overflow-wrap:anywhere}
+#people{display:flex;gap:4px;flex-wrap:wrap;padding:6px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);align-items:center}#people button{padding:1px 8px;font-size:12px;border-radius:999px}
+#lines{flex:1;min-height:0;overflow:auto;padding:8px 12px}.day{color:var(--muted);font-size:12px;text-align:center;margin:10px 0 4px}.line{display:grid;grid-template-columns:auto 1fr;gap:0 8px;padding:3px 0}.who{font-weight:600;font-size:13px;color:var(--accent);overflow-wrap:anywhere}.who.you{color:var(--you)}.when{color:var(--muted);font-size:11px;grid-column:1/-1}.said{grid-column:1/-1;overflow-wrap:anywhere}
+#ask{border-top:1px solid var(--line);padding:8px 12px;background:var(--panel);font-size:12px}
+.empty{color:var(--muted);text-align:center;padding:34px 16px}.bad{color:var(--bad);font-size:12px}
+@media(max-width:640px){#main{flex-direction:column}#list{width:auto;max-height:30%;border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<div id="top">
+  <div id="state" role="status"></div>
+  <button id="pick" title="Choose several notes to delete">Select</button>
+  <button id="toggle" class="main">Take notes</button>
+</div>
+<div id="bulk" style="display:flex;gap:8px;align-items:center;padding:6px 10px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted)" hidden></div>
+<div id="problem" class="bad" style="padding:0 10px" hidden></div>
+<div id="main">
+  <nav id="list" aria-label="Your notes"></nav>
+  <section id="right">
+    <div id="head" hidden><h1 id="title"></h1><button id="rename">Rename</button><button id="remove">Delete</button><button id="forget" title="It remembers the voices of people with names, to know them in your next note">Forget saved voices</button></div>
+    <div id="people" hidden></div>
+    <div id="lines"></div>
+    <div id="ask">Use the Shared Canvas side chat to ask about these voice notes.</div>
+  </section>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+CW.ready({
+  name: "Voice Notes",
+  description: "Written notes of the person's conversations, saying who said what. To answer questions about what was said, use the search_notes tool, not this page.",
+  suggestions: ["What did my friend say yesterday?", "What did we decide on the call?"],
+  elements: {},
+  actions: {},
+}, {});
+let state = { notes: [], running: null }, open = null, shownCount = -1, timer = null;
+const ask = (op, data = {}) => CW.event("voice_notes", { op, ...data });
+
+CW.onAction("voice_notes_reply", (r) => {
+  if (r.problem) { $("problem").textContent = r.problem; $("problem").hidden = false; } else if (r.op !== "ask") $("problem").hidden = true;
+  if (r.state) { state = r.state; drawTop(); drawList(); }
+  if (r.note) { open = r.note; drawNote(); }
+  if (r.deleted) { open = null; drawNote(); }
+});
+
+function drawTop() {
+  const running = state.running;
+  $("state").replaceChildren();
+  if (running) {
+    $("state").append(el("span", "dot"), "Taking notes in ", el("b", "", running.name), ". Let people know they're being written down.");
+    $("toggle").textContent = "Stop"; $("toggle").className = "stop";
+  } else {
+    $("state").textContent = state.keys ? `Hold ${state.notes_key} anywhere to start, or use this button.` : "Use this button to start. The voice keys are off in Settings → Voice.";
+    $("toggle").textContent = "Take notes"; $("toggle").className = "main";
+  }
+  if (state.problem) { $("problem").textContent = state.problem; $("problem").hidden = false; }
+}
+let picked = null; // ids chosen to delete together, while choosing
+function drawList() {
+  const root = $("list");
+  root.replaceChildren(...state.notes.map((n) => {
+    const b = el("button", `note${open?.id === n.id ? " on" : ""}`);
+    if (picked) b.append(picked.has(n.id) ? "☑ " : "☐ ");
+    b.append(n.name, el("small", "", `${new Date(n.updated * 1000).toLocaleDateString()} · ${n.lines.toLocaleString()} lines`));
+    b.setAttribute("aria-pressed", picked ? String(picked.has(n.id)) : "false");
+    b.onclick = () => { if (picked) { picked.has(n.id) ? picked.delete(n.id) : picked.add(n.id); drawList(); return; } shownCount = -1; ask("open", { id: n.id }); };
+    return b;
+  }));
+  if (!state.notes.length) root.append(el("p", "empty", "No notes yet."));
+  drawBulk();
+}
+function drawBulk() {
+  const bar = $("bulk");
+  $("pick").textContent = picked ? "Done" : "Select";
+  bar.hidden = !picked;
+  if (!picked) return;
+  const ids = state.notes.map((n) => n.id), every = ids.length && ids.every((id) => picked.has(id));
+  const all = el("button", "", every ? "None" : "Select all"), del = el("button", "stop", `Delete ${picked.size}`);
+  all.onclick = () => { picked = new Set(every ? [] : ids); drawList(); };
+  del.disabled = !picked.size;
+  del.onclick = () => {
+    if (!confirm(`Delete ${picked.size} voice note${picked.size === 1 ? "" : "s"} for good?`)) return;
+    if (open && picked.has(open.id)) open = null;
+    ask("delete_many", { ids: [...picked] }); picked = null; drawNote(); setTimeout(() => ask("state"), 300);
+  };
+  bar.replaceChildren(all, el("span", "", `${picked.size} chosen`), del);
+}
+$("pick").onclick = () => { picked = picked ? null : new Set(); drawList(); };
+function drawNote() {
+  const has = !!open;
+  $("head").hidden = $("people").hidden = !has;
+  const root = $("lines");
+  if (!has) { root.replaceChildren(el("div", "empty", state.notes.length ? "Pick a note." : "Nothing here yet. Start taking notes, and what's said shows up here.")); return; }
+  $("title").textContent = open.name;
+  $("people").replaceChildren(el("span", "", open.people.length ? "Who's who, tap to name:" : ""), ...open.people.map((p) => {
+    const b = el("button", "", p.label);
+    b.onclick = () => { const name = prompt(`What's ${p.label}'s name?`, p.label); if (name !== null) ask("name_person", { id: open.id, who: p.who, name }); };
+    return b;
+  }));
+  const atEnd = root.scrollHeight - root.scrollTop - root.clientHeight < 60 || shownCount < 0;
+  root.replaceChildren();
+  let day = "";
+  for (const line of open.lines) {
+    const d = new Date(line.t * 1000).toDateString();
+    if (d !== day) { day = d; root.append(el("div", "day", new Date(line.t * 1000).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }))); }
+    const row = el("div", "line");
+    row.append(el("span", `who${line.who === "you" ? " you" : ""}`, line.label), el("span", "when", line.when), el("span", "said", line.text));
+    root.append(row);
+  }
+  if (!open.lines.length) root.append(el("div", "empty", "Nothing's been said yet."));
+  shownCount = open.lines.length;
+  if (atEnd) root.scrollTop = root.scrollHeight;
+  drawList();
+}
+$("toggle").onclick = () => {
+  if (state.running) return ask("stop");
+  if (open && confirm(`Add to “${open.name}”?\n\nOK adds to this note. Cancel makes a new one.`)) ask("start", { id: open.id });
+  else ask("start");
+};
+$("rename").onclick = () => { const name = prompt("New name for this note", open.name); if (name) ask("rename", { id: open.id, name }); };
+$("forget").onclick = () => { if (confirm("Forget how everyone you've named sounds? Names already in your notes stay.")) ask("forget_voices"); };
+$("remove").onclick = () => { if (confirm(`Delete “${open.name}” for good?`)) ask("delete", { id: open.id }); };
+drawTop(); drawList(); drawNote();
+ask("state");
+setInterval(() => { if (state.running) { ask("state"); if (open && state.running.id === open.id) ask("open", { id: open.id }); } else if (!document.hidden) ask("state"); }, 4000);
+</script>
+</body>
+</html>

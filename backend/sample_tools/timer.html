@@ -1,0 +1,268 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="⏱">
+<meta name="description" content="Countdowns, stopwatches and pomodoro cycles with a chime when time is up.">
+<title>Timers</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#6d5efc; --ai:#fff1bf;
+          --rest:#30a46c; --done:#e5484d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1f232b; --ink:#e7e9ee; --muted:#8e95a5; --line:#323744; --ai:#4d3f12; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 18px 16px 40px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  input, select, button { font: inherit; color: inherit; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 10px; padding: 7px 14px; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  .add { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; }
+  .add input, .add select { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; min-width: 0; }
+  .add input:focus, .add select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  #newLabel { flex: 2 1 160px; } #newDur { flex: 1 1 90px; }
+  .presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 16px; }
+  .presets button { padding: 3px 10px; font-size: 12px; border-radius: 999px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .card { position: relative; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px 14px;
+          display: flex; flex-direction: column; align-items: center; gap: 8px; transition: background .8s; }
+  .card.ai { background: var(--ai); transition: none; }
+  .card.ringing { animation: ring .6s ease-in-out 6; border-color: var(--done); }
+  @keyframes ring { 50% { transform: scale(1.03); box-shadow: 0 0 0 4px color-mix(in srgb, var(--done) 30%, transparent); } }
+  .label { width: 100%; text-align: center; font-weight: 600; border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 2px 6px; }
+  .label:hover { border-color: var(--line); } .label:focus { outline: 2px solid var(--accent); }
+  .dial { position: relative; width: 140px; height: 140px; }
+  .dial svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+  .dial circle { fill: none; stroke-width: 9; }
+  .dial .bg { stroke: var(--line); } .dial .fg { stroke: var(--accent); stroke-linecap: round; transition: stroke-dashoffset .25s linear; }
+  .card.rest .dial .fg { stroke: var(--rest); } .card.finished .dial .fg { stroke: var(--done); }
+  .time { position: absolute; inset: 0; display: grid; place-items: center; font: 600 28px/1 ui-monospace, Consolas, monospace; font-variant-numeric: tabular-nums; }
+  .sub { position: absolute; left: 0; right: 0; bottom: 34px; text-align: center; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+  .row button { padding: 5px 12px; font-size: 13px; }
+  .x { position: absolute; top: 6px; right: 8px; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; opacity: 0; }
+  .card:hover .x, .card:focus-within .x { opacity: 1; }
+  .empty { text-align: center; color: var(--muted); padding: 30px 0; grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Timers</h1>
+  <form class="add" id="addForm">
+    <input id="newLabel" placeholder="Label, e.g. Tea" aria-label="Timer label">
+    <input id="newDur" placeholder="5m, 1h30m, 90s, 25:00" aria-label="Duration">
+    <select id="newKind" aria-label="Kind"><option value="countdown">Countdown</option><option value="stopwatch">Stopwatch</option><option value="pomodoro">Pomodoro</option></select>
+    <button>Add &amp; start</button>
+  </form>
+  <div class="presets">
+    <button class="ghost" data-preset="pomodoro">🍅 Pomodoro 25/5</button>
+    <button class="ghost" data-preset="5m">5 min</button>
+    <button class="ghost" data-preset="10m">10 min</button>
+    <button class="ghost" data-preset="1h">1 hour</button>
+    <button class="ghost" data-preset="stopwatch">⏱ Stopwatch</button>
+  </div>
+  <div class="grid" id="grid"></div>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+const now = () => Date.now();
+const R = 60, CIRC = 2 * Math.PI * R;
+let rendering = false;
+const ringing = new Set();
+
+const INITIAL = {};
+
+const MANIFEST = {
+  name: "Timers",
+  suggestions: ["Set a 10 minute timer", "Start a pomodoro", "How long is left?"],
+  description: "Countdown timers, stopwatches and pomodoro cycles. Each timer is an element \"timer:<slug>\" with value " +
+    "{label, kind: \"countdown\"|\"stopwatch\"|\"pomodoro\", duration: seconds (countdown), work/rest: seconds (pomodoro), " +
+    "phase: \"work\"|\"rest\", rounds: number, running: boolean, started_at: epoch ms or null, elapsed: ms counted before started_at, " +
+    "finished: boolean, order}. Time left = duration*1000 - elapsed - (running ? now - started_at : 0). " +
+    "Always use the actions to create, start, pause or reset timers — don't compute timestamps yourself.",
+  elements: {
+    "timer:*": { type: "object", properties: { label: "string", kind: "countdown|stopwatch|pomodoro", duration: "seconds", running: "boolean" } },
+  },
+  actions: {
+    add_timer: { description: "Create a timer. args: {label?, duration?: \"10m\"|\"1h30m\"|\"90s\"|\"25:00\"|minutes number, kind?: countdown|stopwatch|pomodoro, start?: boolean (default true)}", params: { label: "string", duration: "string", kind: "string", start: "boolean" } },
+    start: { description: "Start or resume the timer whose label best matches (empty = the most recent one). args: {timer}", params: { timer: "string" } },
+    pause: { description: "Pause a running timer. args: {timer}", params: { timer: "string" } },
+    reset: { description: "Reset a timer back to its full time and stop it. args: {timer}", params: { timer: "string" } },
+    list: { description: "List every timer with its time left, so you can tell the user.", params: {} },
+  },
+  agent_tips: "\"Set a 10 minute tea timer\" → add_timer {label: \"Tea\", duration: \"10m\"}. \"Start a pomodoro\" → add_timer {kind: \"pomodoro\"}. " +
+    "To answer \"how long is left?\" call list.",
+};
+
+const timers = () => Object.entries(CW.state).filter(([id, v]) => id.startsWith("timer:") && v && typeof v === "object")
+  .sort((a, b) => (a[1].order || 0) - (b[1].order || 0));
+const slug = (t) => (t || "timer").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 28) || "timer";
+
+function parseDuration(d) {
+  if (typeof d === "number") return Math.round(d * 60);
+  const s = String(d || "").trim().toLowerCase();
+  if (!s) return 0;
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(parseFloat(s) * 60);  // bare number = minutes
+  if (/^\d+(:\d{1,2}){1,2}$/.test(s)) return s.split(":").reduce((acc, p) => acc * 60 + parseInt(p, 10), 0);
+  let total = 0, matched = false;
+  for (const [, n, u] of s.matchAll(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|m|min|mins|minutes?|s|sec|secs|seconds?)(?![a-z])/g)) {
+    total += parseFloat(n) * (u[0] === "h" ? 3600 : u[0] === "m" ? 60 : 1); matched = true;
+  }
+  return matched ? Math.round(total) : 0;
+}
+
+const spent = (t) => (t.elapsed || 0) + (t.running && t.started_at ? now() - t.started_at : 0);
+const total = (t) => 1000 * (t.kind === "pomodoro" ? (t.phase === "rest" ? t.rest : t.work) : t.duration || 0);
+const left = (t) => Math.max(0, total(t) - spent(t));
+function fmt(ms) {
+  const s = Math.ceil(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  return (h ? `${h}:${String(m).padStart(2, "0")}` : `${m}`) + `:${String(sec).padStart(2, "0")}`;
+}
+const shown = (t) => t.kind === "stopwatch" ? fmt(Math.floor(spent(t) / 1000) * 1000) : fmt(left(t));
+
+function addTimer({ label, duration, kind, start = true } = {}) {
+  kind = ["countdown", "stopwatch", "pomodoro"].includes(kind) ? kind : "countdown";
+  const secs = parseDuration(duration);
+  if (kind === "countdown" && !secs) throw new Error(`can't read the duration "${duration ?? ""}" — try "10m" or "90s"`);
+  label = String(label || "").trim() || (kind === "pomodoro" ? "Focus" : kind === "stopwatch" ? "Stopwatch" : fmt(secs * 1000) + " timer");
+  let id = "timer:" + slug(label);
+  while (CW.state[id]) id += "-" + Math.random().toString(36).slice(2, 5);
+  const order = Math.max(0, ...timers().map(([, v]) => v.order || 0)) + 1;
+  const t = { label, kind, running: !!start && start !== "false", started_at: null, elapsed: 0, finished: false, order };
+  if (kind === "countdown") t.duration = secs;
+  if (kind === "pomodoro") Object.assign(t, { work: secs || 1500, rest: 300, phase: "work", rounds: 0 });
+  if (t.running) t.started_at = now();
+  CW.set(id, t);
+  return id;
+}
+
+function findTimer(q) {
+  const list = timers();
+  const raw = String(q || "").toLowerCase().trim();
+  const exact = list.find(([id]) => id === raw);
+  if (exact) return exact[0];
+  q = raw.replace(/\b(the|timer|my)\b/g, "").trim();
+  if (!q) return (list.find(([, v]) => v.running) || list[list.length - 1] || [])[0];
+  return (list.find(([id, v]) => id === q || v.label.toLowerCase() === q)
+    || list.find(([, v]) => v.label.toLowerCase().includes(q) || q.includes(v.label.toLowerCase()))
+    || list.find(([, v]) => v.kind === q) || [])[0];
+}
+function need(q) { const id = findTimer(q); if (!id) throw new Error(`no timer matches "${q}"`); return id; }
+
+const save = (id, patch) => CW.set(id, { ...CW.state[id], ...patch });
+function start(id) {
+  const t = CW.state[id];
+  if (t.running) return;
+  const restart = t.finished || (t.kind !== "stopwatch" && left(t) <= 0);
+  save(id, { running: true, started_at: now(), finished: false, elapsed: restart ? 0 : t.elapsed || 0 });
+  ringing.delete(id);
+}
+function pause(id) { const t = CW.state[id]; if (t.running) save(id, { running: false, elapsed: spent(t), started_at: null }); }
+function reset(id) {
+  const t = CW.state[id];
+  save(id, { running: false, elapsed: 0, started_at: null, finished: false, ...(t.kind === "pomodoro" ? { phase: "work" } : {}) });
+  ringing.delete(id);
+}
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.35, 0.7].forEach((at) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = 880; g.gain.setValueAtTime(0.15, ctx.currentTime + at); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + at + 0.3);
+      o.connect(g).connect(ctx.destination); o.start(ctx.currentTime + at); o.stop(ctx.currentTime + at + 0.3);
+    });
+  } catch (_) {}
+}
+
+// Runs a few times a second: repaints the clocks and handles timers that just ran out.
+function tick() {
+  if (!ringing.size && !timers().some(([, t]) => t.running)) return;  // nothing counting: nothing to redraw
+  let changed = false;
+  for (const [id, t] of timers()) {
+    if (!t.running || t.kind === "stopwatch" || left(t) > 0) continue;
+    if (t.kind === "pomodoro") {
+      const rest = t.phase !== "rest";
+      save(id, { phase: rest ? "rest" : "work", rounds: (t.rounds || 0) + (rest ? 1 : 0), started_at: now(), elapsed: 0 });
+    } else {
+      save(id, { running: false, finished: true, elapsed: total(t), started_at: null });
+      if (typeof CW !== 'undefined' && CW.event) CW.event('timer_done', { text: '⏰ ' + (t.label || 'Timer') + ' is done!' });
+    }
+    ringing.add(id); changed = true; beep();
+  }
+  if (changed) render(); else paint();
+}
+
+function paint() {
+  for (const card of document.querySelectorAll(".card")) {
+    const t = CW.state[card.dataset.id];
+    if (!t) continue;
+    card.querySelector(".time").textContent = shown(t);
+    const frac = t.kind === "stopwatch" ? (spent(t) % 60000) / 60000 : total(t) ? left(t) / total(t) : 0;
+    card.querySelector(".fg").style.strokeDashoffset = String(CIRC * (1 - frac));
+  }
+}
+
+function render(flash = []) {
+  rendering = true;
+  const active = document.activeElement, key = active?.dataset?.key;
+  const grid = $("#grid");
+  grid.textContent = "";
+  for (const [id, t] of timers()) {
+    const card = document.createElement("div");
+    card.dataset.id = id;
+    card.className = "card" + (t.phase === "rest" ? " rest" : "") + (t.finished ? " finished" : "") +
+      (ringing.has(id) ? " ringing" : "") + (flash.includes(id) ? " ai" : "");
+    const sub = t.kind === "pomodoro" ? `${t.phase === "rest" ? "break" : "focus"} · ${t.rounds || 0} done`
+      : t.kind === "stopwatch" ? "stopwatch" : t.finished ? "time's up" : t.running ? "running" : "paused";
+    card.innerHTML = `<button class="x" title="Delete">×</button><input class="label" aria-label="Timer label">
+      <div class="dial"><svg viewBox="0 0 140 140"><circle class="bg" cx="70" cy="70" r="${R}"/><circle class="fg" cx="70" cy="70" r="${R}" stroke-dasharray="${CIRC}"/></svg>
+      <div class="time"></div><div class="sub"></div></div>
+      <div class="row"><button class="go"></button><button class="ghost rs">Reset</button>${t.kind === "countdown" ? '<button class="ghost plus">+1 min</button>' : ""}</div>`;
+    const label = card.querySelector(".label");
+    label.value = t.label || ""; label.dataset.key = id;
+    card.querySelector(".sub").textContent = sub;
+    const go = card.querySelector(".go");
+    go.textContent = t.running ? "Pause" : t.finished || (t.kind !== "stopwatch" && left(t) <= 0) ? "Restart" : spent(t) ? "Resume" : "Start";
+    go.onclick = () => { CW.state[id].running ? pause(id) : start(id); render(); };
+    card.querySelector(".rs").onclick = () => { reset(id); render(); };
+    const plus = card.querySelector(".plus");
+    if (plus) plus.onclick = () => { save(id, { duration: (CW.state[id].duration || 0) + 60, finished: false }); render(); };
+    card.querySelector(".x").onclick = () => { CW.set(id, null); ringing.delete(id); render(); };
+    label.onfocus = () => { if (!rendering) CW.focus(id, true); };
+    label.onblur = () => { if (!rendering) CW.focus(id, false); };
+    label.oninput = () => save(id, { label: label.value });
+    label.onkeydown = (e) => { if (e.key === "Enter") label.blur(); };
+    grid.append(card);
+    if (flash.includes(id)) requestAnimationFrame(() => requestAnimationFrame(() => card.classList.remove("ai")));
+  }
+  if (!grid.children.length) grid.innerHTML = '<div class="empty">No timers yet — add one above, or ask the agent: "set a 10 minute tea timer".</div>';
+  if (key && key.startsWith("timer:")) grid.querySelector(`[data-key="${CSS.escape(key)}"]`)?.focus();
+  paint();
+  rendering = false;
+}
+
+$("#addForm").onsubmit = (e) => {
+  e.preventDefault();
+  try {
+    addTimer({ label: $("#newLabel").value, duration: $("#newDur").value, kind: $("#newKind").value });
+    $("#newLabel").value = ""; $("#newDur").value = ""; render();
+  } catch (err) { alert(err.message); }
+};
+document.querySelectorAll("[data-preset]").forEach((b) => (b.onclick = () => {
+  const p = b.dataset.preset;
+  addTimer(p === "pomodoro" || p === "stopwatch" ? { kind: p } : { duration: p }); render();
+}));
+
+CW.onApply((patch, source) => render(source === "ai" || source === "action" ? Object.keys(patch) : []));
+CW.onAction("add_timer", (args) => { const id = addTimer(args || {}); render([id]); const t = CW.state[id]; return { id, label: t.label, time: shown(t) }; });
+CW.onAction("start", ({ timer } = {}) => { const id = need(timer); start(id); render([id]); return { started: CW.state[id].label, left: shown(CW.state[id]) }; });
+CW.onAction("pause", ({ timer } = {}) => { const id = need(timer); pause(id); render([id]); return { paused: CW.state[id].label, left: shown(CW.state[id]) }; });
+CW.onAction("reset", ({ timer } = {}) => { const id = need(timer); reset(id); render([id]); return { reset: CW.state[id].label, left: shown(CW.state[id]) }; });
+CW.onAction("list", () => timers().map(([, t]) => ({ title: `${t.label} ${shown(t)}${t.running ? "" : " (paused)"}`, kind: t.kind })));
+
+CW.ready(MANIFEST, INITIAL);
+render();
+setInterval(tick, 250);
+</script>
+</body>
+</html>

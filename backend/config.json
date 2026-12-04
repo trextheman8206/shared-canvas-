@@ -1,0 +1,137 @@
+{
+  "active_profile": "auto",
+  "lmstudio_unload_others": true,
+  "overlay_exclude_from_capture": false,
+  "providers": {
+    "tritmind": {
+      "type": "openai_compat",
+      "label": "Models",
+      "base_url": "http://127.0.0.1:8790/v1",
+      "model": "TritMind",
+      "api_key": "",
+      "timeout": 300,
+      "max_time": 3600,
+      "vision": false,
+      "tool_calling": true
+    },
+    "local": {
+      "type": "local",
+      "kind": "local",
+      "discovery": "local",
+      "label": "Models",
+      "base_url": "http://127.0.0.1:1/v1",
+      "model": "",
+      "vision": true,
+      "timeout": 180,
+      "max_time": 1500
+    },
+    "colab": {
+      "type": "colab",
+      "kind": "cloud",
+      "discovery": "colab",
+      "label": "Google Colab",
+      "model": "",
+      "vision": false,
+      "tool_calling": true,
+      "timeout": 300,
+      "max_time": 900
+    },
+    "devices": {
+      "type": "device",
+      "kind": "device",
+      "discovery": "devices",
+      "label": "Devices",
+      "base_url": "http://127.0.0.1:1/v1",
+      "model": "",
+      "timeout": 300,
+      "max_time": 1500
+    },
+    "anthropic": {
+      "type": "anthropic",
+      "model": "claude-sonnet-5-5",
+      "api_key_env": "ANTHROPIC_API_KEY",
+      "vision": true,
+      "timeout": 300
+    },
+    "openai": {
+      "type": "openai_compat",
+      "base_url": "https://api.openai.com/v1",
+      "model": "gpt-4o",
+      "api_key_env": "OPENAI_API_KEY",
+      "vision": true,
+      "timeout": 90
+    },
+    "gemini": {
+      "type": "openai_compat",
+      "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+      "model": "gemini-3.8-flash",
+      "api_key_env": "GEMINI_API_KEY",
+      "vision": true,
+      "timeout": 90
+    },
+    "dahl": {
+      "type": "openai_compat",
+      "label": "Dahl Inference",
+      "base_url": "https://inference.dahl.global/v1",
+      "model": "MiniMaxAI/MiniMax-M2.7",
+      "api_key_env": "DAHL_API_KEY",
+      "list_models": true,
+      "vision": false,
+      "tool_calling": true,
+      "timeout": 300
+    },
+    "mock": {
+      "type": "mock",
+      "model": "rule-based",
+      "latency": 0.5
+    }
+  },
+  "profiles": {
+    "auto": {
+      "light": [
+        "local",
+        "anthropic",
+        "openai",
+        "gemini",
+        "mock"
+      ],
+      "heavy": [
+        "anthropic",
+        "openai",
+        "gemini",
+        "local",
+        "mock"
+      ]
+    },
+    "local-only": {
+      "light": [
+        "local",
+        "mock"
+      ],
+      "heavy": [
+        "local",
+        "mock"
+      ]
+    },
+    "cloud-only": {
+      "light": [
+        "anthropic",
+        "openai",
+        "gemini"
+      ],
+      "heavy": [
+        "anthropic",
+        "openai",
+        "gemini"
+      ]
+    },
+    "offline-demo": {
+      "light": [
+        "mock"
+      ],
+      "heavy": [
+        "mock"
+      ]
+    }
+  }
+}

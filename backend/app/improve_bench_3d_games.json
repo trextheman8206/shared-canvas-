@@ -1,0 +1,43 @@
+[
+  {
+    "id": "game3d-01",
+    "category": "threejs-game",
+    "ask": "build a playable 3D endless neon tunnel flyer game in three.js where arrow keys or WASD steer a cyan starfighter ship, dodge glowing obstacle rings, collect orbs for score, and press a restart button on crash"
+  },
+  {
+    "id": "game3d-02",
+    "category": "threejs-game",
+    "ask": "make a playable 3D low-poly forest coin collector game in three.js with WASD player movement, composite pine trees, spinning golden coins, shadows, HUD score counter, and a 45 second countdown timer"
+  },
+  {
+    "id": "game3d-03",
+    "category": "threejs-game",
+    "ask": "create a playable 3D rolling ball sky obstacle course game in three.js with keyboard steering, jump with spacebar, moving platforms, gems to collect, score HUD, and a restart button"
+  },
+  {
+    "id": "game3d-04",
+    "category": "threejs-game",
+    "ask": "make a playable 3D cannon target shooter game in three.js where you aim with the mouse, click to fire cannonballs at moving castle blocks and floating targets, with score, ammo counter, and restart button"
+  },
+  {
+    "id": "asset3d-01",
+    "category": "asset3d",
+    "kind": "character",
+    "name": "knight",
+    "ask": "Make a detailed low-poly 3D armored knight character asset with plumed helmet, visored faceplate, breastplate, cape, kite shield, broadsword, articulated arms/legs, and breathing idle animation"
+  },
+  {
+    "id": "asset3d-02",
+    "category": "asset3d",
+    "kind": "tree",
+    "name": "pine_tree",
+    "ask": "Make a layered low-poly 3D evergreen pine tree asset with gnarled tapered trunk, exposed roots, 4 tiered dark emerald foliage crowns, frosted branch tips, and gentle wind sway"
+  },
+  {
+    "id": "asset3d-03",
+    "category": "asset3d",
+    "kind": "building",
+    "name": "cottage",
+    "ask": "Make a detailed 3D cozy timber-frame cottage asset with stone foundation, warm glowing doorway and mullioned windows, pitched red shingle roof, stone chimney with drifting smoke rings, and wooden flower box"
+  }
+]

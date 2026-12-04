@@ -1,0 +1,351 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="📅">
+<meta name="description" content="A week calendar: add, move and cancel events in plain English.">
+<title>Planner</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#e3e6ec; --accent:#6d5efc; --ai:#ffcf3f; --today:#f0eeff; --now:#e5484d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1f232b; --ink:#e7e9ee; --muted:#8e95a5; --line:#2c313c; --today:#262340; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
+  button, input, select { font: inherit; color: inherit; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 12px; background: var(--card); border-bottom: 1px solid var(--line); }
+  .bar h1 { font-size: 16px; margin: 0 8px 0 4px; min-width: 150px; }
+  .btn { background: transparent; border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .hint { margin-left: auto; color: var(--muted); font-size: 12px; }
+  .scroll { flex: 1; min-height: 0; overflow: auto; }
+  .grid { display: grid; grid-template-columns: 52px repeat(7, minmax(96px, 1fr)); min-width: 720px; position: relative; }
+  .head { position: sticky; top: 0; z-index: 3; background: var(--card); border-bottom: 1px solid var(--line); padding: 6px 4px; text-align: center; }
+  .head .dow { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .head .num { font-size: 18px; font-weight: 600; }
+  .head.today .num { color: #fff; background: var(--accent); border-radius: 999px; display: inline-block; min-width: 30px; }
+  .allday { border-bottom: 1px solid var(--line); border-left: 1px solid var(--line); min-height: 30px; padding: 2px; display: grid; gap: 2px; align-content: start; }
+  .gutter { color: var(--muted); font-size: 11px; text-align: right; padding-right: 6px; position: relative; top: -7px; }
+  .col { position: relative; border-left: 1px solid var(--line); }
+  .col.today { background: var(--today); }
+  .slot { height: 44px; border-bottom: 1px solid var(--line); }
+  .slot:nth-child(odd) { border-bottom-style: dashed; }
+  .ev { position: absolute; left: 3px; right: 3px; border-radius: 6px; padding: 2px 6px; color: #fff; overflow: hidden; cursor: grab; font-size: 12px; line-height: 1.25;
+        box-shadow: 0 1px 2px rgba(0,0,0,.2); transition: box-shadow .8s; z-index: 1; }
+  .ev.ai, .chip.ai { box-shadow: 0 0 0 3px var(--ai); transition: none; }
+  .ev .t { font-weight: 600; } .ev .h { opacity: .85; font-size: 11px; }
+  .ev.dragging { opacity: .7; cursor: grabbing; z-index: 4; }
+  .chip { border-radius: 5px; padding: 1px 6px; color: #fff; font-size: 12px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: box-shadow .8s; }
+  .now { position: absolute; left: 0; right: 0; height: 2px; background: var(--now); z-index: 2; pointer-events: none; }
+  .now::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: var(--now); }
+  .pop { position: fixed; z-index: 10; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px; width: 260px; box-shadow: 0 8px 30px rgba(0,0,0,.25); display: none; }
+  .pop label { display: block; font-size: 11px; color: var(--muted); margin: 6px 0 2px; }
+  .pop input, .pop select { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; }
+  .pop .row { display: flex; gap: 6px; } .pop .row > * { flex: 1; min-width: 0; }
+  .pop .acts { display: flex; gap: 6px; margin-top: 10px; } .pop .acts .del { margin-right: auto; color: var(--now); }
+  .colors { display: flex; gap: 5px; margin-top: 4px; }
+  .colors button { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
+  .colors button.on { border-color: var(--ink); }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button class="btn" id="prev" title="Previous week">‹</button>
+  <button class="btn" id="today">Today</button>
+  <button class="btn" id="next" title="Next week">›</button>
+  <h1 id="label"></h1>
+  <button class="btn primary" id="new">+ Event</button>
+  <span class="hint">Click an empty slot to add · drag events to move</span>
+</div>
+<div class="scroll" id="scroll"><div class="grid" id="grid"></div></div>
+<form class="pop" id="pop">
+  <input id="fTitle" placeholder="Event title" aria-label="Title" required>
+  <label for="fDate">Date</label><input id="fDate" type="date" required>
+  <div class="row"><div><label for="fStart">Start</label><input id="fStart" type="time"></div><div><label for="fEnd">End</label><input id="fEnd" type="time"></div></div>
+  <label>Colour</label><div class="colors" id="fColors"></div>
+  <div class="acts"><button type="button" class="btn del" id="fDel">Delete</button><button type="button" class="btn" id="fCancel">Cancel</button><button class="btn primary">Save</button></div>
+</form>
+<script>
+const $ = (s) => document.querySelector(s);
+const START_H = 7, END_H = 22, SLOT = 44;  // px per hour
+const COLORS = { purple: "#6d5efc", blue: "#2f6fed", green: "#30a46c", orange: "#e8792b", red: "#e5484d", pink: "#d6409f", gray: "#6b7385" };
+const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAY_NAMES = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+let editing = null, drag = null, popColor = "purple";
+
+// ---- dates (always local time, never UTC) -------------------------------------------------------
+const pad = (n) => String(n).padStart(2, "0");
+const iso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const parseIso = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const r = new Date(d); r.setDate(r.getDate() + n); return r; };
+const monday = (d) => addDays(d, -((d.getDay() + 6) % 7));
+const today = () => { const n = new Date(); return new Date(n.getFullYear(), n.getMonth(), n.getDate()); };
+
+function parseDate(input) {
+  const s = String(input ?? "").trim().toLowerCase().replace(/^(on|for)\s+/, "").replace(/(\d)(st|nd|rd|th)\b/g, "$1");
+  if (!s || s === "today") return iso(today());
+  if (s === "tomorrow") return iso(addDays(today(), 1));
+  if (s === "yesterday") return iso(addDays(today(), -1));
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  let m;
+  if ((m = s.match(/^(next |this )?(sun|mon|tue|wed|thu|fri|sat)[a-z]*$/))) {
+    const want = DAY_NAMES.findIndex((n) => n.startsWith(m[2]));
+    let diff = (want - today().getDay() + 7) % 7;
+    if (m[1] === "next " && diff === 0) diff = 7;
+    return iso(addDays(today(), diff));
+  }
+  if ((m = s.match(/^in (\d+) (day|week)s?$/))) return iso(addDays(today(), Number(m[1]) * (m[2] === "week" ? 7 : 1)));
+  const monthDay = s.match(/^([a-z]{3})[a-z]* (\d{1,2})(?:,? (\d{4}))?$/) || s.match(/^(\d{1,2}) ([a-z]{3})[a-z]*(?:,? (\d{4}))?$/);
+  if (monthDay) {
+    const [a, b, y] = monthDay.slice(1), mon = MONTHS.indexOf(isNaN(a) ? a : b), day = Number(isNaN(a) ? b : a);
+    if (mon >= 0) {
+      let d = new Date(y ? Number(y) : today().getFullYear(), mon, day);
+      if (!y && d < addDays(today(), -60)) d = new Date(d.getFullYear() + 1, mon, day);  // "Jan 5" in November means next year
+      return iso(d);
+    }
+  }
+  if ((m = s.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?$/))) return iso(new Date(m[3] ? Number(m[3].length === 2 ? "20" + m[3] : m[3]) : today().getFullYear(), Number(m[1]) - 1, Number(m[2])));
+  throw new Error(`can't read the date "${input}" — try "tomorrow", "friday" or "2026-11-03"`);
+}
+
+function parseTime(input) {
+  const s = String(input ?? "").trim().toLowerCase().replace(/\./g, "");
+  if (!s) return "";
+  if (s === "noon" || s === "midday") return "12:00";
+  if (s === "midnight") return "00:00";
+  const m = s.match(/^(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?$/);
+  if (!m) throw new Error(`can't read the time "${input}" — try "3pm" or "15:30"`);
+  let h = Number(m[1]); const min = Number(m[2] || 0), ap = m[3];
+  if (ap?.startsWith("p") && h < 12) h += 12;
+  if (ap?.startsWith("a") && h === 12) h = 0;
+  if (!ap && h >= 1 && h <= 6 && !m[2]) h += 12;  // "at 3" means 3pm on a planner
+  if (h > 23 || min > 59) throw new Error(`"${input}" isn't a time of day`);
+  return `${pad(h)}:${pad(min)}`;
+}
+const mins = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const hhmm = (n) => `${pad(Math.floor(n / 60) % 24)}:${pad(n % 60)}`;
+function parseDuration(d) {
+  const s = String(d ?? "").toLowerCase();
+  let total = 0;
+  for (const [, n, u] of s.matchAll(/(\d+(?:\.\d+)?)\s*(h|hr|hrs|hours?|m|min|mins|minutes?)(?![a-z])/g)) total += parseFloat(n) * (u[0] === "h" ? 60 : 1);
+  return Math.round(total) || (/^\d+$/.test(s.trim()) ? Number(s) : 0);
+}
+const pretty = (t) => { if (!t) return ""; let [h, m] = t.split(":").map(Number); const ap = h >= 12 ? "pm" : "am"; h = h % 12 || 12; return m ? `${h}:${pad(m)}${ap}` : `${h}${ap}`; };
+
+// ---- events ------------------------------------------------------------------------------------------
+const events = () => Object.entries(CW.state).filter(([id, v]) => id.startsWith("event:") && v && typeof v === "object");
+const slug = (t) => (t || "event").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "event";
+const sortDay = (a, b) => (a[1].start || "") .localeCompare(b[1].start || "") || a[1].title.localeCompare(b[1].title);
+const longDate = (s) => parseIso(s).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+const describe = (v) => `${v.title}${v.start ? ` ${pretty(v.start)}${v.end ? "–" + pretty(v.end) : ""}` : " (all day)"}`;
+
+function addEvent({ title, date, start, end, duration, color, notes } = {}) {
+  title = String(title || "").trim();
+  if (!title) throw new Error("the event needs a title");
+  const ev = { title, date: parseDate(date), start: parseTime(start), end: parseTime(end), color: COLORS[color] ? color : "purple" };
+  if (ev.start && !ev.end) ev.end = hhmm(mins(ev.start) + (parseDuration(duration) || 60));
+  if (ev.start && ev.end && mins(ev.end) <= mins(ev.start)) ev.end = hhmm(mins(ev.start) + 60);
+  if (!ev.start) ev.end = "";
+  if (notes) ev.notes = String(notes);
+  let id = "event:" + slug(title);
+  while (CW.state[id]) id += "-" + Math.random().toString(36).slice(2, 5);
+  CW.set(id, ev);
+  return id;
+}
+function findEvent(q) {
+  q = String(q || "").toLowerCase().replace(/^(the|my) /, "").replace(/ (event|meeting|appointment)$/, "").trim();
+  const list = events().sort((a, b) => a[1].date.localeCompare(b[1].date) || sortDay(a, b));
+  const upcoming = (l) => l.find(([, v]) => v.date >= iso(today())) || l[0];
+  return (list.find(([id, v]) => id === q || v.title.toLowerCase() === q)
+    || upcoming(list.filter(([, v]) => v.title.toLowerCase().includes(q)))
+    || upcoming(list.filter(([, v]) => q.split(/\s+/).filter((w) => w.length > 2).some((w) => v.title.toLowerCase().includes(w)))) || [])[0];
+}
+function moveEvent(id, { date, start } = {}) {
+  const v = CW.state[id], patch = { ...v };
+  if (date) patch.date = parseDate(date);
+  if (start) {
+    const len = v.start && v.end ? mins(v.end) - mins(v.start) : 60;
+    patch.start = parseTime(start); patch.end = hhmm(Math.min(mins(patch.start) + len, 24 * 60 - 1));
+  }
+  CW.set(id, patch);
+}
+const dayEvents = (date) => events().filter(([, v]) => v.date === date).sort(sortDay);
+
+// ---- week view ----------------------------------------------------------------------------------------
+const weekStart = () => monday(CW.state.week ? parseIso(CW.state.week) : today());
+function showWeek(d) { CW.set("week", iso(monday(d))); render(); }
+
+function render(flash = []) {
+  const start = weekStart(), days = [...Array(7)].map((_, i) => addDays(start, i)), t = iso(today()), grid = $("#grid");
+  const end = days[6];
+  $("#label").textContent = start.getMonth() === end.getMonth()
+    ? `${start.toLocaleDateString(undefined, { month: "long" })} ${start.getFullYear()}`
+    : `${start.toLocaleDateString(undefined, { month: "short" })} – ${end.toLocaleDateString(undefined, { month: "short", year: "numeric" })}`;
+  grid.textContent = "";
+  const cell = (cls, html = "") => { const d = document.createElement("div"); d.className = cls; d.innerHTML = html; grid.append(d); return d; };
+  cell("head");
+  days.forEach((d, i) => cell("head" + (iso(d) === t ? " today" : ""), `<div class="dow">${DOW[i]}</div><div class="num">${d.getDate()}</div>`));
+  cell("gutter", '<span style="position:relative;top:14px">all day</span>');
+  days.forEach((d) => {
+    const box = cell("allday"); box.dataset.date = iso(d);
+    for (const [id, v] of dayEvents(iso(d)).filter(([, v]) => !v.start)) {
+      const chip = document.createElement("div");
+      chip.className = "chip" + (flash.includes(id) ? " ai" : ""); chip.style.background = COLORS[v.color] || COLORS.purple;
+      chip.textContent = v.title; chip.title = describe(v); chip.dataset.id = id;
+      chip.onclick = (e) => { e.stopPropagation(); openPop(id, e); };
+      box.append(chip);
+      if (flash.includes(id)) requestAnimationFrame(() => requestAnimationFrame(() => chip.classList.remove("ai")));
+    }
+    box.onclick = (e) => openPop(null, e, { date: iso(d) });
+  });
+  const gut = cell("gutter-col");
+  for (let h = START_H; h < END_H; h++) { const g = document.createElement("div"); g.className = "gutter"; g.style.height = SLOT + "px"; g.textContent = h === START_H ? "" : pretty(hhmm(h * 60)); gut.append(g); }
+  days.forEach((d) => {
+    const date = iso(d), col = cell("col" + (date === t ? " today" : ""));
+    col.dataset.date = date;
+    for (let h = START_H; h < END_H; h++) for (const half of [0, 30]) { const s = document.createElement("div"); s.className = "slot"; s.style.height = SLOT / 2 + "px"; s.dataset.time = hhmm(h * 60 + half); col.append(s); }
+    const timed = dayEvents(date).filter(([, v]) => v.start);
+    timed.forEach(([id, v], i) => {
+      const top = (mins(v.start) - START_H * 60) / 60 * SLOT, h = Math.max(18, (mins(v.end || hhmm(mins(v.start) + 60)) - mins(v.start)) / 60 * SLOT - 2);
+      const overl = timed.filter(([, o]) => o.start < (v.end || v.start) && (o.end || o.start) > v.start), lane = overl.findIndex(([oid]) => oid === id);
+      const ev = document.createElement("div");
+      ev.className = "ev" + (flash.includes(id) ? " ai" : ""); ev.dataset.id = id;
+      Object.assign(ev.style, { top: `${Math.max(0, top)}px`, height: `${h}px`, background: COLORS[v.color] || COLORS.purple });
+      if (overl.length > 1) Object.assign(ev.style, { left: `calc(${(lane / overl.length) * 100}% + 2px)`, right: "auto", width: `calc(${100 / overl.length}% - 4px)` });
+      ev.innerHTML = '<div class="t"></div><div class="h"></div>';
+      ev.children[0].textContent = v.title; ev.children[1].textContent = `${pretty(v.start)}–${pretty(v.end)}`;
+      ev.title = describe(v) + (v.notes ? "\n" + v.notes : "");
+      col.append(ev);
+      if (flash.includes(id)) requestAnimationFrame(() => requestAnimationFrame(() => ev.classList.remove("ai")));
+    });
+    if (date === t) {
+      const n = new Date(), top = (n.getHours() * 60 + n.getMinutes() - START_H * 60) / 60 * SLOT;
+      if (top >= 0 && top <= (END_H - START_H) * SLOT) { const line = document.createElement("div"); line.className = "now"; line.style.top = top + "px"; col.append(line); }
+    }
+  });
+}
+
+// ---- pointer: click an empty slot to add, drag an event to move it ---------------------------------
+function slotAt(x, y) {
+  const el = document.elementFromPoint(x, y), col = el?.closest?.(".col");
+  if (!col) return null;
+  const r = col.getBoundingClientRect(), m = Math.round(((y - r.top) / SLOT * 60) / 15) * 15 + START_H * 60;
+  return { date: col.dataset.date, time: hhmm(Math.max(START_H * 60, Math.min(m, END_H * 60 - 15))) };
+}
+$("#grid").addEventListener("pointerdown", (e) => {
+  const ev = e.target.closest?.(".ev");
+  if (ev) { drag = { id: ev.dataset.id, el: ev, y: e.clientY, x: e.clientX, moved: false }; ev.setPointerCapture(e.pointerId); CW.focus(ev.dataset.id, true); e.preventDefault(); }
+});
+$("#grid").addEventListener("pointermove", (e) => {
+  if (!drag) return;
+  if (Math.abs(e.clientY - drag.y) + Math.abs(e.clientX - drag.x) > 4) { drag.moved = true; drag.el.classList.add("dragging"); drag.el.style.transform = `translate(${e.clientX - drag.x}px, ${e.clientY - drag.y}px)`; }
+});
+$("#grid").addEventListener("pointerup", (e) => {
+  const d = drag;
+  if (!d) { const s = slotAt(e.clientX, e.clientY); if (s && !e.target.closest(".ev")) openPop(null, e, { date: s.date, start: s.time }); return; }
+  drag = null; CW.focus(d.id, false);
+  if (!d.moved) { openPop(d.id, e); return; }
+  const topEdge = d.el.getBoundingClientRect().top + 2;  // drop where the event's (dragged) top edge lands
+  d.el.style.visibility = "hidden";
+  const target = slotAt(e.clientX, topEdge) || slotAt(e.clientX, e.clientY);
+  if (target && CW.state[d.id]) moveEvent(d.id, { date: target.date, start: target.time });
+  render();
+});
+
+// ---- popover editor ---------------------------------------------------------------------------------
+for (const [name, hex] of Object.entries(COLORS)) {
+  const b = document.createElement("button"); b.type = "button"; b.style.background = hex; b.title = name; b.dataset.color = name;
+  b.onclick = () => { popColor = name; paintColors(); };
+  $("#fColors").append(b);
+}
+const paintColors = () => document.querySelectorAll("#fColors button").forEach((b) => b.classList.toggle("on", b.dataset.color === popColor));
+function openPop(id, e, preset = {}) {
+  const v = id ? CW.state[id] : { title: "", date: preset.date || iso(today()), start: preset.start || "", end: preset.start ? hhmm(mins(preset.start) + 60) : "", color: "purple" };
+  editing = id;
+  $("#fTitle").value = v.title; $("#fDate").value = v.date; $("#fStart").value = v.start || ""; $("#fEnd").value = v.end || "";
+  popColor = v.color || "purple"; paintColors();
+  $("#fDel").style.display = id ? "" : "none";
+  const pop = $("#pop"); pop.style.display = "block";
+  const x = Math.min((e?.clientX ?? 100) + 8, innerWidth - pop.offsetWidth - 8), y = Math.min((e?.clientY ?? 80) + 8, innerHeight - pop.offsetHeight - 8);
+  Object.assign(pop.style, { left: Math.max(8, x) + "px", top: Math.max(8, y) + "px" });
+  if (id) CW.focus(id, true);
+  $("#fTitle").focus();
+}
+function closePop() { $("#pop").style.display = "none"; if (editing) CW.focus(editing, false); editing = null; }
+$("#pop").onsubmit = (e) => {
+  e.preventDefault();
+  const start = $("#fStart").value, end = $("#fEnd").value;
+  const v = { title: $("#fTitle").value.trim(), date: $("#fDate").value, start, end: start ? (end && end > start ? end : hhmm(mins(start) + 60)) : "", color: popColor };
+  if (!v.title || !v.date) return;
+  if (editing) CW.set(editing, { ...CW.state[editing], ...v }); else addEvent(v);
+  closePop(); render();
+};
+$("#fCancel").onclick = closePop;
+$("#fDel").onclick = () => { if (editing) CW.set(editing, null); closePop(); render(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
+$("#prev").onclick = () => showWeek(addDays(weekStart(), -7));
+$("#next").onclick = () => showWeek(addDays(weekStart(), 7));
+$("#today").onclick = () => showWeek(today());
+$("#new").onclick = (e) => openPop(null, e, { date: iso(today()) });
+
+// ---- bridge -------------------------------------------------------------------------------------------
+const t0 = today();
+const INITIAL = {
+  "week": iso(monday(t0)),
+};
+
+const MANIFEST = {
+  name: "Planner",
+  suggestions: ["Dentist tomorrow at 3pm", "What's on Friday?"],
+  description: `A week calendar. Today is ${iso(t0)} (${DAY_NAMES[t0.getDay()]}). Events are elements "event:<slug>" with value ` +
+    "{title, date: \"YYYY-MM-DD\", start: \"HH:MM\" (24h) or \"\" for all-day, end: \"HH:MM\" or \"\", color: purple|blue|green|orange|red|pink|gray, notes?}. " +
+    "The element \"week\" is the Monday of the week on screen. Prefer the actions: they understand \"tomorrow\", \"friday\", \"3pm\", \"Nov 3\".",
+  elements: {
+    "event:*": { type: "object", properties: { title: "string", date: "YYYY-MM-DD", start: "HH:MM", end: "HH:MM", color: "string" } },
+    "week": { type: "string" },
+  },
+  actions: {
+    add_event: { description: "Add an event. args: {title, date?: \"today\"|\"tomorrow\"|\"friday\"|\"Nov 3\"|\"YYYY-MM-DD\", start?: \"3pm\"|\"15:00\", end?, duration?: \"30m\"|\"2h\", color?}", params: { title: "string", date: "string", start: "string", end: "string", duration: "string", color: "string" } },
+    move_event: { description: "Move an event (found by title) to another day and/or time. args: {event, date?, start?}", params: { event: "string", date: "string", start: "string" } },
+    delete_event: { description: "Delete the event whose title best matches. args: {event}", params: { event: "string" } },
+    list_day: { description: "List the events on a day so you can tell the user. args: {date?: default today}", params: { date: "string" } },
+    show_week: { description: "Show the week containing a date. args: {date}", params: { date: "string" } },
+  },
+  agent_tips: "\"Dentist tomorrow at 3pm\" → add_event {title: \"Dentist\", date: \"tomorrow\", start: \"3pm\"}. " +
+    "\"What's on Friday?\" → list_day {date: \"friday\"}. Pass dates and times as the user said them.",
+};
+
+CW.onApply((patch, source) => { if (!drag) render(source === "ai" || source === "action" ? Object.keys(patch) : []); });
+CW.onAction("add_event", (args = {}) => {
+  const id = addEvent(args), v = CW.state[id];
+  if (monday(parseIso(v.date)) - weekStart() !== 0) CW.set("week", iso(monday(parseIso(v.date))));
+  render([id]); return { id, added: `${describe(v)} on ${v.date}`, answer: `Added ${describe(v)} on ${longDate(v.date)}.` };
+});
+CW.onAction("move_event", ({ event, date, start } = {}) => {
+  const id = findEvent(event);
+  if (!id) throw new Error(`no event matches "${event}"`);
+  if (!date && !start) throw new Error("say where to move it: a date and/or a start time");
+  moveEvent(id, { date, start });
+  const v = CW.state[id];
+  if (monday(parseIso(v.date)) - weekStart() !== 0) CW.set("week", iso(monday(parseIso(v.date))));
+  render([id]); return { moved: `${describe(v)} on ${v.date}`, answer: `Moved to ${describe(v)} on ${longDate(v.date)}.` };
+});
+CW.onAction("delete_event", ({ event } = {}) => {
+  const id = findEvent(event);
+  if (!id) throw new Error(`no event matches "${event}"`);
+  const v = CW.state[id]; CW.set(id, null); render();
+  return { deleted: `${describe(v)} on ${v.date}`, answer: `Cancelled ${describe(v)} on ${longDate(v.date)}.` };
+});
+CW.onAction("list_day", ({ date } = {}) => {
+  const d = parseDate(date);
+  return dayEvents(d).map(([, v]) => ({ title: `${describe(v)}`, date: d }));
+});
+CW.onAction("show_week", ({ date } = {}) => { const d = parseIso(parseDate(date)); showWeek(d); return { week_of: iso(monday(d)) }; });
+
+CW.ready(MANIFEST, INITIAL);
+render();
+requestAnimationFrame(() => { $("#scroll").scrollTop = Math.max(0, (8 - START_H) * SLOT); });
+setInterval(() => { if (!drag && !editing) render(); }, 60000);  // keep the "now" line moving
+</script>
+</body>
+</html>

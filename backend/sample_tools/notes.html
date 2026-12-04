@@ -1,0 +1,258 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="🗒">
+<meta name="description" content="Markdown notes with live preview, search and pinning.">
+<title>Notes</title>
+<style>
+  :root { --bg:#f6f7f9; --panel:#eceef2; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#6d5efc; --ai:#fff1bf; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --panel:#1b1e25; --card:#22262e; --ink:#e7e9ee; --muted:#8e95a5; --line:#323744; --ai:#4d3f12; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.5 system-ui, sans-serif; background: var(--bg); color: var(--ink); display: grid; grid-template-columns: 240px 1fr; }
+  @media (max-width: 640px) { body { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } aside { max-height: 34vh; } }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .side-head { display: flex; gap: 6px; padding: 12px; }
+  .side-head input { flex: 1; min-width: 0; }
+  input, textarea, button { font: inherit; color: inherit; }
+  input { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 9px; }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  button { background: var(--accent); color: #fff; border: 0; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+  button.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+  ul { list-style: none; margin: 0; padding: 0 8px 12px; overflow-y: auto; }
+  li { padding: 8px 10px; border-radius: 8px; cursor: pointer; transition: background .8s; }
+  li:hover { background: var(--card); }
+  li.active { background: var(--card); box-shadow: inset 3px 0 0 var(--accent); }
+  li.ai { background: var(--ai); transition: none; }
+  li .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  li .s { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  main { display: grid; grid-template-rows: auto 1fr; min-height: 0; min-width: 0; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+  .bar input { flex: 1; min-width: 120px; font-size: 16px; font-weight: 600; border-color: transparent; background: transparent; }
+  .bar input:hover { border-color: var(--line); }
+  .panes { display: grid; grid-template-columns: 1fr 1fr; min-height: 0; min-width: 0; }
+  .panes.write, .panes.read { grid-template-columns: 1fr; }
+  .panes.write .preview, .panes.read textarea { display: none; }
+  @media (max-width: 900px) {
+    .panes.split { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    .panes.split .preview { border-left: 0; border-top: 1px solid var(--line); }
+  }
+  textarea { border: 0; resize: none; padding: 16px; background: var(--card); line-height: 1.6; font-family: ui-monospace, Consolas, monospace; font-size: 13px; transition: background .8s; min-height: 0; }
+  textarea.ai { background: var(--ai); transition: none; }
+  .preview { padding: 16px 22px; overflow: auto; border-left: 1px solid var(--line); min-width: 0; }
+  .panes > * { overflow: auto; }
+  .preview h1, .preview h2, .preview h3 { margin: .8em 0 .3em; line-height: 1.25; }
+  .preview h1 { font-size: 1.6em; } .preview h2 { font-size: 1.3em; } .preview h3 { font-size: 1.1em; }
+  .preview code { background: var(--panel); padding: 1px 5px; border-radius: 4px; font-size: .92em; }
+  .preview pre { background: var(--panel); padding: 10px 12px; border-radius: 8px; overflow: auto; }
+  .preview pre code { background: none; padding: 0; }
+  .preview blockquote { margin: .5em 0; padding-left: 12px; border-left: 3px solid var(--accent); color: var(--muted); }
+  .preview a { color: var(--accent); }
+  .preview li { padding: 0; cursor: default; } .preview li:hover { background: none; }
+  .preview ul { list-style: disc; padding-left: 22px; } .preview ol { padding-left: 22px; }
+  .preview ul.tasks { list-style: none; padding-left: 4px; }
+  .empty { display: grid; place-items: center; color: var(--muted); height: 100%; text-align: center; padding: 20px; }
+  .seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--muted); border-radius: 0; padding: 4px 9px; }
+  .seg button.on { background: var(--accent); color: #fff; }
+  .meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .bulk { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 0 12px 10px; font-size: 12px; color: var(--muted); }
+  .bulk button { padding: 4px 8px; font-size: 12px; }
+  .bulk button.danger { background: #dc2626; }
+  .bulk button:disabled { opacity: .5; cursor: default; }
+  li.pickrow { display: flex; gap: 8px; align-items: flex-start; }
+  li.pickrow input { margin-top: 3px; accent-color: var(--accent); }
+  li.pickrow > div { min-width: 0; flex: 1; }
+</style>
+</head>
+<body>
+<aside>
+  <div class="side-head">
+    <input id="search" placeholder="Search notes" aria-label="Search notes">
+    <button id="pick" class="ghost" title="Choose several notes to delete">☑</button>
+    <button id="new" title="New note">+</button>
+  </div>
+  <div id="bulk" class="bulk" hidden></div>
+  <ul id="list"></ul>
+</aside>
+<main id="main"></main>
+<script>
+const $ = (s) => document.querySelector(s);
+const list = $("#list"), main = $("#main"), search = $("#search");
+let view = "split", rendering = false;
+
+const INITIAL = { "active": "" };
+
+const MANIFEST = {
+  name: "Notes",
+  suggestions: ["New note called Ideas", "Search my notes for todo"],
+  description: "Markdown notes. Each note is its own element with id \"note:<slug>\" and value " +
+    "{title: string, body: markdown string, updated: unix ms, pinned: boolean}. Create a note by writing a new " +
+    "note:<slug> id; delete it by deleting the element. The element \"active\" holds the id of the note shown on " +
+    "screen — set it to show a note to the human. Use markdown in body: # headings, **bold**, - lists, - [ ] checkboxes.",
+  elements: {
+    "note:*": { type: "object", properties: { title: "string", body: "markdown", updated: "number", pinned: "boolean" } },
+    "active": { type: "string", description: "id of the note on screen" },
+  },
+  actions: {
+    new_note: { description: "Create a note and show it. args: {title, body}", params: { title: "string", body: "string" } },
+    append: { description: "Append markdown to the end of a note (default: the active note). args: {note, text}", params: { note: "string", text: "string" } },
+    export_note: { description: "Return a note as markdown with a suggested file name (default: the active note). args: {note?}", params: { note: "string" } },
+    search: { description: "Find notes whose title or body contains text. args: {query}; returns [{id, title, snippet}]", params: { query: "string" } },
+  },
+  agent_tips: "To add to a note, prefer the append action over rewriting the whole body. To save a note to Documents, call export_note and write its markdown with the files tool. To open a .md file as a note, read it with the files tool and pass it to new_note.",
+};
+
+const notes = () => Object.entries(CW.state).filter(([id, v]) => id.startsWith("note:") && v && typeof v === "object");
+const slug = (t) => (t || "note").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 30) || "note";
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const ago = (t) => { const s = (Date.now() - (t || 0)) / 1000; return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : new Date(t).toLocaleDateString(); };
+
+// Tiny, safe markdown: escape everything first, then add a small set of formatting back.
+function inline(s) {
+  return esc(s)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>")
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+}
+function markdown(src) {
+  const out = []; let list = null, code = null;
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const line of (src || "").split("\n")) {
+    if (code !== null) { if (/^```/.test(line)) { out.push(`<pre><code>${esc(code)}</code></pre>`); code = null; } else code += (code ? "\n" : "") + line; continue; }
+    if (/^```/.test(line)) { close(); code = ""; continue; }
+    let m;
+    if ((m = line.match(/^(#{1,3})\s+(.*)/))) { close(); out.push(`<h${m[1].length}>${inline(m[2])}</h${m[1].length}>`); }
+    else if ((m = line.match(/^\s*[-*]\s+\[( |x)\]\s+(.*)/i))) { if (list !== "ul class=tasks") { close(); out.push('<ul class="tasks">'); list = "ul class=tasks"; } out.push(`<li>${m[1].trim() ? "☑" : "☐"} ${inline(m[2])}</li>`); }
+    else if ((m = line.match(/^\s*[-*]\s+(.*)/))) { if (list !== "ul") { close(); out.push("<ul>"); list = "ul"; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = line.match(/^\s*\d+[.)]\s+(.*)/))) { if (list !== "ol") { close(); out.push("<ol>"); list = "ol"; } out.push(`<li>${inline(m[1])}</li>`); }
+    else if ((m = line.match(/^>\s?(.*)/))) { close(); out.push(`<blockquote>${inline(m[1])}</blockquote>`); }
+    else if (!line.trim()) { close(); }
+    else { close(); out.push(`<p>${inline(line)}</p>`); }
+  }
+  if (code !== null) out.push(`<pre><code>${esc(code)}</code></pre>`);
+  close();
+  return out.join("\n").replace(/<\/ul class=tasks>/g, "</ul>");
+}
+
+function renderList(flash = []) {
+  const q = search.value.trim().toLowerCase();
+  const items = notes()
+    .filter(([, n]) => !q || (n.title + " " + n.body).toLowerCase().includes(q))
+    .sort((a, b) => (b[1].pinned - a[1].pinned) || (b[1].updated || 0) - (a[1].updated || 0));
+  list.textContent = "";
+  for (const [id, n] of items) {
+    const li = document.createElement("li");
+    li.className = (id === CW.state.active ? "active" : "") + (flash.includes(id) ? " ai" : "") + (picked ? " pickrow" : "");
+    const text = `<div class="t">${n.pinned ? "📌 " : ""}${esc(n.title || "Untitled")}</div><div class="s">${esc((n.body || "").replace(/[#*>`\-\[\]]/g, "").slice(0, 60)) || "Empty note"}</div>`;
+    if (picked) {
+      li.innerHTML = `<input type="checkbox" aria-label="Choose ${esc(n.title || "Untitled")}"${picked.has(id) ? " checked" : ""}><div>${text}</div>`;
+      li.onclick = () => { picked.has(id) ? picked.delete(id) : picked.add(id); renderList(); };
+    } else {
+      li.innerHTML = text;
+      li.onclick = () => { CW.set("active", id); render(); };
+    }
+    list.append(li);
+    if (flash.includes(id)) requestAnimationFrame(() => requestAnimationFrame(() => li.classList.remove("ai")));
+  }
+  if (!items.length) list.innerHTML = `<li class="s" style="cursor:default">${q ? "No matches" : "No notes yet"}</li>`;
+  paintBulk(items.map(([id]) => id));
+}
+
+// Choosing several notes, to delete them together. "Select all" picks every note the search shows.
+let picked = null;
+function paintBulk(shown) {
+  const bar = $("#bulk");
+  $("#pick").textContent = picked ? "Done" : "☑";
+  bar.hidden = !picked;
+  if (!picked) return;
+  for (const id of [...picked]) if (!CW.state[id]) picked.delete(id);
+  const every = shown.length && shown.every((id) => picked.has(id));
+  bar.innerHTML = `<button class="ghost" id="all">${every ? "None" : "Select all"}</button><span>${picked.size} chosen</span><button class="danger" id="delPicked"${picked.size ? "" : " disabled"}>Delete</button>`;
+  $("#all").onclick = () => { shown.forEach((id) => (every ? picked.delete(id) : picked.add(id))); renderList(); };
+  $("#delPicked").onclick = () => {
+    if (!confirm(`Delete ${picked.size} note${picked.size === 1 ? "" : "s"}? This can't be undone.`)) return;
+    for (const id of picked) CW.set(id, null);
+    if (picked.has(CW.state.active)) { const next = notes().find(([k]) => !picked.has(k)); CW.set("active", next ? next[0] : ""); }
+    picked = null; render();
+  };
+}
+$("#pick").onclick = () => { picked = picked ? null : new Set(); renderList(); };
+
+function renderMain(flash = []) {
+  const id = CW.state.active, n = CW.state[id];
+  if (!n) { main.innerHTML = `<div class="empty">Pick a note or press + to start one.<br>You can also ask the agent: “write a note about…”.</div>`; return; }
+  const editing = document.activeElement && document.activeElement.dataset.key === id;
+  if (!editing || !$("#body")) {
+    main.innerHTML = `
+      <div class="bar">
+        <input id="title" data-key="${esc(id)}" aria-label="Note title">
+        <span class="meta" id="meta"></span>
+        <div class="seg"><button data-v="write">Write</button><button data-v="split">Split</button><button data-v="read">Read</button></div>
+        <button class="ghost" id="pin" title="Pin">📌</button>
+        <button class="ghost" id="del" title="Delete note">🗑</button>
+      </div>
+      <div class="panes ${view}"><textarea id="body" data-key="${esc(id)}" aria-label="Note body" spellcheck="true"></textarea><div class="preview" id="preview"></div></div>`;
+    const title = $("#title"), body = $("#body");
+    title.value = n.title || ""; body.value = n.body || "";
+    for (const el of [title, body]) {
+      el.onfocus = () => { if (!rendering) CW.focus(id, true); };
+      el.onblur = () => { if (!rendering) CW.focus(id, false); };
+    }
+    title.oninput = () => { CW.set(id, { ...CW.state[id], title: title.value, updated: Date.now() }); renderList(); };
+    body.oninput = () => { CW.set(id, { ...CW.state[id], body: body.value, updated: Date.now() }); $("#preview").innerHTML = markdown(body.value); renderList(); };
+    main.querySelectorAll(".seg button").forEach((b) => { b.classList.toggle("on", b.dataset.v === view); b.onclick = () => { view = b.dataset.v; renderMain(); }; });
+    $("#pin").onclick = () => { CW.set(id, { ...CW.state[id], pinned: !CW.state[id].pinned }); render(); };
+    $("#del").onclick = () => { if (!confirm(`Delete “${CW.state[id].title || "Untitled"}”?`)) return; const next = notes().find(([k]) => k !== id); CW.set(id, null); CW.set("active", next ? next[0] : ""); render(); };
+  }
+  $("#preview").innerHTML = markdown(n.body);
+  $("#meta").textContent = `edited ${ago(n.updated)}`;
+  if (flash.includes(id)) { const b = $("#body"); b.classList.add("ai"); requestAnimationFrame(() => requestAnimationFrame(() => b.classList.remove("ai"))); }
+}
+
+function render(flash = []) { rendering = true; renderList(flash); renderMain(flash); rendering = false; }
+
+function newNote(title, body) {
+  let id = "note:" + slug(title);
+  while (CW.state[id]) id += "-" + Math.random().toString(36).slice(2, 5);
+  CW.set(id, { title: title || "Untitled", body: body || "", updated: Date.now(), pinned: false });
+  CW.set("active", id);
+  return id;
+}
+
+$("#new").onclick = () => { newNote("Untitled", ""); render(); setTimeout(() => $("#title")?.select(), 0); };
+search.oninput = () => renderList();
+
+CW.onApply((patch, source) => render(source === "ai" || source === "action" ? Object.keys(patch) : []));
+CW.onAction("new_note", ({ title, body }) => { const id = newNote(title, body); render([id]); return { id }; });
+CW.onAction("append", ({ note, text }) => {
+  const id = note && CW.state[note] ? note : (note && CW.state["note:" + slug(note)] ? "note:" + slug(note) : CW.state.active);
+  const n = CW.state[id];
+  if (!n) throw new Error("no such note");
+  CW.set(id, { ...n, body: (n.body ? n.body.replace(/\s*$/, "") + "\n\n" : "") + (text || ""), updated: Date.now() });
+  render([id]);
+  return { id };
+});
+CW.onAction("search", ({ query }) => {
+  const q = String(query || "").toLowerCase();
+  return notes().filter(([, n]) => (n.title + " " + n.body).toLowerCase().includes(q))
+    .map(([id, n]) => ({ id, title: n.title, snippet: (n.body || "").slice(0, 120) }));
+});
+
+CW.onAction("export_note", ({ note } = {}) => {
+  const q = String(note || "").toLowerCase();
+  const notes = Object.entries(CW.state).filter(([id, v]) => id.startsWith("note:") && v);
+  const found = q ? notes.find(([id, v]) => id === note || String(v.title || "").toLowerCase().includes(q)) : notes.find(([id]) => id === CW.state.active);
+  if (!found) throw new Error(q ? `no note matches "${note}"` : "no note is open");
+  const title = found[1].title || "Untitled";
+  return { title, filename: `${title.replace(/[^\w -]+/g, "").trim() || "note"}.md`, markdown: `# ${title}\n\n${found[1].body || ""}\n` };
+});
+
+CW.ready(MANIFEST, INITIAL);
+render();
+setInterval(() => { const m = $("#meta"), n = CW.state[CW.state.active]; if (m && n) m.textContent = `edited ${ago(n.updated)}`; }, 30000);
+</script>
+</body>
+</html>

@@ -1,0 +1,1164 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cw-icon" content="🪄">
+<meta name="description" content="Drag or tap 119 components onto a canvas, resize them, stack them on top of each other, link them so they work together, and export a working app as one HTML file.">
+<title>Visual App Builder</title>
+<style id="app-css">
+.vab-app{--ink:#e2e8f0;--muted:#94a3b8;--line:rgba(148,163,184,.28);--panel:rgba(15,23,42,.72);--accent:#6366f1;color:var(--ink);font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-wrap:wrap;align-content:flex-start;gap:14px}
+.vab-app *{box-sizing:border-box}
+.vab-w{min-width:0;width:100%}.vab-w.half{width:calc(50% - 7px)}
+@media (max-width:600px){.vab-w.half{width:100%}}
+.vab-app h1,.vab-app h2,.vab-app h3{margin:0;line-height:1.2}.vab-app p{margin:0}
+.vab-app label.t{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
+.vab-app input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]),.vab-app textarea,.vab-app select{width:100%;font:inherit;color:var(--ink);background:rgba(2,6,23,.55);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.vab-app textarea{min-height:88px;resize:vertical}.vab-app input[type=range]{width:100%;accent-color:var(--accent)}
+.vab-app input:focus,.vab-app textarea:focus,.vab-app select:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.vab-btn{font:inherit;font-weight:600;cursor:pointer;color:#fff;background:var(--accent);border:0;border-radius:10px;padding:8px 14px}.vab-btn:hover{filter:brightness(1.12)}
+.vab-btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.vab-box{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+.vab-slot{display:flex;flex-direction:row;flex-wrap:wrap;gap:14px;min-height:40px;margin-top:8px}.vab-slot>.vab-w:not(.half),.vab-slot>.cmp:not(.half){width:100%}
+.vab-mono{font:12.5px/1.5 ui-monospace,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.vab-toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer}.vab-toggle input{position:absolute;opacity:0}.vab-toggle i{width:40px;height:22px;border-radius:99px;background:#475569;position:relative;transition:.15s}.vab-toggle i:after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.15s}.vab-toggle input:checked+i{background:var(--accent)}.vab-toggle input:checked+i:after{left:20px}
+.vab-opt{display:flex;gap:8px;align-items:center;margin:3px 0}.vab-swatches{display:flex;flex-wrap:wrap;gap:8px}.vab-swatches button{width:30px;height:30px;border-radius:9px;border:2px solid transparent;cursor:pointer}.vab-swatches button.on{border-color:#fff}
+.vab-drop{border:2px dashed var(--line);border-radius:12px;padding:18px;text-align:center;color:var(--muted);cursor:pointer;display:block;position:relative}.vab-drop input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+.vab-search{display:flex;gap:8px}.vab-progress{height:10px;border-radius:99px;background:rgba(148,163,184,.25);overflow:hidden}.vab-progress i{display:block;height:100%;background:var(--accent)}
+.vab-alert{border-radius:12px;padding:10px 12px;border:1px solid}.vab-alert.info{background:rgba(59,130,246,.15);border-color:rgba(59,130,246,.5)}.vab-alert.success{background:rgba(34,197,94,.15);border-color:rgba(34,197,94,.5)}.vab-alert.warning{background:rgba(245,158,11,.15);border-color:rgba(245,158,11,.5)}.vab-alert.error{background:rgba(239,68,68,.15);border-color:rgba(239,68,68,.5)}
+.vab-badge{display:inline-block;border-radius:99px;padding:2px 10px;font-size:12px;font-weight:600;background:var(--accent);color:#fff}
+.vab-counter{display:flex;align-items:center;gap:12px}.vab-counter b{font-size:22px;min-width:40px;text-align:center}
+.vab-stars button{background:none;border:0;font-size:24px;cursor:pointer;color:#475569;padding:0 2px}.vab-stars button.on{color:#f59e0b}
+.vab-clock{font:700 28px ui-monospace,Consolas,monospace;letter-spacing:1px}.vab-crumb{display:flex;flex-wrap:wrap;gap:6px;color:var(--muted)}.vab-crumb b{color:var(--ink)}
+.vab-pages{display:flex;flex-wrap:wrap;gap:6px}.vab-pages button{min-width:34px;height:34px;border-radius:9px;border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer}.vab-pages button.on{background:var(--accent);color:#fff;border-color:transparent}
+.vab-steps{display:flex;flex-wrap:wrap;gap:8px}.vab-steps button{flex:1;min-width:80px;background:transparent;border:0;border-top:3px solid var(--line);color:var(--muted);padding:6px 2px;text-align:left;cursor:pointer;font:inherit;font-size:12px}.vab-steps button.on{border-color:var(--accent);color:var(--ink);font-weight:600}
+.vab-chat{display:flex}.vab-chat.me{justify-content:flex-end}.vab-chat span{max-width:80%;border-radius:14px;padding:8px 12px;background:rgba(148,163,184,.2)}.vab-chat.me span{background:var(--accent);color:#fff}
+.vab-tabs{display:flex;flex-wrap:wrap;gap:4px;border-bottom:1px solid var(--line);margin-bottom:8px}.vab-tabs button{background:none;border:0;border-bottom:2px solid transparent;color:var(--muted);padding:6px 10px;cursor:pointer;font:inherit}.vab-tabs button.on{color:var(--ink);border-color:var(--accent)}
+.vab-table{width:100%;border-collapse:collapse;font-size:13px}.vab-table th,.vab-table td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left}.vab-table th{cursor:pointer;color:var(--muted)}.vab-scroll{overflow-x:auto}
+.vab-stat small{color:var(--muted)}.vab-stat b{display:block;font-size:26px}.vab-stat em{font-style:normal;color:#22c55e;font-size:12px}
+.vab-profile{display:flex;gap:12px;align-items:center}.vab-avatar{width:52px;height:52px;border-radius:50%;object-fit:cover;background:var(--accent);display:grid;place-items:center;font-weight:700;font-size:20px;color:#fff;flex:none}
+.vab-img{max-width:100%;border-radius:12px;display:block}.vab-empty{color:var(--muted);text-align:center;padding:18px;border:1px dashed var(--line);border-radius:12px}
+.vab-video{width:100%;border-radius:12px;background:#000}.vab-audio{width:100%}
+.vab-tip{display:inline-flex;gap:6px;align-items:center}.vab-tip i{font-style:normal;width:18px;height:18px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;display:grid;place-items:center;cursor:help}
+.vab-modal-back{position:fixed;inset:0;z-index:50;background:rgba(2,6,23,.7);display:grid;place-items:center;padding:18px}.vab-modal{width:min(520px,100%);max-height:85vh;overflow:auto;background:#0f172a;border:1px solid var(--line);border-radius:16px;padding:16px}
+.vab-toast{position:fixed;right:16px;bottom:16px;z-index:60;background:#0f172a;color:#e2e8f0;border:1px solid rgba(148,163,184,.4);border-radius:12px;padding:10px 14px;box-shadow:0 12px 30px rgba(0,0,0,.45);max-width:calc(100% - 32px)}
+.vab-preview{width:100%;height:220px;border:1px solid var(--line);border-radius:10px;background:#fff}
+.vab-ok{color:#22c55e}.vab-bad{color:#f87171}.vab-kw{color:#c084fc}.vab-str{color:#86efac}.vab-num{color:#fbbf24}.vab-com{color:#64748b}
+.vab-json details{margin-left:12px}.vab-json summary{cursor:pointer}.vab-json span.k{color:#93c5fd}
+.vab-page{min-height:100vh;margin:0;padding:24px}.vab-page>.vab-app{max-width:900px;margin:0 auto}
+</style>
+<style>
+:root{color-scheme:dark;--bg:#020617;--side:#0f172a;--line2:#1e293b;--ink2:#e2e8f0;--mut2:#94a3b8;--acc:#6366f1}
+*{box-sizing:border-box}html,body{height:100%}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink2);font:13px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;cursor:pointer}
+header.top{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 14px;background:var(--side);border-bottom:1px solid var(--line2)}
+.brand{display:flex;gap:10px;align-items:center;min-width:0}.logo{width:36px;height:36px;border-radius:11px;background:linear-gradient(135deg,#4f46e5,#8b5cf6);display:grid;place-items:center;font-size:18px;flex:none}
+.brand h1{margin:0;font-size:14px}.brand p{margin:0;font-size:11px;color:var(--mut2)}.brand code{color:#a5b4fc}
+.actions{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.actions input{background:var(--bg);border:1px solid #334155;border-radius:10px;color:#fff;padding:6px 10px;width:140px;font:inherit;font-size:12px}
+.tbtn{background:#1e293b;border:1px solid #334155;color:var(--ink2);border-radius:10px;padding:6px 10px;font-size:12px;font-weight:600}.tbtn:hover{background:#334155}.tbtn:disabled{opacity:.4;cursor:default}
+.tbtn.main{background:linear-gradient(90deg,#4f46e5,#7c3aed);border:0;color:#fff}.tbtn.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.work{flex:1;min-height:0;display:flex}
+aside{width:290px;flex:none;background:var(--side);padding:12px;overflow-y:auto}aside.left{border-right:1px solid var(--line2)}aside.right{border-left:1px solid var(--line2)}
+h2.sec{font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut2);margin:0 0 8px}
+.seg{display:flex;gap:4px;margin-bottom:10px}.seg button{flex:1;background:#1e293b;border:0;color:var(--mut2);padding:6px;border-radius:9px;font-weight:600;font-size:12px}.seg button.on{background:var(--acc);color:#fff}
+.grp{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#818cf8;margin:12px 0 5px}
+.item{width:100%;display:flex;gap:10px;align-items:center;text-align:left;background:rgba(30,41,59,.8);border:1px solid rgba(51,65,85,.6);color:inherit;border-radius:12px;padding:7px 9px;margin-bottom:6px;cursor:grab}.item:hover{background:#1e293b;border-color:#6366f1}
+.item span.ic{width:30px;height:30px;border-radius:9px;background:rgba(49,46,129,.6);display:grid;place-items:center;font-size:15px;flex:none}.item b{display:block;font-size:13px;font-weight:500}.item small{color:var(--mut2);font-size:11px}
+#search{width:100%;background:var(--bg);border:1px solid #334155;color:#fff;border-radius:10px;padding:7px 10px;margin-bottom:6px;font:inherit}
+main{flex:1;min-width:0;overflow-y:auto;padding:18px;display:flex;flex-direction:column;align-items:center}
+#stage{width:100%;max-width:880px;min-height:640px;border-radius:22px;border:1px solid var(--line2);box-shadow:0 20px 50px rgba(0,0,0,.45);position:relative;overflow:hidden}
+#inner{padding:36px 20px 20px;min-height:640px;position:relative}
+#empty{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:var(--mut2);padding:24px;pointer-events:none}#empty div{font-size:30px}#empty h3{margin:6px 0 2px;color:var(--ink2)}
+.edit .cmp{position:relative;border-radius:10px;outline:1px dashed transparent;outline-offset:3px;cursor:pointer;min-width:0}.edit .cmp:hover{outline-color:rgba(129,140,248,.55)}.edit .cmp.sel{outline:2px solid #818cf8}
+.edit .cmp *{pointer-events:none}.edit .cmp .cmp,.edit .cmp [data-drop]{pointer-events:auto}
+.edit [data-drop].over{background:rgba(99,102,241,.14);border-radius:10px}.edit .vab-slot{border:1px dashed rgba(148,163,184,.3);border-radius:10px;padding:8px}
+.cmp{width:100%}.cmp.half{width:calc(50% - 7px)}
+.ins{height:3px;width:100%;background:#818cf8;border-radius:3px}
+.edit .cmp .vab-h{pointer-events:auto}
+.vab-h{position:absolute;z-index:30;touch-action:none;user-select:none}
+.vab-h.size{width:14px;height:14px;background:#fff;border:2px solid #6366f1;border-radius:4px}
+.vab-h.right{right:-7px;top:calc(50% - 7px);cursor:ew-resize}.vab-h.bottom{bottom:-7px;left:calc(50% - 7px);cursor:ns-resize}.vab-h.corner{right:-7px;bottom:-7px;cursor:nwse-resize}
+.vab-h.tool{top:-30px;height:26px;min-width:30px;padding:0 7px;border:0;border-radius:8px;background:#6366f1;color:#fff;font-size:12px;font-weight:600;display:grid;place-items:center;white-space:nowrap}
+.vab-h.move{left:0;cursor:move}.vab-h.link{left:96px;cursor:crosshair;background:#0891b2}
+.cmp.drop-on{outline:3px solid #22d3ee!important;outline-offset:2px}
+#wires{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:25;overflow:visible}
+#wires path{fill:none;stroke:#22d3ee;stroke-width:2;stroke-dasharray:6 4}#wires path.on{stroke:#f0abfc;stroke-width:3}#wires text{fill:#a5f3fc;font:600 10px system-ui;paint-order:stroke;stroke:#020617;stroke-width:3px}
+.link-row{display:flex;gap:6px;align-items:center;font-size:11px;background:#0f172a;border:1px solid #334155;border-radius:8px;padding:4px 6px;margin-bottom:5px}.link-row span{flex:1;min-width:0}.link-row button{background:none;border:0;color:#fca5a5}
+.tbtn.waiting{outline:2px solid #22d3ee}
+.card2{background:rgba(30,41,59,.45);border:1px solid var(--line2);border-radius:14px;padding:10px;margin-bottom:10px}
+.fld{margin-bottom:9px}.fld>label{display:block;font-size:11px;color:var(--mut2);margin-bottom:3px}
+.fld input:not([type=color]):not([type=checkbox]),.fld textarea,.fld select{width:100%;background:var(--bg);border:1px solid #334155;border-radius:8px;color:#fff;padding:6px 8px;font:inherit;font-size:12px}.fld textarea{min-height:64px;resize:vertical}
+.fld input[type=color]{width:42px;height:30px;border:0;background:none;padding:0;cursor:pointer}.fld input[type=range]{padding:0;accent-color:var(--acc)}
+.rowb{display:flex;gap:5px;flex-wrap:wrap}.rowb .tbtn{flex:1}.danger{color:#fca5a5}
+.hint{font-size:11px;color:var(--mut2);margin:4px 0}.swatch-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.swatch-grid button{height:38px;border-radius:9px;border:2px solid transparent}.swatch-grid button.on{border-color:#fff}
+.stop{display:flex;gap:6px;align-items:center;margin-bottom:5px}.stop input[type=range]{flex:1;accent-color:var(--acc)}.stop input[type=color]{width:30px;height:26px;border:0;background:none;padding:0}.stop button{background:none;border:0;color:#fca5a5}
+nav.mob{display:none}
+@media (max-width:860px){
+  .brand p{display:none}.actions input{width:110px}
+  .work{display:block;overflow:hidden;position:relative}
+  aside,main{position:absolute;inset:0;width:auto;display:none;border:0!important}
+  body[data-panel=tools] aside.left,body[data-panel=inspect] aside.right{display:block}
+  body[data-panel=canvas] main{display:flex}main{padding:10px}#inner{padding:12px}#stage,#inner{min-height:420px}
+  nav.mob{display:flex;background:var(--side);border-top:1px solid var(--line2)}nav.mob button{flex:1;background:none;border:0;color:var(--mut2);padding:10px 4px;font-weight:600}nav.mob button.on{color:#a5b4fc}
+  .cmp.half{width:100%}
+}
+</style>
+</head>
+<body data-panel="tools">
+<header class="top">
+  <div class="brand"><div class="logo">🪄</div><div><h1>Visual App Builder Studio</h1><p>Drag or tap components • Exports ready-to-use HTML with <code>CW.ready()</code></p></div></div>
+  <div class="actions">
+    <input id="appName" value="My Custom App" aria-label="App name">
+    <button class="tbtn" id="undo" title="Undo">↩</button><button class="tbtn" id="redo" title="Redo">↪</button>
+    <button class="tbtn" id="previewBtn">👁 Preview</button>
+    <button class="tbtn" id="saveToolBtn">🧩 Save as tool</button>
+    <button class="tbtn main" id="exportBtn">⬇ Export HTML</button>
+  </div>
+</header>
+<div class="work">
+  <aside class="left">
+    <div class="seg"><button id="tabTools" class="on">🧱 Tools</button><button id="tabBg">🎨 Background</button></div>
+    <div id="toolsPanel"><input id="search" placeholder="Search components…" aria-label="Search components"><p class="hint">Drag onto the canvas, or tap to add. A selected box catches new items.</p><div id="pool"></div></div>
+    <div id="bgPanel" hidden></div>
+  </aside>
+  <main id="scroller"><div id="stage"><div id="inner"><div id="root" class="vab-app edit" data-drop="root"></div><div id="empty"><div>🧩</div><h3>App canvas ready</h3><p>Add components from the Tools list.<br>The page grows as you add more.</p></div></div></div></main>
+  <aside class="right"><h2 class="sec">Inspector &amp; logic</h2><div id="inspector"></div></aside>
+</div>
+<nav class="mob"><button data-p="tools" class="on">🧱 Tools</button><button data-p="canvas">📱 Canvas</button><button data-p="inspect">⚙ Inspect</button></nav>
+
+<script id="runtime">
+/* The app's runtime. This exact script is copied into every exported file, so a built app works on its own. */
+(function () {
+  "use strict";
+  function h(tag, attrs) {
+    var el = document.createElement(tag), a = attrs || {};
+    Object.keys(a).forEach(function (k) {
+      if (a[k] === undefined || a[k] === null || a[k] === false) return;
+      if (k === "class") el.className = a[k];
+      else if (k === "text") el.textContent = a[k];
+      else if (k === "style") el.style.cssText = a[k];
+      else if (k.slice(0, 2) === "on") el.addEventListener(k.slice(2), a[k]);
+      else if (k === "value" || k === "checked") el[k] = a[k];
+      else el.setAttribute(k, a[k] === true ? "" : a[k]);
+    });
+    for (var i = 2; i < arguments.length; i++) if (arguments[i] != null) el.append(arguments[i]);
+    return el;
+  }
+  var lines = function (s) { return String(s == null ? "" : s).split("\n").map(function (x) { return x.trim(); }).filter(Boolean); };
+  function toast(text) { var t = h("div", { class: "vab-toast", text: text }); document.body.append(t); setTimeout(function () { t.remove(); }, 3000); }
+  function highlight(code) {
+    var box = h("pre", { class: "vab-mono", style: "margin:0" }), re = /(\/\/[^\n]*|#[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`[^`]*`)|\b(\d+(?:\.\d+)?)\b|\b(function|return|const|let|var|if|else|for|while|class|def|import|from|new|async|await|try|catch|true|false|null|None|True|False)\b/g, last = 0, m;
+    code = String(code || "");
+    while ((m = re.exec(code))) {
+      box.append(code.slice(last, m.index));
+      box.append(h("span", { class: m[1] ? "vab-com" : m[2] ? "vab-str" : m[3] ? "vab-num" : "vab-kw", text: m[0] }));
+      last = m.index + m[0].length;
+    }
+    box.append(code.slice(last));
+    return box;
+  }
+  function jsonNode(key, v) {
+    var label = key === null ? null : h("span", { class: "k", text: key + ": " });
+    if (v && typeof v === "object") {
+      var entries = Array.isArray(v) ? v.map(function (x, i) { return [i, x]; }) : Object.keys(v).map(function (k) { return [k, v[k]]; });
+      var d = h("details", { open: true }, h("summary", null, label, Array.isArray(v) ? "[" + v.length + "]" : "{" + entries.length + "}"));
+      entries.forEach(function (e) { d.append(jsonNode(e[0], e[1])); });
+      return d;
+    }
+    return h("div", { style: "margin-left:14px" }, label, JSON.stringify(v));
+  }
+  function runCode(code, out) {
+    // Inline <script> rather than eval: tool pages forbid eval. A syntax error arrives as a window error.
+    out.replaceChildren();
+    var say = function (cls, text) { out.append(h("div", { class: cls, text: text })); };
+    var failed = false, onErr = function (e) { failed = true; e.preventDefault(); say("vab-bad", "✖ " + String(e.message).replace(/^Uncaught /, "").replace(/Failed to execute .*?: /, "") + (e.lineno ? " (line " + Math.max(1, e.lineno - 1) + ")" : "")); };
+    window.addEventListener("error", onErr);
+    var realLog = console.log;
+    window.__vabLog = function () { say("", [].map.call(arguments, function (a) { return typeof a === "string" ? a : JSON.stringify(a); }).join(" ")); };
+    window.__vabErr = function (e) { failed = true; say("vab-bad", "✖ " + e); };
+    console.log = window.__vabLog;
+    var s = document.createElement("script");
+    s.textContent = "try{\n" + code + "\n}catch(e){__vabErr(e)}";
+    document.body.append(s); s.remove();
+    console.log = realLog;
+    window.removeEventListener("error", onErr);
+    if (!failed) say("vab-ok", "✔ No errors");
+  }
+
+  /* Each type: label, icon, description, group, default props, editable fields, and build(c, ctx) → element.
+     A widget's live value goes through ctx.api({get, set}), so buttons (and the AI) can read and change it. */
+  var G = ["Typography & Text", "Inputs & Controls", "AI & Code Tools", "Containers & Layout", "Data & Media", "Indicators & Navigation"];
+  var F = { text: function (k, l) { return [k, l || "Text", "text"]; }, area: function (k, l) { return [k, l || "Text", "area"]; }, label: ["label", "Label", "text"], opts: ["options", "Options (one per line)", "area"], num: function (k, l) { return [k, l, "num"]; } };
+  function field(c, control) { return c.props.label ? h("div", null, h("label", { class: "t", text: c.props.label }), control) : control; }
+  var TYPES = {
+    heading: { g: 0, i: "🔠", n: "Heading", d: "Titles & headers", p: { text: "A clear headline", level: "2" }, f: [F.text("text"), ["level", "Size", "select", ["1", "2", "3"]]],
+      b: function (c, x) { var e = h("h" + c.props.level, { text: c.props.text }); e.style.fontSize = { 1: "32px", 2: "24px", 3: "18px" }[c.props.level]; x.api({ get: function () { return e.textContent; }, set: function (v) { e.textContent = v; } }); return e; } },
+    paragraph: { g: 0, i: "¶", n: "Paragraph", d: "Body descriptive text", p: { text: "Describe what this part of your app does." }, f: [F.area("text")],
+      b: function (c, x) { var e = h("p", { text: c.props.text, style: "white-space:pre-wrap" }); x.api({ get: function () { return e.textContent; }, set: function (v) { e.textContent = v; } }); return e; } },
+    richtext: { g: 0, i: "🖋", n: "Rich Text Note", d: "Formatted note editor box", p: { text: "Select text and press B, I or U." }, f: [F.area("text", "Starting text")],
+      b: function (c, x) {
+        var e = h("div", { contenteditable: "true", style: "min-height:70px;outline:none", text: c.props.text });
+        var cmd = function (name, t) { return h("button", { class: "vab-btn ghost", style: "padding:2px 10px;margin-right:4px", text: t, onmousedown: function (ev) { ev.preventDefault(); document.execCommand(name); } }); };
+        x.api({ get: function () { return e.textContent; }, set: function (v) { e.textContent = v; } });
+        return h("div", { class: "vab-box" }, h("div", { style: "margin-bottom:6px" }, cmd("bold", "B"), cmd("italic", "I"), cmd("underline", "U")), e);
+      } },
+    tooltip: { g: 0, i: "❓", n: "Tooltip Info", d: "Hover info helper box", p: { text: "Hover the i", tip: "Helpful detail goes here." }, f: [F.text("text"), F.text("tip", "Tooltip")],
+      b: function (c) { return h("span", { class: "vab-tip" }, c.props.text, h("i", { title: c.props.tip, text: "i", onclick: function () { toast(c.props.tip); } })); } },
+    button: { g: 1, i: "⚡", n: "Action Button", d: "Trigger actions & connect outputs", p: { text: "Click me", action: "toast", message: "It works!", source: "", target: "" }, logic: true, f: [F.text("text", "Button text")],
+      b: function (c, x) { return h("button", { class: "vab-btn", text: c.props.text, onclick: function () { x.fire(c); } }); } },
+    input: { g: 1, i: "⌨", n: "Text Input", d: "User prompts and queries", p: { label: "Your name", placeholder: "Type here…" }, f: [F.label, F.text("placeholder", "Placeholder")],
+      b: function (c, x) { var e = h("input", { placeholder: c.props.placeholder, oninput: function () { x.changed(); } }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; } }); return field(c, e); } },
+    textarea: { g: 1, i: "📝", n: "Multi-line Textarea", d: "Long user inputs", p: { label: "Details", placeholder: "Write as much as you like…" }, f: [F.label, F.text("placeholder", "Placeholder")],
+      b: function (c, x) { var e = h("textarea", { placeholder: c.props.placeholder, oninput: function () { x.changed(); } }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; } }); return field(c, e); } },
+    toggle: { g: 1, i: "🔘", n: "Toggle Switch", d: "ON/OFF state switch", p: { label: "Enable it" }, f: [F.label],
+      b: function (c, x) { var e = h("input", { type: "checkbox", onchange: function () { x.changed(); } }); x.api({ get: function () { return e.checked; }, set: function (v) { e.checked = !!v; } }); return h("label", { class: "vab-toggle" }, e, h("i"), c.props.label); } },
+    select: { g: 1, i: "📋", n: "Dropdown Select", d: "Select options menu", p: { label: "Choose one", options: "First\nSecond\nThird" }, f: [F.label, F.opts],
+      b: function (c, x) { var e = h("select", { onchange: function () { x.changed(); } }); lines(c.props.options).forEach(function (o) { e.append(h("option", { text: o })); }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; } }); return field(c, e); } },
+    slider: { g: 1, i: "🎚", n: "Slider / Range", d: "Numeric value slider", p: { label: "Amount", min: 0, max: 100, value: 40 }, f: [F.label, F.num("min", "Min"), F.num("max", "Max"), F.num("value", "Start")],
+      b: function (c, x) { var n = h("b", { text: c.props.value }), e = h("input", { type: "range", min: c.props.min, max: c.props.max, value: c.props.value, oninput: function () { n.textContent = e.value; x.changed(); } }); x.api({ get: function () { return Number(e.value); }, set: function (v) { e.value = v; n.textContent = e.value; } }); return h("div", null, h("label", { class: "t" }, c.props.label + ": ", n), e); } },
+    checkboxgroup: { g: 1, i: "☑", n: "Checkbox Group", d: "Multi-selection options", p: { label: "Pick any", options: "Red\nGreen\nBlue" }, f: [F.label, F.opts],
+      b: function (c, x) { var box = field(c, h("div")), wrap = box.lastChild, items = lines(c.props.options).map(function (o) { var i = h("input", { type: "checkbox", onchange: function () { x.changed(); } }); wrap.append(h("label", { class: "vab-opt" }, i, o)); return [o, i]; }); x.api({ get: function () { return items.filter(function (p) { return p[1].checked; }).map(function (p) { return p[0]; }); }, set: function (v) { items.forEach(function (p) { p[1].checked = [].concat(v || []).indexOf(p[0]) >= 0; }); } }); return box; } },
+    radiogroup: { g: 1, i: "🔵", n: "Radio Group", d: "Single choice options", p: { label: "Pick one", options: "Yes\nNo\nMaybe" }, f: [F.label, F.opts],
+      b: function (c, x) { var box = field(c, h("div")), wrap = box.lastChild, items = lines(c.props.options).map(function (o) { var i = h("input", { type: "radio", name: "r" + c.id, onchange: function () { x.changed(); } }); wrap.append(h("label", { class: "vab-opt" }, i, o)); return [o, i]; }); x.api({ get: function () { var s = items.filter(function (p) { return p[1].checked; })[0]; return s ? s[0] : ""; }, set: function (v) { items.forEach(function (p) { p[1].checked = p[0] === v; }); } }); return box; } },
+    fileupload: { g: 1, i: "☁", n: "File Upload Box", d: "Dropzone file upload", p: { label: "Drop a file here, or tap to choose" }, f: [F.label],
+      b: function (c, x) { var name = "", msg = h("span", { text: c.props.label }), i = h("input", { type: "file", onchange: function () { name = i.files[0] ? i.files[0].name : ""; msg.textContent = name || c.props.label; x.changed(); } }); x.api({ get: function () { return name; }, set: function () {} }); return h("label", { class: "vab-drop" }, i, "☁ ", msg); } },
+    colorpalette: { g: 1, i: "🎨", n: "Color Palette", d: "Color selection widget", p: { label: "Choose a color", options: "#6366f1\n#ec4899\n#f59e0b\n#22c55e\n#06b6d4\n#ef4444" }, f: [F.label, ["options", "Colors (one per line)", "area"]],
+      b: function (c, x) { var val = "", box = h("div", { class: "vab-swatches" }), mark = function () { [].forEach.call(box.children, function (b) { b.classList.toggle("on", b.dataset.c === val); }); }; lines(c.props.options).forEach(function (o) { var b = h("button", { style: "background:" + o, "aria-label": o, onclick: function () { val = o; mark(); x.changed(); } }); b.dataset.c = o; box.append(b); }); x.api({ get: function () { return val; }, set: function (v) { val = v; mark(); } }); return field(c, box); } },
+    searchbar: { g: 1, i: "🔍", n: "Search Bar", d: "Search field; can send to a box", p: { placeholder: "Search…", button: "Search", target: "" }, targets: true, f: [F.text("placeholder", "Placeholder"), F.text("button", "Button text")],
+      b: function (c, x) { var e = h("input", { placeholder: c.props.placeholder, oninput: function () { x.changed(); } }), go = function () { if (c.props.target) x.setValue(c.props.target, e.value); else if (!x.links("submit")) toast("Searching for: " + e.value); x.happened("submit"); }; e.addEventListener("keydown", function (ev) { if (ev.key === "Enter") go(); }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; }, run: go }); return h("div", { class: "vab-search" }, e, c.props.button ? h("button", { class: "vab-btn", text: c.props.button, onclick: go }) : null); } },
+    codeprompt: { g: 2, i: "⌘", n: "Code/Prompt Box", d: "User prompt input area", p: { label: "Prompt", placeholder: "Ask for something…" }, f: [F.label, F.text("placeholder", "Placeholder")],
+      b: function (c, x) { var e = h("textarea", { class: "vab-mono", placeholder: c.props.placeholder, oninput: function () { x.changed(); } }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; } }); return field(c, e); } },
+    aioutput: { g: 2, i: "🤖", n: "AI Response Box", d: "AI response destination", p: { text: "The AI's answer shows up here." }, f: [F.area("text", "Starting text")],
+      b: function (c, x) { var e = h("div", { style: "white-space:pre-wrap", text: c.props.text }); x.api({ get: function () { return e.textContent; }, set: function (v) { e.textContent = v; x.changed(); } }); return h("div", { class: "vab-box" }, h("label", { class: "t", text: "🤖 AI response" }), e); } },
+    codedebugger: { g: 2, i: "🐞", n: "Code Debugger & Runner", d: "Runs JavaScript, reports errors", p: { code: "const total = 2 + 2;\nconsole.log('total is', total);" }, f: [["code", "Starting code", "area"]],
+      b: function (c, x) { var e = h("textarea", { class: "vab-mono", value: c.props.code, oninput: function () { x.changed(); } }), out = h("div", { class: "vab-mono", style: "margin-top:8px" }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; }, run: function () { runCode(e.value, out); } }); return h("div", { class: "vab-box" }, e, h("button", { class: "vab-btn", style: "margin-top:8px", text: "▶ Run & check", onclick: function () { runCode(e.value, out); } }), out); } },
+    livepreview: { g: 2, i: "🪟", n: "Live HTML Preview", d: "Renders live HTML/JS output", p: { code: "<h2 style=\"font-family:sans-serif\">Hello!</h2>\n<button onclick=\"this.textContent='Clicked'\">Try me</button>" }, f: [["code", "Starting HTML", "area"]],
+      b: function (c, x) { var e = h("textarea", { class: "vab-mono", value: c.props.code }), f = h("iframe", { class: "vab-preview", sandbox: "allow-scripts", title: "Live preview" }), show = function () { f.srcdoc = e.value; }; e.addEventListener("input", function () { show(); x.changed(); }); show(); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; show(); } }); return h("div", null, e, h("div", { style: "height:8px" }), f); } },
+    codesyntax: { g: 2, i: "💻", n: "Syntax Highlight Block", d: "Formatted code display", p: { code: "function greet(name) {\n  // say hello\n  return 'Hello ' + name;\n}" }, f: [["code", "Code", "area"]],
+      b: function (c, x) { var box = h("div", { class: "vab-box" }, highlight(c.props.code)); x.api({ get: function () { return c.props.code; }, set: function (v) { box.replaceChildren(highlight(v)); } }); return box; } },
+    jsontree: { g: 2, i: "🌳", n: "JSON Data Tree", d: "Interactive JSON viewer", p: { json: "{\n  \"name\": \"Ada\",\n  \"tags\": [\"math\", \"code\"],\n  \"active\": true\n}" }, f: [["json", "JSON", "area"]],
+      b: function (c, x) { var box = h("div", { class: "vab-box vab-json vab-mono" }), val = c.props.json, draw = function () { box.replaceChildren(); try { box.append(jsonNode(null, JSON.parse(val))); } catch (e) { box.append(h("span", { class: "vab-bad", text: "Not valid JSON: " + e.message })); } }; draw(); x.api({ get: function () { return val; }, set: function (v) { val = typeof v === "string" ? v : JSON.stringify(v); draw(); } }); return box; } },
+    card: { g: 3, i: "🟦", n: "Card Container", d: "Nest elements inside box", box: 1, p: { title: "Card title" }, f: [F.text("title", "Title")],
+      b: function (c, x) { return h("div", { class: "vab-box" }, c.props.title ? h("h3", { text: c.props.title }) : null, x.slot()); } },
+    formgroup: { g: 3, i: "📁", n: "Form Group Box", d: "Container field wrapper", box: 1, p: { title: "Your details" }, f: [F.text("title", "Legend")],
+      b: function (c, x) { return h("fieldset", { class: "vab-box", style: "margin:0" }, h("legend", { text: c.props.title, style: "padding:0 6px;font-weight:600" }), x.slot()); } },
+    accordion: { g: 3, i: "🪗", n: "Accordion Panel", d: "Collapsible section box", box: 1, p: { title: "Click to expand", text: "Hidden details." }, f: [F.text("title", "Title"), F.area("text")],
+      b: function (c, x) { return h("details", { class: "vab-box", open: x.editing || undefined }, h("summary", { text: c.props.title, style: "cursor:pointer;font-weight:600" }), c.props.text ? h("p", { text: c.props.text, style: "margin-top:8px" }) : null, x.slot()); } },
+    tabspanel: { g: 3, i: "🗂", n: "Tabs Panel", d: "Tabbed content container", box: 1, p: { tabs: "First\nSecond\nThird", active: 0 }, f: [["tabs", "Tabs (one per line)", "area"], F.num("active", "Tab being edited (0 = first)")],
+      b: function (c, x) { var names = lines(c.props.tabs), active = Math.min(Number(c.props.active) || 0, names.length - 1), bar = h("div", { class: "vab-tabs" }), body = h("div"); var show = function () { [].forEach.call(bar.children, function (b, i) { b.classList.toggle("on", i === active); }); body.replaceChildren(x.slot(active)); }; names.forEach(function (n, i) { bar.append(h("button", { text: n, onclick: function () { active = i; show(); } })); }); show(); return h("div", { class: "vab-box" }, bar, body); } },
+    modaldialog: { g: 3, i: "🪟", n: "Modal Dialog", d: "Popup container dialog", box: 1, p: { button: "Open dialog", title: "Dialog title" }, f: [F.text("button", "Opener text"), F.text("title", "Title")],
+      b: function (c, x) {
+        if (x.editing) return h("div", { class: "vab-box" }, h("b", { text: "🪟 " + c.props.title }), h("div", { class: "hint", text: "Opens as a popup. Build its contents here." }), x.slot());
+        var open = function () { var back = h("div", { class: "vab-modal-back", onclick: function (e) { if (e.target === back) back.remove(); } }, h("div", { class: "vab-modal vab-app", style: "--ink:#e2e8f0" }, h("div", { style: "display:flex;justify-content:space-between;width:100%" }, h("b", { text: c.props.title }), h("button", { class: "vab-btn ghost", text: "✕", onclick: function () { back.remove(); } })), x.slot())); document.body.append(back); };
+        x.api({ get: function () { return ""; }, set: function () {}, run: open });
+        return h("button", { class: "vab-btn", text: c.props.button, onclick: open });
+      } },
+    divider: { g: 3, i: "➖", n: "Divider Line", d: "Horizontal separator", p: {}, f: [], b: function () { return h("hr", { style: "border:0;border-top:1px solid var(--line);margin:4px 0" }); } },
+    image: { g: 4, i: "🖼", n: "Image Element", d: "Picture or avatar box", p: { src: "", alt: "" }, f: [["src", "Image", "image"], F.text("alt", "Description")],
+      b: function (c, x) { var e = c.props.src ? h("img", { class: "vab-img", src: c.props.src, alt: c.props.alt }) : h("div", { class: "vab-empty", text: "🖼 Choose an image in the inspector" }); x.api({ get: function () { return c.props.src; }, set: function (v) { if (e.tagName === "IMG") e.src = v; } }); return e; } },
+    video: { g: 4, i: "🎬", n: "Video Player", d: "Embedded video player", p: { src: "" }, f: [["src", "Video", "media"]],
+      b: function (c) { return c.props.src ? h("video", { class: "vab-video", src: c.props.src, controls: true }) : h("div", { class: "vab-empty", text: "🎬 Choose a video in the inspector" }); } },
+    audio: { g: 4, i: "🎵", n: "Audio Player", d: "Audio playback widget", p: { src: "" }, f: [["src", "Audio", "media"]],
+      b: function (c) { return c.props.src ? h("audio", { class: "vab-audio", src: c.props.src, controls: true }) : h("div", { class: "vab-empty", text: "🎵 Choose audio in the inspector" }); } },
+    table: { g: 4, i: "📊", n: "Data Grid / Table", d: "Tabular data grid", p: { csv: "Name, Score, City\nAda, 98, London\nLin, 87, Taipei\nSam, 91, Austin" }, f: [["csv", "Rows (commas between cells)", "area"]],
+      b: function (c, x) {
+        var box = h("div", { class: "vab-scroll" }), csv = c.props.csv, sortCol = -1, dir = 1;
+        var draw = function () {
+          var rows = lines(csv).map(function (l) { return l.split(",").map(function (s) { return s.trim(); }); }), head = rows.shift() || [];
+          if (sortCol >= 0) rows.sort(function (a, b) { var p = Number(a[sortCol]), q = Number(b[sortCol]); return dir * (isNaN(p) || isNaN(q) ? String(a[sortCol]).localeCompare(b[sortCol]) : p - q); });
+          var t = h("table", { class: "vab-table" }), tr = h("tr");
+          head.forEach(function (n, i) { tr.append(h("th", { text: n + (i === sortCol ? (dir > 0 ? " ▲" : " ▼") : ""), onclick: function () { dir = sortCol === i ? -dir : 1; sortCol = i; draw(); } })); });
+          t.append(h("thead", null, tr));
+          var tb = h("tbody"); rows.forEach(function (r) { var row = h("tr"); r.forEach(function (v) { row.append(h("td", { text: v })); }); tb.append(row); }); t.append(tb);
+          box.replaceChildren(t);
+        };
+        draw(); x.api({ get: function () { return csv; }, set: function (v) { csv = String(v); draw(); } }); return box;
+      } },
+    statcard: { g: 4, i: "📈", n: "Stat / Metric Card", d: "KPI metric display card", p: { label: "Monthly users", value: "12,480", change: "▲ 8.2%" }, f: [F.label, F.text("value", "Value"), F.text("change", "Change")],
+      b: function (c, x) { var v = h("b", { text: c.props.value }); x.api({ get: function () { return v.textContent; }, set: function (t) { v.textContent = t; } }); return h("div", { class: "vab-box vab-stat" }, h("small", { text: c.props.label }), v, h("em", { text: c.props.change })); } },
+    userprofile: { g: 4, i: "🪪", n: "User Profile Card", d: "Avatar & user detail card", p: { name: "Ada Lovelace", role: "Engineer", src: "" }, f: [F.text("name", "Name"), F.text("role", "Role"), ["src", "Picture", "image"]],
+      b: function (c) { return h("div", { class: "vab-box vab-profile" }, c.props.src ? h("img", { class: "vab-avatar", src: c.props.src, alt: "" }) : h("div", { class: "vab-avatar", text: (c.props.name || "?").charAt(0) }), h("div", null, h("b", { text: c.props.name }), h("div", { style: "color:var(--muted)", text: c.props.role }))); } },
+    progress: { g: 5, i: "⏳", n: "Progress Bar", d: "Completion indicator bar", p: { label: "Progress", value: 60 }, f: [F.label, F.num("value", "Percent")],
+      b: function (c, x) { var bar = h("i"), set = function (v) { bar.style.width = Math.max(0, Math.min(100, Number(v) || 0)) + "%"; bar.dataset.v = v; }; set(c.props.value); x.api({ get: function () { return Number(bar.dataset.v); }, set: set }); return h("div", null, h("label", { class: "t", text: c.props.label }), h("div", { class: "vab-progress" }, bar)); } },
+    alert: { g: 5, i: "⚠", n: "Alert Box", d: "System notice message box", p: { text: "Heads up: this is a notice.", kind: "info" }, f: [F.text("text"), ["kind", "Kind", "select", ["info", "success", "warning", "error"]]],
+      b: function (c, x) { var e = h("div", { class: "vab-alert " + c.props.kind, text: c.props.text }); x.api({ get: function () { return e.textContent; }, set: function (v) { e.textContent = v; } }); return e; } },
+    toast: { g: 5, i: "🔔", n: "Toast Notification", d: "Floating alert popup notice", p: { button: "Show notification", text: "Saved!" }, f: [F.text("button", "Button text"), F.text("text", "Notification")],
+      b: function (c, x) { x.api({ get: function () { return c.props.text; }, set: function (v) { toast(v); }, run: function () { toast(c.props.text); } }); return h("button", { class: "vab-btn ghost", text: "🔔 " + c.props.button, onclick: function () { toast(c.props.text); } }); } },
+    counter: { g: 5, i: "🔢", n: "Counter Component", d: "Incremental number counter", p: { value: 0, step: 1 }, f: [F.num("value", "Start"), F.num("step", "Step")],
+      b: function (c, x) { var n = Number(c.props.value) || 0, s = Number(c.props.step) || 1, b = h("b", { text: n }), set = function (v) { n = Number(v) || 0; b.textContent = n; x.changed(); }; x.api({ get: function () { return n; }, set: set, run: function () { set(n + s); } }); return h("div", { class: "vab-counter" }, h("button", { class: "vab-btn ghost", text: "−", onclick: function () { set(n - s); } }), b, h("button", { class: "vab-btn", text: "+", onclick: function () { set(n + s); } })); } },
+    badge: { g: 5, i: "🏷", n: "Status Badge", d: "Label badge indicator", p: { text: "Active", color: "#6366f1" }, f: [F.text("text"), ["color", "Color", "color"]],
+      b: function (c, x) { var e = h("span", { class: "vab-badge", text: c.props.text, style: "background:" + c.props.color }); x.api({ get: function () { return e.textContent; }, set: function (v) { e.textContent = v; } }); return e; } },
+    rating: { g: 5, i: "⭐", n: "Rating Stars", d: "Score star rating widget", p: { value: 3 }, f: [F.num("value", "Stars (0-5)")],
+      b: function (c, x) { var v = Number(c.props.value) || 0, box = h("div", { class: "vab-stars" }), draw = function () { [].forEach.call(box.children, function (b, i) { b.classList.toggle("on", i < v); }); }; for (var i = 1; i <= 5; i++) (function (n) { box.append(h("button", { text: "★", "aria-label": n + " stars", onclick: function () { v = n; draw(); x.changed(); } })); })(i); draw(); x.api({ get: function () { return v; }, set: function (n) { v = Number(n) || 0; draw(); } }); return box; } },
+    timeclock: { g: 5, i: "🕒", n: "Digital Clock", d: "Live digital clock display", p: {}, f: [],
+      b: function (c, x) { var e = h("div", { class: "vab-clock" }), tick = function () { e.textContent = new Date().toLocaleTimeString(); }; tick(); x.interval(tick, 1000); return e; } },
+    breadcrumb: { g: 5, i: "›", n: "Breadcrumb Bar", d: "Navigation breadcrumbs", p: { options: "Home\nProjects\nThis page" }, f: [F.opts],
+      b: function (c) { var box = h("div", { class: "vab-crumb" }), l = lines(c.props.options); l.forEach(function (o, i) { box.append(i === l.length - 1 ? h("b", { text: o }) : h("span", { text: o + "  ›" })); }); return box; } },
+    pagination: { g: 5, i: "…", n: "Pagination Bar", d: "Page number navigation", p: { pages: 5, value: 1 }, f: [F.num("pages", "Pages"), F.num("value", "Current")],
+      b: function (c, x) { var v = Number(c.props.value) || 1, box = h("div", { class: "vab-pages" }), draw = function () { [].forEach.call(box.children, function (b, i) { b.classList.toggle("on", i + 1 === v); }); }; for (var i = 1; i <= Math.min(Number(c.props.pages) || 1, 50); i++) (function (n) { box.append(h("button", { text: n, onclick: function () { v = n; draw(); x.changed(); } })); })(i); draw(); x.api({ get: function () { return v; }, set: function (n) { v = Number(n) || 1; draw(); } }); return box; } },
+    steptracker: { g: 5, i: "✅", n: "Step Progress Tracker", d: "Multi-step progress bar", p: { options: "Start\nDetails\nReview\nDone", value: 2 }, f: [["options", "Steps (one per line)", "area"], F.num("value", "Current step")],
+      b: function (c, x) { var v = Number(c.props.value) || 1, box = h("div", { class: "vab-steps" }), draw = function () { [].forEach.call(box.children, function (b, i) { b.classList.toggle("on", i < v); }); }; lines(c.props.options).forEach(function (o, i) { box.append(h("button", { text: (i + 1) + ". " + o, onclick: function () { v = i + 1; draw(); x.changed(); } })); }); draw(); x.api({ get: function () { return v; }, set: function (n) { v = Number(n) || 1; draw(); } }); return box; } },
+    chatbubble: { g: 5, i: "💬", n: "Chat Bubble", d: "Conversation message bubble", p: { text: "Hi! How can I help?", side: "them" }, f: [F.area("text"), ["side", "Side", "select", ["them", "me"]]],
+      b: function (c, x) { var s = h("span", { text: c.props.text, style: "white-space:pre-wrap" }); x.api({ get: function () { return s.textContent; }, set: function (v) { s.textContent = v; } }); return h("div", { class: "vab-chat " + (c.props.side === "me" ? "me" : "") }, s); } }
+  };
+
+  /* ---- 35 more parts ---- */
+  G.push("Charts & Data", "More Inputs", "Page Sections", "Fun & Utilities");
+  var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); };
+  var pairs = function (s) { return lines(s).map(function (l) { var p = l.split(","); return [p[0].trim(), Number(p[1]) || 0]; }); };
+  var PALETTE = ["#6366f1", "#ec4899", "#f59e0b", "#22c55e", "#06b6d4", "#ef4444", "#a855f7", "#84cc16"];
+  var DATA = "Mon, 12\nTue, 19\nWed, 8\nThu, 15\nFri, 22";
+  var svgBox = function (x, draw) { var box = h("div", { class: "vab-box" }), val = null; var paint = function (v) { val = v; box.innerHTML = draw(pairs(v)); }; x.init = paint; x.api({ get: function () { return val; }, set: paint }); return { box: box, paint: paint }; };
+  function chart(n, i, d, draw) { return { g: 6, i: i, n: n, d: d, p: { data: DATA }, f: [["data", "Data (label, number per line)", "area"]], b: function (c, x) { var s = svgBox(x, draw); s.paint(c.props.data); return s.box; } }; }
+  function field2(type, n, i, d, label, extra) { return { g: 7, i: i, n: n, d: d, p: { label: label }, f: [F.label], b: function (c, x) { var e = h("input", Object.assign({ type: type, oninput: function () { x.changed(); } }, extra || {})); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; } }); return field(c, e); } }; }
+  Object.assign(TYPES, {
+    barchart: chart("Bar Chart", "📊", "Compare numbers with bars", function (d) { var max = Math.max.apply(null, d.map(function (r) { return r[1]; }).concat(1)), w = 300 / Math.max(d.length, 1); return '<svg viewBox="0 0 300 150" width="100%" role="img">' + d.map(function (r, i) { var bar = 120 * r[1] / max; return '<rect x="' + (i * w + 4) + '" y="' + (125 - bar) + '" width="' + (w - 8) + '" height="' + bar + '" rx="3" fill="' + PALETTE[i % 8] + '"/><text x="' + (i * w + w / 2) + '" y="142" font-size="10" fill="currentColor" text-anchor="middle">' + esc(r[0]) + "</text>"; }).join("") + "</svg>"; }),
+    linechart: chart("Line Chart", "📉", "A trend over time", function (d) { var max = Math.max.apply(null, d.map(function (r) { return r[1]; }).concat(1)), n = Math.max(d.length - 1, 1); var pts = d.map(function (r, i) { return [10 + i * 280 / n, 125 - 115 * r[1] / max]; }); return '<svg viewBox="0 0 300 150" width="100%" role="img"><polyline fill="none" stroke="#6366f1" stroke-width="3" points="' + pts.map(function (p) { return p.join(","); }).join(" ") + '"/>' + pts.map(function (p, i) { return '<circle cx="' + p[0] + '" cy="' + p[1] + '" r="3.5" fill="#6366f1"/><text x="' + p[0] + '" y="143" font-size="10" fill="currentColor" text-anchor="middle">' + esc(d[i][0]) + "</text>"; }).join("") + "</svg>"; }),
+    piechart: chart("Pie Chart", "🥧", "Shares of a whole", function (d) { var total = d.reduce(function (a, r) { return a + r[1]; }, 0) || 1, at = -Math.PI / 2; return '<svg viewBox="0 0 300 150" width="100%" role="img">' + d.map(function (r, i) { var slice = 2 * Math.PI * r[1] / total, a = at, b = at + slice; at = b; var big = slice > Math.PI ? 1 : 0; var p = function (t) { return (75 + 65 * Math.cos(t)).toFixed(1) + " " + (75 + 65 * Math.sin(t)).toFixed(1); }; return '<path d="M75 75L' + p(a) + "A65 65 0 " + big + " 1 " + p(b) + 'Z" fill="' + PALETTE[i % 8] + '"/><rect x="160" y="' + (12 + i * 18) + '" width="10" height="10" fill="' + PALETTE[i % 8] + '"/><text x="175" y="' + (21 + i * 18) + '" font-size="11" fill="currentColor">' + esc(r[0]) + "</text>"; }).join("") + "</svg>"; }),
+    sparkline: chart("Sparkline", "〰", "A tiny trend line", function (d) { var max = Math.max.apply(null, d.map(function (r) { return r[1]; }).concat(1)), n = Math.max(d.length - 1, 1); return '<svg viewBox="0 0 300 40" width="100%" role="img"><polyline fill="none" stroke="#22c55e" stroke-width="2.5" points="' + d.map(function (r, i) { return (i * 300 / n) + "," + (36 - 32 * r[1] / max); }).join(" ") + '"/></svg>'; }),
+    gaugechart: { g: 6, i: "⏲", n: "Gauge Dial", d: "A speedometer for a number", p: { label: "Speed", value: 60, max: 100 }, f: [F.label, F.num("value", "Value"), F.num("max", "Top of the dial")], b: function (c, x) { var box = h("div", { class: "vab-box" }), val = c.props.value, draw = function () { var f = Math.max(0, Math.min(1, val / (Number(c.props.max) || 100))), a = Math.PI * (1 - f); box.innerHTML = '<svg viewBox="0 0 200 118" width="100%" role="img"><path d="M20 100A80 80 0 0 1 180 100" fill="none" stroke="rgba(148,163,184,.25)" stroke-width="12"/><path d="M20 100A80 80 0 0 1 ' + (100 + 80 * Math.cos(a)).toFixed(1) + " " + (100 - 80 * Math.sin(a)).toFixed(1) + '" fill="none" stroke="#6366f1" stroke-width="12"/><text x="100" y="92" font-size="26" fill="currentColor" text-anchor="middle" font-weight="700">' + esc(val) + '</text><text x="100" y="112" font-size="11" fill="currentColor" text-anchor="middle">' + esc(c.props.label) + "</text></svg>"; }; draw(); x.api({ get: function () { return val; }, set: function (v) { val = Number(v) || 0; draw(); } }); return box; } },
+    progressring: { g: 6, i: "⭕", n: "Progress Ring", d: "A circular percent", p: { value: 72 }, f: [F.num("value", "Percent")], b: function (c, x) { var box = h("div", { style: "text-align:center" }), val = c.props.value, draw = function () { var f = Math.max(0, Math.min(100, val)) / 100; box.innerHTML = '<svg viewBox="0 0 100 100" width="110" role="img"><circle cx="50" cy="50" r="42" fill="none" stroke="rgba(148,163,184,.25)" stroke-width="9"/><circle cx="50" cy="50" r="42" fill="none" stroke="#6366f1" stroke-width="9" stroke-linecap="round" stroke-dasharray="' + (264 * f) + ' 264" transform="rotate(-90 50 50)"/><text x="50" y="56" font-size="18" fill="currentColor" text-anchor="middle" font-weight="700">' + Math.round(f * 100) + "%</text></svg>"; }; draw(); x.api({ get: function () { return val; }, set: function (v) { val = Number(v) || 0; draw(); } }); return box; } },
+    leaderboard: { g: 6, i: "🏆", n: "Leaderboard", d: "Ranked list of scores", p: { data: "Ada, 980\nLin, 870\nSam, 910" }, f: [["data", "People (name, score per line)", "area"]], b: function (c, x) { var box = h("div", { class: "vab-box" }), val = c.props.data, draw = function () { box.replaceChildren(); pairs(val).sort(function (a, b) { return b[1] - a[1]; }).forEach(function (r, i) { box.append(h("div", { style: "display:flex;justify-content:space-between;padding:4px 0" }, h("span", { text: (["🥇", "🥈", "🥉"][i] || (i + 1) + ".") + " " + r[0] }), h("b", { text: r[1] }))); }); }; draw(); x.api({ get: function () { return val; }, set: function (v) { val = String(v); draw(); } }); return box; } },
+    timeline: { g: 6, i: "🕰", n: "Timeline", d: "Events in order", p: { options: "2024: Started\n2025: First release\n2026: A million users" }, f: [["options", "Events (one per line)", "area"]], b: function (c) { var box = h("div", { class: "vab-box" }); lines(c.props.options).forEach(function (l) { box.append(h("div", { style: "border-left:2px solid var(--accent);padding:2px 0 8px 10px", text: l })); }); return box; } },
+    numberinput: field2("number", "Number Input", "🔟", "Digits only", "How many?"),
+    passwordinput: field2("password", "Password Input", "🔑", "Hidden characters", "Password", { autocomplete: "new-password" }),
+    emailinput: field2("email", "Email Input", "✉", "An email address", "Email"),
+    datepicker: field2("date", "Date Picker", "📅", "Pick a day", "Date"),
+    timepicker: field2("time", "Time Picker", "⏰", "Pick a time", "Time"),
+    colorwheel: field2("color", "Color Wheel", "🌈", "Pick any color", "Color", { value: "#6366f1" }),
+    taginput: { g: 7, i: "🏷", n: "Tag Input", d: "Type words, press Enter", p: { label: "Tags" }, f: [F.label], b: function (c, x) { var tags = [], row = h("div", { class: "vab-swatches" }), e = h("input", { placeholder: "Type and press Enter" }); var draw = function () { row.replaceChildren(); tags.forEach(function (t, i) { row.append(h("span", { class: "vab-badge", text: t + " ✕", style: "cursor:pointer", onclick: function () { tags.splice(i, 1); draw(); x.changed(); } })); }); }; e.addEventListener("keydown", function (ev) { if (ev.key === "Enter" && e.value.trim()) { tags.push(e.value.trim()); e.value = ""; draw(); x.changed(); } }); x.api({ get: function () { return tags.slice(); }, set: function (v) { tags = [].concat(v || []); draw(); } }); return field(c, h("div", null, row, h("div", { style: "height:6px" }), e)); } },
+    segmented: { g: 7, i: "🎛", n: "Segmented Control", d: "Choose one from a row", p: { options: "Day\nWeek\nMonth", value: "Day" }, f: [F.opts, F.text("value", "Starts on")], b: function (c, x) { var v = c.props.value, box = h("div", { class: "vab-pages" }), draw = function () { [].forEach.call(box.children, function (b) { b.classList.toggle("on", b.textContent === v); }); }; lines(c.props.options).forEach(function (o) { box.append(h("button", { text: o, style: "padding:0 12px", onclick: function () { v = o; draw(); x.changed(); } })); }); draw(); x.api({ get: function () { return v; }, set: function (n) { v = n; draw(); } }); return box; } },
+    signaturepad: { g: 7, i: "✍", n: "Drawing Pad", d: "Sign or sketch by hand", p: { label: "Draw here" }, f: [F.label], b: function (c) { var cv = h("canvas", { width: 500, height: 150, style: "width:100%;background:#fff;border-radius:10px;touch-action:none" }), g = cv.getContext("2d"), down = false; var at = function (e) { var r = cv.getBoundingClientRect(); return [(e.clientX - r.left) * cv.width / r.width, (e.clientY - r.top) * cv.height / r.height]; }; cv.addEventListener("pointerdown", function (e) { down = true; var p = at(e); g.beginPath(); g.moveTo(p[0], p[1]); }); cv.addEventListener("pointermove", function (e) { if (down) { var p = at(e); g.lineTo(p[0], p[1]); g.stroke(); } }); window.addEventListener("pointerup", function () { down = false; }); return field(c, h("div", null, cv, h("button", { class: "vab-btn ghost", style: "margin-top:6px", text: "Clear", onclick: function () { g.clearRect(0, 0, cv.width, cv.height); } }))); } },
+    hero: { g: 8, i: "🌟", n: "Hero Banner", d: "A big opening section", p: { title: "Build something great", text: "A short line about what this does.", button: "Get started" }, f: [F.text("title", "Headline"), F.area("text"), F.text("button", "Button text")], b: function (c) { return h("div", { style: "text-align:center;padding:30px 12px" }, h("h1", { text: c.props.title, style: "font-size:36px" }), h("p", { text: c.props.text, style: "margin:10px 0 16px;color:var(--muted)" }), c.props.button ? h("button", { class: "vab-btn", text: c.props.button }) : null); } },
+    navbar: { g: 8, i: "🧭", n: "Navigation Bar", d: "Links across the top", p: { title: "My App", options: "Home\nAbout\nContact" }, f: [F.text("title", "Name"), F.opts], b: function (c) { var row = h("div", { class: "vab-box", style: "display:flex;gap:14px;align-items:center;flex-wrap:wrap" }, h("b", { text: c.props.title, style: "margin-right:auto" })); lines(c.props.options).forEach(function (o) { row.append(h("span", { text: o, style: "color:var(--muted)" })); }); return row; } },
+    footer: { g: 8, i: "🦶", n: "Footer", d: "The bottom of a page", p: { text: "© 2026 My App. All rights reserved." }, f: [F.text("text")], b: function (c) { return h("div", { text: c.props.text, style: "text-align:center;color:var(--muted);font-size:12px;padding:14px;border-top:1px solid var(--line)" }); } },
+    pricing: { g: 8, i: "💳", n: "Pricing Card", d: "A plan and its price", p: { title: "Pro", value: "$9/mo", options: "Everything in Free\nPriority help\nNo ads", button: "Choose Pro" }, f: [F.text("title", "Plan"), F.text("value", "Price"), ["options", "Includes (one per line)", "area"], F.text("button", "Button text")], b: function (c) { var list = h("ul", { style: "padding-left:18px;margin:8px 0" }); lines(c.props.options).forEach(function (o) { list.append(h("li", { text: o })); }); return h("div", { class: "vab-box", style: "text-align:center" }, h("h3", { text: c.props.title }), h("div", { text: c.props.value, style: "font-size:28px;font-weight:700;margin:6px 0" }), list, h("button", { class: "vab-btn", text: c.props.button })); } },
+    testimonial: { g: 8, i: "💬", n: "Testimonial", d: "A quote from someone", p: { text: "This changed how I work.", name: "Ada L." }, f: [F.area("text", "Quote"), F.text("name", "Who said it")], b: function (c) { return h("div", { class: "vab-box" }, h("p", { text: "“" + c.props.text + "”", style: "font-size:16px" }), h("small", { text: "— " + c.props.name, style: "color:var(--muted)" })); } },
+    faq: { g: 8, i: "🙋", n: "FAQ List", d: "Questions that open up", p: { options: "How much is it? | It's free.\nIs my data safe? | Yes, it stays on your computer." }, f: [["options", "One per line: question | answer", "area"]], b: function (c, x) { var box = h("div", { class: "vab-box" }); lines(c.props.options).forEach(function (l) { var p = l.split("|"); box.append(h("details", { open: x.editing || undefined, style: "padding:4px 0" }, h("summary", { text: p[0].trim(), style: "cursor:pointer;font-weight:600" }), h("p", { text: (p[1] || "").trim(), style: "margin-top:4px" }))); }); return box; } },
+    featurelist: { g: 8, i: "✨", n: "Feature List", d: "What it can do, with ticks", p: { options: "Works offline\nFast\nFree" }, f: [F.opts], b: function (c) { var box = h("div"); lines(c.props.options).forEach(function (o) { box.append(h("div", { text: "✔ " + o, style: "padding:2px 0" })); }); return box; } },
+    gallery: { g: 8, i: "🖼", n: "Picture Gallery", d: "Several pictures in a grid", p: { src: "", src2: "", src3: "" }, f: [["src", "Picture 1", "image"], ["src2", "Picture 2", "image"], ["src3", "Picture 3", "image"]], b: function (c) { var pics = [c.props.src, c.props.src2, c.props.src3].filter(Boolean); if (!pics.length) return h("div", { class: "vab-empty", text: "🖼 Choose pictures in the inspector" }); var g = h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px" }); pics.forEach(function (s) { g.append(h("img", { class: "vab-img", src: s, alt: "" })); }); return g; } },
+    columns: { g: 8, i: "▥", n: "Two Columns", d: "Put things side by side", box: 1, p: {}, f: [], b: function (c, x) { var l = x.slot(0), r = x.slot(1); return h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px" }, l, r); } },
+    todolist: { g: 9, i: "☑", n: "To-do List", d: "Add and tick off items", p: { options: "First thing\nSecond thing" }, f: [["options", "Starting items", "area"]], b: function (c, x) { var items = lines(c.props.options).map(function (t) { return { t: t, d: false }; }), list = h("div"), e = h("input", { placeholder: "Add an item and press Enter" }); var draw = function () { list.replaceChildren(); items.forEach(function (it, i) { var cb = h("input", { type: "checkbox", checked: it.d, onchange: function () { it.d = cb.checked; draw(); x.changed(); } }); list.append(h("label", { class: "vab-opt", style: it.d ? "text-decoration:line-through;opacity:.6" : "" }, cb, it.t, h("button", { class: "vab-btn ghost", text: "✕", style: "padding:0 6px;margin-left:auto", onclick: function (ev) { ev.preventDefault(); items.splice(i, 1); draw(); x.changed(); } }))); }); }; e.addEventListener("keydown", function (ev) { if (ev.key === "Enter" && e.value.trim()) { items.push({ t: e.value.trim(), d: false }); e.value = ""; draw(); x.changed(); } }); draw(); x.api({ get: function () { return items; }, set: function (v) { if (Array.isArray(v)) { items = v; draw(); } } }); return h("div", { class: "vab-box" }, list, e); } },
+    countdown: { g: 9, i: "⏳", n: "Countdown Timer", d: "Counts down to zero", p: { value: 300 }, f: [F.num("value", "Seconds")], b: function (c, x) { var left = Number(c.props.value) || 0, run = false, t = h("div", { class: "vab-clock" }), draw = function () { t.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0"); }; draw(); x.interval(function () { if (run && left > 0) { left--; draw(); if (!left) toast("Time's up!"); } }, 1000); return h("div", null, t, h("button", { class: "vab-btn", style: "margin-top:6px", text: "Start / pause", onclick: function () { run = !run; } })); } },
+    stopwatch: { g: 9, i: "⏱", n: "Stopwatch", d: "Counts up", p: {}, f: [], b: function (c, x) { var s = 0, run = false, t = h("div", { class: "vab-clock", text: "0:00" }), draw = function () { t.textContent = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); }; x.interval(function () { if (run) { s++; draw(); } }, 1000); return h("div", null, t, h("div", { style: "display:flex;gap:6px;margin-top:6px" }, h("button", { class: "vab-btn", text: "Start / stop", onclick: function () { run = !run; } }), h("button", { class: "vab-btn ghost", text: "Reset", onclick: function () { s = 0; run = false; draw(); } }))); } },
+    poll: { g: 9, i: "🗳", n: "Poll", d: "Vote and see results", p: { title: "What should we build?", options: "App\nGame\nSite" }, f: [F.text("title", "Question"), F.opts], b: function (c, x) { var names = lines(c.props.options), votes = names.map(function () { return 0; }), box = h("div"); var draw = function () { var total = votes.reduce(function (a, b) { return a + b; }, 0) || 1; box.replaceChildren(); names.forEach(function (n, i) { box.append(h("button", { class: "vab-btn ghost", style: "display:block;width:100%;text-align:left;margin-top:5px;background:linear-gradient(90deg,rgba(99,102,241,.4) " + (100 * votes[i] / total) + "%,transparent 0)", text: n + "  (" + votes[i] + ")", onclick: function () { votes[i]++; draw(); x.changed(); } })); }); }; draw(); x.api({ get: function () { return votes; }, set: function (v) { if (Array.isArray(v)) { votes = v; draw(); } } }); return h("div", { class: "vab-box" }, h("b", { text: c.props.title }), box); } },
+    quiz: { g: 9, i: "🎓", n: "Quiz Question", d: "Pick an answer, see if it's right", p: { title: "What's 2 + 2?", options: "3\n4\n5", value: "4" }, f: [F.text("title", "Question"), F.opts, F.text("value", "Right answer")], b: function (c) { var msg = h("div", { style: "margin-top:6px" }), box = h("div", { class: "vab-box" }, h("b", { text: c.props.title })); lines(c.props.options).forEach(function (o) { box.append(h("button", { class: "vab-btn ghost", style: "display:block;width:100%;text-align:left;margin-top:5px", text: o, onclick: function () { var ok = o === String(c.props.value).trim(); msg.textContent = ok ? "✔ Right!" : "✖ Not quite."; msg.className = ok ? "vab-ok" : "vab-bad"; } })); }); box.append(msg); return box; } },
+    dice: { g: 9, i: "🎲", n: "Dice Roller", d: "Roll for a random number", p: { max: 6 }, f: [F.num("max", "Sides")], b: function (c, x) { var v = 1, t = h("span", { class: "vab-clock", text: "1" }); x.api({ get: function () { return v; }, set: function (n) { v = n; t.textContent = n; } }); return h("div", { class: "vab-counter" }, t, h("button", { class: "vab-btn", text: "🎲 Roll", onclick: function () { v = 1 + Math.floor(Math.random() * (Number(c.props.max) || 6)); t.textContent = v; x.changed(); } })); } },
+    randompicker: { g: 9, i: "🎰", n: "Random Picker", d: "Picks one from a list", p: { options: "Pizza\nTacos\nSushi" }, f: [F.opts], b: function (c) { var t = h("b", { text: "?" }); return h("div", { class: "vab-box" }, h("button", { class: "vab-btn", text: "Pick one", onclick: function () { var l = lines(c.props.options); t.textContent = l[Math.floor(Math.random() * l.length)] || "?"; } }), " ", t); } },
+    copybutton: { g: 9, i: "📋", n: "Copy Text Box", d: "Text with a copy button", p: { text: "Text people can copy" }, f: [F.area("text")], b: function (c) { return h("div", { class: "vab-box", style: "display:flex;gap:8px;align-items:center" }, h("span", { text: c.props.text, style: "flex:1;min-width:0;word-break:break-word" }), h("button", { class: "vab-btn ghost", text: "Copy", onclick: function () { var a = h("textarea", { value: c.props.text, style: "position:fixed;opacity:0" }); document.body.append(a); a.select(); try { document.execCommand("copy"); toast("Copied"); } catch (e) { toast("Couldn't copy here"); } a.remove(); } })); } },
+    speakbutton: { g: 9, i: "🔊", n: "Read Aloud", d: "Speaks text out loud", p: { text: "Hello from your app!" }, f: [F.area("text", "What to say")], b: function (c) { return h("button", { class: "vab-btn ghost", text: "🔊 Read aloud", onclick: function () { if (window.speechSynthesis) speechSynthesis.speak(new SpeechSynthesisUtterance(c.props.text)); } }); } }
+  });
+
+  /* ---- 40 more parts ---- */
+  G.push("Calculators & Text", "Everyday & Learning");
+  function dataBox(c, x, key, draw) { var box = h("div", { class: "vab-box" }), val = c.props[key]; var paint = function () { draw(box, val); }; paint(); x.api({ get: function () { return val; }, set: function (v) { val = String(v); paint(); } }); return box; }
+  function kv(s) { return lines(s).map(function (l) { var p = l.split("|"); return [(p[0] || "").trim(), (p[1] || "").trim(), (p[2] || "").trim()]; }); }
+  function num(v) { var n = Number(v); return isNaN(n) ? 0 : n; }
+  function money(v) { return (Math.round(v * 100) / 100).toFixed(2); }
+  /* A small form: labelled number boxes and an answer that keeps up as you type. */
+  function calc(g, n, i, d, inputs, work) {
+    var p = {}, f = [];
+    inputs.forEach(function (o) { p[o[0]] = o[2]; f.push(F.num(o[0], o[1] + " (starting value)")); });
+    return { g: g, i: i, n: n, d: d, p: p, f: f, b: function (c, x) {
+      var boxes = {}, out = h("div", { style: "font-size:18px;font-weight:700;margin-top:8px;white-space:pre-wrap" }), wrap = h("div", { class: "vab-box" });
+      var show = function () { var v = {}; inputs.forEach(function (o) { v[o[0]] = num(boxes[o[0]].value); }); out.textContent = work(v); };
+      inputs.forEach(function (o) { boxes[o[0]] = h("input", { type: "number", value: c.props[o[0]], oninput: function () { show(); x.changed(); } }); wrap.append(h("label", { class: "t", text: o[1], style: "margin-top:6px" }), boxes[o[0]]); });
+      wrap.append(out); show();
+      x.api({ get: function () { return out.textContent; }, set: function () {}, run: show });
+      return wrap;
+    } };
+  }
+  /* Text in, text out. */
+  function textTool(n, i, d, start, button, work) {
+    return { g: 10, i: i, n: n, d: d, p: { text: start }, f: [F.area("text", "Starting text")], b: function (c, x) {
+      var e = h("textarea", { value: c.props.text, oninput: function () { x.changed(); if (!button) show(); } }), out = h("div", { class: "vab-mono", style: "margin-top:8px" });
+      var show = function () { try { out.textContent = work(e.value); } catch (err) { out.textContent = "✖ " + err.message; } };
+      var go = h("button", { class: "vab-btn", style: "margin-top:8px", text: button || "Update", hidden: button ? undefined : true, onclick: function () { show(); x.happened("submit"); } });
+      show();
+      x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; show(); }, run: show });
+      return h("div", { class: "vab-box" }, e, button ? go : null, out);
+    } };
+  }
+  function wave(d, closed) { var max = Math.max.apply(null, d.map(function (r) { return r[1]; }).concat(1)), n = Math.max(d.length - 1, 1); var pts = d.map(function (r, i) { return (10 + i * 280 / n) + "," + (125 - 115 * r[1] / max); }); return (closed ? "10,125 " : "") + pts.join(" ") + (closed ? " 290,125" : ""); }
+  Object.assign(TYPES, {
+    areachart: chart("Area Chart", "🏔", "A filled trend over time", function (d) { return '<svg viewBox="0 0 300 150" width="100%" role="img"><polygon fill="rgba(99,102,241,.35)" stroke="none" points="' + wave(d, true) + '"/><polyline fill="none" stroke="#6366f1" stroke-width="2.5" points="' + wave(d) + '"/>' + d.map(function (r, i) { return '<text x="' + (10 + i * 280 / Math.max(d.length - 1, 1)) + '" y="143" font-size="10" fill="currentColor" text-anchor="middle">' + esc(r[0]) + "</text>"; }).join("") + "</svg>"; }),
+    donutchart: chart("Donut Chart", "🍩", "Shares around a ring", function (d) { var total = d.reduce(function (a, r) { return a + r[1]; }, 0) || 1, at = 0, len = 2 * Math.PI * 50; return '<svg viewBox="0 0 300 130" width="100%" role="img"><g transform="rotate(-90 65 65)">' + d.map(function (r, i) { var part = len * r[1] / total, s = '<circle cx="65" cy="65" r="50" fill="none" stroke="' + PALETTE[i % 8] + '" stroke-width="20" stroke-dasharray="' + part + " " + (len - part) + '" stroke-dashoffset="' + (-at) + '"/>'; at += part; return s; }).join("") + "</g>" + d.map(function (r, i) { return '<rect x="150" y="' + (10 + i * 18) + '" width="10" height="10" fill="' + PALETTE[i % 8] + '"/><text x="165" y="' + (19 + i * 18) + '" font-size="11" fill="currentColor">' + esc(r[0]) + " (" + Math.round(100 * r[1] / total) + "%)</text>"; }).join("") + "</svg>"; }),
+    hbarchart: chart("Sideways Bars", "📶", "Compare long names", function (d) { var max = Math.max.apply(null, d.map(function (r) { return r[1]; }).concat(1)), hgt = d.length * 24 + 4; return '<svg viewBox="0 0 300 ' + hgt + '" width="100%" role="img">' + d.map(function (r, i) { return '<text x="0" y="' + (15 + i * 24) + '" font-size="11" fill="currentColor">' + esc(r[0]).slice(0, 14) + '</text><rect x="90" y="' + (4 + i * 24) + '" width="' + (170 * r[1] / max) + '" height="16" rx="3" fill="' + PALETTE[i % 8] + '"/><text x="' + (94 + 170 * r[1] / max) + '" y="' + (16 + i * 24) + '" font-size="10" fill="currentColor">' + r[1] + "</text>"; }).join("") + "</svg>"; }),
+    heatmap: { g: 6, i: "🟩", n: "Heat Map", d: "Darker squares mean more", p: { data: "3 1 0 5 2 4 1\n0 2 6 3 1 0 2\n4 5 1 0 3 6 2" }, f: [["data", "Rows of numbers", "area"]], b: function (c, x) { return dataBox(c, x, "data", function (box, val) { var rows = lines(val).map(function (l) { return l.split(/[\s,]+/).map(num); }), max = Math.max.apply(null, [].concat.apply([1], rows)); box.replaceChildren(); rows.forEach(function (r) { var row = h("div", { style: "display:flex;gap:3px;margin-bottom:3px" }); r.forEach(function (v) { row.append(h("span", { title: String(v), style: "flex:1;height:22px;border-radius:4px;background:rgba(34,197,94," + (0.12 + 0.88 * v / max).toFixed(2) + ")" })); }); box.append(row); }); }); } },
+    progresslist: { g: 6, i: "📋", n: "Progress List", d: "Several bars with labels", p: { data: "Design, 80\nBuild, 55\nTest, 20" }, f: [["data", "Lines of: name, percent", "area"]], b: function (c, x) { return dataBox(c, x, "data", function (box, val) { box.replaceChildren(); pairs(val).forEach(function (r) { var bar = h("i"); bar.style.width = Math.max(0, Math.min(100, r[1])) + "%"; box.append(h("div", { style: "margin-bottom:8px" }, h("div", { style: "display:flex;justify-content:space-between;font-size:12px" }, h("span", { text: r[0] }), h("b", { text: r[1] + "%" })), h("div", { class: "vab-progress" }, bar))); }); }); } },
+    kpirow: { g: 6, i: "🔢", n: "Number Row", d: "Big numbers side by side", p: { options: "Users | 12,480\nSales | $9,200\nRating | 4.8" }, f: [["options", "Lines of: label | number", "area"]], b: function (c, x) { return dataBox(c, x, "options", function (box, val) { box.style.display = "flex"; box.style.flexWrap = "wrap"; box.style.gap = "16px"; box.replaceChildren(); kv(val).forEach(function (r) { box.append(h("div", { style: "flex:1;min-width:90px" }, h("b", { text: r[1], style: "display:block;font-size:22px" }), h("small", { text: r[0], style: "color:var(--muted)" }))); }); }); } },
+
+    urlinput: field2("url", "Web Address Input", "🔗", "A link", "Website"),
+    phoneinput: field2("tel", "Phone Number Input", "📞", "A phone number", "Phone"),
+    monthpicker: field2("month", "Month Picker", "🗓", "Pick a month", "Month"),
+    datetimepicker: field2("datetime-local", "Date & Time Picker", "📆", "Pick a day and a time", "When"),
+    combobox: { g: 7, i: "🔽", n: "Type or Choose", d: "Type freely or pick a suggestion", p: { label: "City", options: "London\nOslo\nTaipei\nAustin" }, f: [F.label, F.opts], b: function (c, x) { var id = "dl" + c.id, list = h("datalist", { id: id }), e = h("input", { list: id, oninput: function () { x.changed(); } }); lines(c.props.options).forEach(function (o) { list.append(h("option", { value: o })); }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; } }); return field(c, h("div", null, e, list)); } },
+    multichips: { g: 7, i: "🏷", n: "Choice Chips", d: "Tap any number of options", p: { label: "Interests", options: "Music\nFilm\nSport\nFood" }, f: [F.label, F.opts], b: function (c, x) { var on = [], box = h("div", { class: "vab-pages" }), draw = function () { [].forEach.call(box.children, function (b) { b.classList.toggle("on", on.indexOf(b.textContent) >= 0); }); }; lines(c.props.options).forEach(function (o) { box.append(h("button", { text: o, style: "padding:0 12px", onclick: function () { var i = on.indexOf(o); if (i >= 0) on.splice(i, 1); else on.push(o); draw(); x.changed(); } })); }); x.api({ get: function () { return on.slice(); }, set: function (v) { on = [].concat(v || []); draw(); } }); return field(c, box); } },
+    otpinput: { g: 7, i: "🔢", n: "Code Boxes", d: "One box per digit", p: { label: "Enter your code", length: 6 }, f: [F.label, F.num("length", "How many digits")], b: function (c, x) { var boxes = [], row = h("div", { style: "display:flex;gap:6px" }), n = Math.max(1, Math.min(12, num(c.props.length) || 6)); for (var i = 0; i < n; i++) (function (k) { var e = h("input", { inputmode: "numeric", maxlength: 1, "aria-label": "Digit " + (k + 1), style: "text-align:center;padding:8px 0;min-width:0;flex:1", oninput: function () { if (e.value && boxes[k + 1]) boxes[k + 1].focus(); x.changed(); if (k === n - 1 && e.value) x.happened("submit"); } }); boxes.push(e); row.append(e); })(i); x.api({ get: function () { return boxes.map(function (b) { return b.value; }).join(""); }, set: function (v) { var s = String(v || ""); boxes.forEach(function (b, k) { b.value = s.charAt(k); }); } }); return field(c, row); } },
+    emojirating: { g: 7, i: "😀", n: "Mood Picker", d: "How do you feel?", p: { label: "How was it?", options: "😞\n😐\n🙂\n😀\n🤩" }, f: [F.label, F.opts], b: function (c, x) { var v = "", box = h("div", { style: "display:flex;gap:6px;font-size:26px" }), draw = function () { [].forEach.call(box.children, function (b) { b.style.opacity = !v || b.textContent === v ? 1 : 0.35; }); }; lines(c.props.options).forEach(function (o) { box.append(h("button", { text: o, "aria-label": o, style: "background:none;border:0;cursor:pointer;font-size:inherit", onclick: function () { v = o; draw(); x.changed(); } })); }); x.api({ get: function () { return v; }, set: function (n) { v = n; draw(); } }); return field(c, box); } },
+    yesno: { g: 7, i: "👍", n: "Yes or No", d: "Two big buttons", p: { label: "Are you coming?", button: "Yes", text: "No" }, f: [F.label, F.text("button", "First choice"), F.text("text", "Second choice")], b: function (c, x) { var v = "", a = h("button", { class: "vab-btn ghost", text: c.props.button }), b = h("button", { class: "vab-btn ghost", text: c.props.text }), draw = function () { a.classList.toggle("ghost", v !== c.props.button); b.classList.toggle("ghost", v !== c.props.text); }; a.onclick = function () { v = c.props.button; draw(); x.changed(); }; b.onclick = function () { v = c.props.text; draw(); x.changed(); }; x.api({ get: function () { return v; }, set: function (n) { v = n; draw(); } }); return field(c, h("div", { style: "display:flex;gap:8px" }, a, b)); } },
+    rangedual: { g: 7, i: "↔", n: "From–To Slider", d: "Pick a low and a high", p: { label: "Price", min: 0, max: 100, low: 20, high: 80 }, f: [F.label, F.num("min", "Lowest"), F.num("max", "Highest"), F.num("low", "Start low"), F.num("high", "Start high")], b: function (c, x) { var t = h("b"), lo = h("input", { type: "range", min: c.props.min, max: c.props.max, value: c.props.low, "aria-label": "Low" }), hi = h("input", { type: "range", min: c.props.min, max: c.props.max, value: c.props.high, "aria-label": "High" }), show = function () { if (Number(lo.value) > Number(hi.value)) { var keep = lo.value; lo.value = hi.value; hi.value = keep; } t.textContent = lo.value + " – " + hi.value; }, moved = function () { show(); x.changed(); }; lo.oninput = moved; hi.oninput = moved; show(); x.api({ get: function () { return [Number(lo.value), Number(hi.value)]; }, set: function (v) { var p = [].concat(v); lo.value = p[0]; hi.value = p[1] === undefined ? p[0] : p[1]; show(); } }); return h("div", null, h("label", { class: "t" }, c.props.label + ": ", t), lo, hi); } },
+
+    ctabanner: { g: 8, i: "📣", n: "Call to Action", d: "A banner with one button", p: { title: "Ready to start?", text: "It only takes a minute.", button: "Sign up" }, f: [F.text("title", "Headline"), F.text("text"), F.text("button", "Button text")], b: function (c) { return h("div", { class: "vab-box", style: "display:flex;flex-wrap:wrap;gap:12px;align-items:center;background:var(--accent);color:#fff;border:0" }, h("div", { style: "flex:1;min-width:160px" }, h("h3", { text: c.props.title }), h("p", { text: c.props.text })), h("button", { class: "vab-btn", text: c.props.button, style: "background:#fff;color:#111" })); } },
+    statsrow: { g: 8, i: "🥇", n: "Proof Numbers", d: "Big claims for a landing page", p: { options: "10k+ | Happy users\n99.9% | Uptime\n24/7 | Support" }, f: [["options", "Lines of: number | what it means", "area"]], b: function (c) { var row = h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px;text-align:center" }); kv(c.props.options).forEach(function (r) { row.append(h("div", null, h("b", { text: r[0], style: "display:block;font-size:26px" }), h("small", { text: r[1], style: "color:var(--muted)" }))); }); return row; } },
+    teamgrid: { g: 8, i: "👥", n: "Team Grid", d: "People and what they do", p: { options: "Ada Lovelace | Engineer\nLin Chen | Designer\nSam Ortiz | Support" }, f: [["options", "Lines of: name | role", "area"]], b: function (c) { var g = h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px" }); kv(c.props.options).forEach(function (r) { g.append(h("div", { class: "vab-box", style: "text-align:center" }, h("div", { class: "vab-avatar", style: "margin:0 auto 6px", text: r[0].charAt(0) }), h("b", { text: r[0], style: "display:block" }), h("small", { text: r[1], style: "color:var(--muted)" }))); }); return g; } },
+    contactcard: { g: 8, i: "📇", n: "Contact Card", d: "How to reach you", p: { title: "Get in touch", options: "Email | hello@example.com\nPhone | 555-0100\nAddress | 1 Main Street" }, f: [F.text("title", "Title"), ["options", "Lines of: label | detail", "area"]], b: function (c) { var box = h("div", { class: "vab-box" }, h("h3", { text: c.props.title, style: "margin-bottom:6px" })); kv(c.props.options).forEach(function (r) { box.append(h("div", { style: "display:flex;gap:8px;padding:2px 0" }, h("small", { text: r[0], style: "color:var(--muted);min-width:64px" }), h("span", { text: r[1], style: "min-width:0;overflow-wrap:anywhere" }))); }); return box; } },
+    announcement: { g: 8, i: "📢", n: "Announcement Bar", d: "A notice people can close", p: { text: "New: dark mode is here!" }, f: [F.text("text")], b: function (c, x) { var t = h("span", { text: c.props.text, style: "flex:1" }), bar = h("div", { class: "vab-alert info", style: "display:flex;gap:8px;align-items:center" }, t, h("button", { text: "✕", "aria-label": "Close", style: "background:none;border:0;color:inherit;cursor:pointer", onclick: function () { bar.style.display = "none"; } })); x.api({ get: function () { return t.textContent; }, set: function (v) { t.textContent = v; bar.style.display = "flex"; } }); return bar; } },
+    stepsflow: { g: 8, i: "🪜", n: "How It Works", d: "Numbered steps across", p: { options: "Sign up | It's free\nAdd your data | Takes a minute\nGet results | Right away" }, f: [["options", "Lines of: step | detail", "area"]], b: function (c) { var g = h("div", { style: "display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px" }); kv(c.props.options).forEach(function (r, i) { g.append(h("div", null, h("div", { class: "vab-badge", text: i + 1 }), h("b", { text: r[0], style: "display:block;margin-top:4px" }), h("small", { text: r[1], style: "color:var(--muted)" }))); }); return g; } },
+    logostrip: { g: 8, i: "🏢", n: "Trusted By", d: "Names in a row", p: { title: "Trusted by", options: "Acme\nGlobex\nInitech\nUmbrella" }, f: [F.text("title", "Title"), F.opts], b: function (c) { var row = h("div", { style: "display:flex;flex-wrap:wrap;gap:16px;justify-content:center;font-weight:700;opacity:.75" }); lines(c.props.options).forEach(function (o) { row.append(h("span", { text: o })); }); return h("div", { style: "text-align:center" }, h("small", { text: c.props.title, style: "display:block;color:var(--muted);margin-bottom:6px" }), row); } },
+
+    tipcalc: calc(10, "Tip Calculator", "🧾", "Tip and split a bill", [["bill", "Bill", 40], ["tip", "Tip %", 15], ["people", "People", 2]], function (v) { var total = v.bill * (1 + v.tip / 100); return "Total " + money(total) + "\nEach " + money(total / Math.max(1, v.people)); }),
+    loancalc: calc(10, "Loan Calculator", "🏦", "Monthly payment on a loan", [["amount", "Amount", 10000], ["rate", "Yearly interest %", 6], ["years", "Years", 5]], function (v) { var m = Math.max(1, v.years * 12), r = v.rate / 1200, pay = r ? v.amount * r / (1 - Math.pow(1 + r, -m)) : v.amount / m; return "Monthly " + money(pay) + "\nTotal " + money(pay * m); }),
+    percentcalc: calc(10, "Percent Calculator", "％", "What's X% of Y?", [["part", "Percent", 15], ["whole", "Of", 80]], function (v) { return money(v.part * v.whole / 100); }),
+    agecalc: { g: 10, i: "🎂", n: "Age Calculator", d: "How old from a birthday", p: { label: "Birthday" }, f: [F.label], b: function (c, x) { var out = h("b", { style: "display:block;margin-top:6px" }), e = h("input", { type: "date", oninput: function () { show(); x.changed(); } }), show = function () { var d = new Date(e.value); if (isNaN(d)) { out.textContent = ""; return; } var n = new Date(), y = n.getFullYear() - d.getFullYear(); if (n.getMonth() < d.getMonth() || (n.getMonth() === d.getMonth() && n.getDate() < d.getDate())) y--; out.textContent = y + " years old"; }; x.api({ get: function () { return out.textContent; }, set: function (v) { e.value = v; show(); } }); return field(c, h("div", null, e, out)); } },
+    unitconvert: { g: 10, i: "📏", n: "Unit Converter", d: "Length, weight, temperature", p: { kind: "km to miles", value: 10 }, f: [["kind", "Starts on", "select", ["km to miles", "miles to km", "kg to lb", "lb to kg", "°C to °F", "°F to °C", "cm to inches", "inches to cm"]], F.num("value", "Starting number")], b: function (c, x) { var W = { "km to miles": function (v) { return v * 0.621371; }, "miles to km": function (v) { return v / 0.621371; }, "kg to lb": function (v) { return v * 2.20462; }, "lb to kg": function (v) { return v / 2.20462; }, "°C to °F": function (v) { return v * 9 / 5 + 32; }, "°F to °C": function (v) { return (v - 32) * 5 / 9; }, "cm to inches": function (v) { return v / 2.54; }, "inches to cm": function (v) { return v * 2.54; } }; var e = h("input", { type: "number", value: c.props.value }), s = h("select"), out = h("b", { style: "display:block;margin-top:8px;font-size:18px" }), show = function () { out.textContent = (Math.round(W[s.value](num(e.value)) * 1000) / 1000) + " " + s.value.split(" to ")[1]; x.changed(); }; Object.keys(W).forEach(function (k) { s.append(h("option", { text: k, value: k })); }); s.value = c.props.kind; e.oninput = show; s.onchange = show; show(); x.api({ get: function () { return out.textContent; }, set: function (v) { e.value = v; show(); } }); return h("div", { class: "vab-box" }, e, h("div", { style: "height:6px" }), s, out); } },
+    wordcount: textTool("Word Counter", "🔤", "Words, characters, reading time", "Type something here and watch the count.", "", function (t) { var w = t.trim() ? t.trim().split(/\s+/).length : 0; return w + " words · " + t.length + " characters · " + Math.max(1, Math.round(w / 200)) + " min read"; }),
+    caseconvert: textTool("Case Changer", "🔠", "UPPER, lower, Title", "change how this looks", "", function (t) { return "UPPER: " + t.toUpperCase() + "\nlower: " + t.toLowerCase() + "\nTitle: " + t.toLowerCase().replace(/(^|\s)\S/g, function (m) { return m.toUpperCase(); }); }),
+    jsonformat: textTool("JSON Tidier", "🧹", "Checks and tidies JSON", '{"name":"Ada","tags":["math","code"]}', "Tidy", function (t) { return JSON.stringify(JSON.parse(t), null, 2); }),
+    passwordgen: { g: 10, i: "🔐", n: "Password Maker", d: "A strong random password", p: { length: 16 }, f: [F.num("length", "Length")], b: function (c, x) { var A = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789!@#$%&*", out = h("div", { class: "vab-mono", style: "margin-bottom:8px;font-size:15px" }); var make = function () { var n = Math.max(6, Math.min(64, num(c.props.length) || 16)), r = new Uint32Array(n), s = ""; crypto.getRandomValues(r); for (var i = 0; i < n; i++) s += A.charAt(r[i] % A.length); out.textContent = s; x.changed(); }; if (!x.editing) make(); else out.textContent = "Made when the app runs"; x.api({ get: function () { return out.textContent; }, set: function (v) { out.textContent = v; }, run: make }); return h("div", { class: "vab-box" }, out, h("button", { class: "vab-btn", text: "New password", onclick: make })); } },
+    lorem: { g: 10, i: "📜", n: "Placeholder Text", d: "Filler until your words are ready", p: { count: 2 }, f: [F.num("count", "Paragraphs")], b: function (c, x) { var P = "Sed ut perspiciatis unde omnis iste natus error sit voluptatem accusantium doloremque laudantium, totam rem aperiam. Nemo enim ipsam voluptatem quia voluptas sit aspernatur aut odit aut fugit.", box = h("div"), n = Math.max(1, Math.min(10, num(c.props.count) || 1)); for (var i = 0; i < n; i++) box.append(h("p", { text: P, style: "margin-bottom:8px" })); x.api({ get: function () { return box.textContent; }, set: function () {} }); return box; } },
+
+    flashcards: { g: 11, i: "🃏", n: "Flash Cards", d: "Tap to flip, then next", p: { options: "Capital of France? | Paris\n2 + 2 | 4\nLargest planet? | Jupiter" }, f: [["options", "Lines of: front | back", "area"]], b: function (c, x) { var deck = kv(c.props.options), at = 0, back = false, face = h("div", { style: "min-height:90px;display:grid;place-items:center;font-size:18px;font-weight:600;text-align:center;cursor:pointer" }), count = h("small", { style: "color:var(--muted)" }); var draw = function () { if (!deck.length) { face.textContent = "Add some cards"; return; } var card = deck[at % deck.length]; face.textContent = back ? card[1] : card[0]; count.textContent = (at % deck.length + 1) + " of " + deck.length + (back ? " · answer" : ""); }; face.onclick = function () { back = !back; draw(); }; var next = function () { at++; back = false; draw(); x.changed(); }; draw(); x.api({ get: function () { return at % Math.max(1, deck.length); }, set: function (v) { at = num(v); back = false; draw(); }, run: next }); return h("div", { class: "vab-box" }, face, h("div", { style: "display:flex;justify-content:space-between;align-items:center" }, count, h("button", { class: "vab-btn ghost", text: "Next →", onclick: next }))); } },
+    notepad: { g: 11, i: "🗒", n: "Saved Notepad", d: "Notes that stay on this device", p: { label: "Notes", key: "notes" }, f: [F.label, F.text("key", "Storage name")], b: function (c, x) { var k = "vab.pad." + c.props.key, get = function () { try { return localStorage.getItem(k) || ""; } catch (e) { return ""; } }; var e = h("textarea", { value: get(), oninput: function () { try { localStorage.setItem(k, e.value); } catch (err) { /* a sandboxed page has no storage */ } x.changed(); } }); x.api({ get: function () { return e.value; }, set: function (v) { e.value = v; try { localStorage.setItem(k, v); } catch (err) { /* same */ } } }); return field(c, e); } },
+    worldclock: { g: 11, i: "🌍", n: "World Clock", d: "The time in other cities", p: { options: "London | Europe/London\nNew York | America/New_York\nTokyo | Asia/Tokyo" }, f: [["options", "Lines of: name | time zone", "area"]], b: function (c, x) { var rows = kv(c.props.options).map(function (r) { var t = h("b", { style: "font-variant-numeric:tabular-nums" }); return [r, t, h("div", { style: "display:flex;justify-content:space-between;padding:3px 0" }, h("span", { text: r[0] }), t)]; }); var tick = function () { rows.forEach(function (o) { try { o[1].textContent = new Date().toLocaleTimeString([], { timeZone: o[0][1], hour: "2-digit", minute: "2-digit" }); } catch (e) { o[1].textContent = "Unknown zone"; } }); }; tick(); x.interval(tick, 20000); var box = h("div", { class: "vab-box" }); rows.forEach(function (o) { box.append(o[2]); }); return box; } },
+    habittracker: { g: 11, i: "📆", n: "Habit Tracker", d: "Tick off each day", p: { options: "Exercise\nRead\nWalk" }, f: [["options", "Habits (one per line)", "area"]], b: function (c, x) { var D = ["M", "T", "W", "T", "F", "S", "S"], done = {}, box = h("div", { class: "vab-box" }); lines(c.props.options).forEach(function (o) { var row = h("div", { style: "display:flex;align-items:center;gap:3px;padding:3px 0;flex-wrap:wrap" }, h("span", { text: o, style: "flex:1;min-width:70px" })); D.forEach(function (d, i) { var id = o + i, b = h("button", { text: d, "aria-label": o + " day " + (i + 1), class: "vab-btn ghost", style: "padding:2px 6px;font-size:11px", onclick: function () { done[id] = !done[id]; b.classList.toggle("ghost", !done[id]); x.changed(); } }); row.append(b); }); box.append(row); }); x.api({ get: function () { return Object.keys(done).filter(function (k) { return done[k]; }).length; }, set: function () {} }); return box; } },
+    coinflip: { g: 11, i: "🪙", n: "Coin Flip", d: "Heads or tails", p: {}, f: [], b: function (c, x) { var out = h("b", { text: "?", style: "display:block;font-size:26px;margin-bottom:6px" }), flip = function () { out.textContent = Math.random() < 0.5 ? "Heads" : "Tails"; x.changed(); }; x.api({ get: function () { return out.textContent; }, set: function (v) { out.textContent = v; }, run: flip }); return h("div", { class: "vab-box", style: "text-align:center" }, out, h("button", { class: "vab-btn", text: "Flip", onclick: flip })); } },
+    minicalendar: { g: 11, i: "📅", n: "Month Calendar", d: "This month at a glance", p: {}, f: [], b: function (c, x) { var at = new Date(); at.setDate(1); var title = h("b", { style: "flex:1;text-align:center" }), grid = h("div", { style: "display:grid;grid-template-columns:repeat(7,1fr);gap:2px;text-align:center;font-size:12px;margin-top:6px" }), picked = ""; var draw = function () { title.textContent = at.toLocaleDateString([], { month: "long", year: "numeric" }); grid.replaceChildren(); ["M", "T", "W", "T", "F", "S", "S"].forEach(function (d) { grid.append(h("small", { text: d, style: "color:var(--muted)" })); }); for (var i = 0; i < (at.getDay() + 6) % 7; i++) grid.append(h("span")); var days = new Date(at.getFullYear(), at.getMonth() + 1, 0).getDate(), now = new Date(); for (var d = 1; d <= days; d++) (function (n) { var iso = at.getFullYear() + "-" + String(at.getMonth() + 1).padStart(2, "0") + "-" + String(n).padStart(2, "0"), today = now.getDate() === n && now.getMonth() === at.getMonth() && now.getFullYear() === at.getFullYear(); grid.append(h("button", { text: n, style: "border:0;border-radius:6px;padding:4px 0;cursor:pointer;color:inherit;background:" + (iso === picked ? "var(--accent)" : today ? "rgba(99,102,241,.3)" : "transparent"), onclick: function () { picked = iso; draw(); x.changed(); } })); })(d); }; var move = function (n) { at.setMonth(at.getMonth() + n); draw(); }; draw(); x.api({ get: function () { return picked; }, set: function (v) { picked = String(v); draw(); } }); return h("div", { class: "vab-box" }, h("div", { style: "display:flex;align-items:center;gap:4px" }, h("button", { class: "vab-btn ghost", text: "‹", "aria-label": "Last month", style: "padding:2px 10px", onclick: function () { move(-1); } }), title, h("button", { class: "vab-btn ghost", text: "›", "aria-label": "Next month", style: "padding:2px 10px", onclick: function () { move(1); } })), grid); } },
+    markdownview: { g: 11, i: "📝", n: "Formatted Text", d: "Headings, bold and lists from simple text", p: { text: "# A heading\nSome **bold** words.\n- one\n- two" }, f: [F.area("text", "Text")], b: function (c, x) { var box = h("div", { class: "vab-box" }), val = c.props.text; var inline = function (el, s) { s.split(/(\*\*[^*]+\*\*)/).forEach(function (bit) { if (/^\*\*.+\*\*$/.test(bit)) el.append(h("b", { text: bit.slice(2, -2) })); else if (bit) el.append(bit); }); return el; }; var draw = function () { box.replaceChildren(); var list = null; String(val).split("\n").forEach(function (l) { var m = l.match(/^(#{1,3})\s+(.*)/); if (/^\s*[-*]\s+/.test(l)) { if (!list) { list = h("ul", { style: "padding-left:18px;margin:4px 0" }); box.append(list); } list.append(inline(h("li"), l.replace(/^\s*[-*]\s+/, ""))); return; } list = null; if (m) box.append(inline(h("h" + m[1].length, { style: "margin:6px 0" }), m[2])); else if (l.trim()) box.append(inline(h("p", { style: "margin:4px 0" }), l)); }); }; draw(); x.api({ get: function () { return val; }, set: function (v) { val = String(v); draw(); } }); return box; } }
+  });
+
+  function bgCss(bg) {
+    bg = bg || {};
+    if (bg.mode === "solid") return bg.color || "#0f172a";
+    if (bg.mode === "custom") { var n = (bg.stops || []).map(function (s) { return s.color + " " + s.at + "%"; }); return "linear-gradient(" + (bg.angle || 0) + "deg," + n.join(",") + ")"; }
+    if (bg.mode === "image" && bg.src) return (bg.overlay ? "linear-gradient(rgba(2,6,23,.6),rgba(2,6,23,.6))," : "") + "url(\"" + String(bg.src).replace(/["\\\n]/g, "") + "\") center/cover no-repeat";
+    return bg.value || "linear-gradient(135deg,#0f172a 0%,#1e1b4b 100%)";
+  }
+
+  /* Live app: builds the tree into `root`. In edit mode widgets are inert and selectable. */
+  function mount(root, doc, opts) {
+    opts = opts || {};
+    var apis = {}, timers = [], onChange = opts.onChange || function () {};
+    root.replaceChildren();
+    var find = function (id, list) { list = list || doc.comps; for (var i = 0; i < list.length; i++) { if (list[i].id === id) return list[i]; var f = find(id, list[i].children || []); if (f) return f; } return null; };
+    var setValue = function (id, v) { if (apis[id]) apis[id].set(v); };
+    var getValue = function (id) { return apis[id] ? apis[id].get() : ""; };
+    var show = function (id, on) { var e = root.querySelector('[data-cid="' + id + '"]'); if (e) e.style.display = on === undefined ? (e.style.display === "none" ? "" : "none") : (on ? "" : "none"); };
+    /* A link: when one component does something, another reacts. They run in the finished app, not while editing. */
+    var wraps = {};
+    var linksFrom = function (id, when) { return (doc.links || []).filter(function (l) { return l.from === id && l.when === when && find(l.to); }); };
+    function press(id) {
+      if (apis[id] && apis[id].run) return apis[id].run();
+      var e = wraps[id] && wraps[id].querySelector("button,a,summary");
+      if (e) e.click();
+    }
+    function runLinks(id, when) {
+      if (opts.edit) return;
+      linksFrom(id, when).forEach(function (l) {
+        if (l.action === "press") press(l.to);
+        else if (l.action === "copy") setValue(l.to, getValue(id));
+        else if (l.action === "set") setValue(l.to, l.message || "");
+        else if (l.action === "clear") { setValue(id, ""); }
+        else if (l.action === "toggle") show(l.to);
+        else if (l.action === "show") show(l.to, true);
+        else if (l.action === "hide") show(l.to, false);
+        else if (l.action === "toast") toast(l.message || String(getValue(id)) || "Done");
+      });
+    }
+    function fire(c) {
+      var p = c.props, t = p.target, val = p.source ? getValue(p.source) : "";
+      if (p.action === "toast" && linksFrom(c.id, "click").length && (p.message || "It works!") === "It works!") return;  // its links are what it does now
+      if (p.action === "toast") toast(p.message || "Done");
+      else if (p.action === "set_text" && t) setValue(t, p.message || "");
+      else if (p.action === "copy" && t) setValue(t, val);
+      else if (p.action === "toggle" && t) show(t);
+      else if ((p.action === "count" || p.action === "run" || p.action === "open") && t && apis[t] && apis[t].run) apis[t].run();
+      else if (p.action === "ask_ai") {
+        if (t) setValue(t, "Asked. The answer appears here once the AI replies in chat.");
+        if (window.CW) CW.event("ask_ai", { text: "“" + (doc.name || "This app") + "” has a question for the AI: " + val + " — send it in chat if you want an answer." });
+        else toast("Asking the AI works when this app runs inside your AI app.");
+      }
+    }
+    function build(c, parent) {
+      var def = TYPES[c.type]; if (!def) return;
+      c.props = Object.assign({}, def.p, c.props);
+      var x = {
+        editing: !!opts.edit,
+        api: function (a) { apis[c.id] = a; },
+        changed: function () { onChange(c.id); runLinks(c.id, "change"); },
+        links: function (when) { return linksFrom(c.id, when).length; },
+        happened: function (when) { runLinks(c.id, when); },
+        fire: fire, setValue: setValue,
+        interval: function (fn, ms) { timers.push(setInterval(fn, ms)); },
+        slot: function (index) {
+          var s = h("div", { class: "vab-slot" });
+          if (opts.edit) { s.dataset.drop = c.id; if (index !== undefined) s.dataset.slot = index; }
+          (c.children || []).forEach(function (k) { if (index === undefined || Number(k.slot || 0) === index) build(k, s); });
+          return s;
+        }
+      };
+      var body = def.b(c, x);
+      var wrap = h("div", { class: (opts.edit ? "cmp " : "vab-w ") + (c.props.half ? "half" : "") });
+      wrap.dataset.cid = c.id;
+      if (opts.edit) { wrap.draggable = true; if (c.id === opts.selected) wrap.classList.add("sel"); }
+      else if (c.props.startHidden) wrap.style.display = "none";
+      if (c.props.align) wrap.style.textAlign = c.props.align;
+      if (c.props.color0) wrap.style.color = c.props.color0;
+      wrap.append(body);
+      if (c.props.w) { wrap.style.width = c.props.w + (c.props.wUnit === "%" ? "%" : "px"); wrap.style.maxWidth = "100%"; wrap.style.flex = "none"; }
+      if (c.props.h) { wrap.style.height = c.props.h + "px"; if (body && body.style) { body.style.height = "100%"; body.style.boxSizing = "border-box"; var inner = body.querySelector && body.querySelector("textarea,input:not([type=checkbox]):not([type=radio]),iframe,img,video"); if (inner && body.children.length <= 2) inner.style.height = "100%"; } }
+      if (!opts.edit) wrap.addEventListener("click", function (ev) { ev.stopPropagation(); ev.currentTarget.dispatchEvent(new CustomEvent("vab-clicked", { bubbles: false })); runLinks(c.id, "click"); });
+      wraps[c.id] = wrap;
+      parent.append(wrap);
+    }
+    doc.comps.forEach(function (c) { build(c, root); });
+    /* Anything placed on top of another component sits inside it, so it moves and resizes with it. */
+    (function place(list) {
+      list.forEach(function (c) {
+        var on = c.overlay && wraps[c.overlay.on], me = wraps[c.id];
+        if (on && me && on !== me && !me.contains(on)) {
+          on.style.position = "relative";
+          on.append(me);
+          me.style.position = "absolute";
+          me.style.left = (c.overlay.x || 0) + "%";
+          me.style.top = (c.overlay.y || 0) + "%";
+          me.style.zIndex = c.props.z || 5;
+          if (!c.props.w) me.style.width = "auto";
+        }
+        place(c.children || []);
+      });
+    })(doc.comps);
+    (doc.links || []).filter(function (l) { return l.when === "load"; }).forEach(function (l) { runLinks(l.from, "load"); });
+    return { wraps: wraps, apis: apis, get: getValue, set: setValue, find: find, destroy: function () { timers.forEach(clearInterval); } };
+  }
+  window.VAB = { TYPES: TYPES, GROUPS: G, mount: mount, bgCss: bgCss, h: h, toast: toast };
+})();
+</script>
+
+<script>
+"use strict";
+const { TYPES, GROUPS, mount, bgCss, h, toast } = VAB;
+const $ = (id) => document.getElementById(id);
+const PRESETS = ["#0f172a,#1e1b4b", "#4f46e5,#7c3aed", "#0ea5e9,#6366f1", "#ec4899,#8b5cf6", "#f97316,#db2777", "#14b8a6,#0ea5e9", "#22c55e,#14b8a6", "#facc15,#f97316", "#ef4444,#7f1d1d", "#1e293b,#0f172a", "#312e81,#0f766e", "#831843,#312e81", "#134e4a,#022c22", "#7c2d12,#450a0a", "#1d4ed8,#1e3a8a", "#a21caf,#4a044e", "#0369a1,#082f49", "#3f6212,#1a2e05", "#57534e,#1c1917", "#111827,#374151"].map((p) => `linear-gradient(135deg,${p})`);
+const uid = () => "c" + Math.random().toString(36).slice(2, 8);
+const blank = () => ({ name: "My Custom App", bg: { mode: "preset", value: PRESETS[0] }, comps: [], links: [] });
+const MAX_DOC = 4 * 1024 * 1024;
+
+let doc = blank(), selected = null, previewing = false, live = null, undoStack = [], redoStack = [], saveTimer = null;
+function pushHistory(stack) {
+  stack.push(JSON.stringify(doc));
+  let kept = 1, bytes = stack.at(-1).length * 2;
+  while (kept < Math.min(60, stack.length) && bytes + stack.at(-kept - 1).length * 2 <= 16 * 1024 * 1024) {
+    bytes += stack.at(-++kept).length * 2;
+  }
+  if (stack.length > kept) stack.splice(0, stack.length - kept);
+}
+const remember = () => { pushHistory(undoStack); redoStack = []; $("undo").disabled = false; $("redo").disabled = true; };
+function walk(fn, list = doc.comps, parent = null) { for (const c of list) { fn(c, list, parent); walk(fn, c.children || [], c); } }
+function locate(id) { let hit = null; walk((c, list, parent) => { if (c.id === id) hit = { c, list, parent }; }); return hit; }
+const label = (c) => `${TYPES[c.type]?.n || c.type}${c.props?.text || c.props?.label || c.props?.title ? " — " + String(c.props.text || c.props.label || c.props.title).slice(0, 24) : ""}`;
+
+/* ---------- persistence: the canvas state is what the AI sees, and it survives reloads ---------- */
+function persist() {
+  clearTimeout(saveTimer);
+  const save = () => {
+    const text = JSON.stringify(doc);
+    if (text.length > MAX_DOC) return toast("This app is very large. Use smaller pictures or it may not save.");
+    if (window.CW) CW.set("app", JSON.parse(text));
+    try { localStorage.setItem("vab.doc", text); } catch { /* sandboxed page: no storage */ }
+  };
+  if (window.CW?.inAction?.()) save();
+  else saveTimer = setTimeout(save, 250);
+}
+function changed() { persist(); render(); }
+
+/* ---------- rendering ---------- */
+function render() {
+  live?.destroy();
+  $("appName").value = doc.name || "";
+  $("stage").style.background = bgCss(doc.bg);
+  $("root").classList.toggle("edit", !previewing);
+  $("root").dataset.drop = "root";
+  $("empty").hidden = doc.comps.length > 0;
+  live = mount($("root"), doc, { edit: !previewing, selected, onChange: () => {} });
+  $("undo").disabled = !undoStack.length;
+  $("redo").disabled = !redoStack.length;
+  renderInspector();
+  if (!previewing) { addHandles(); drawWires(); } else $("wires")?.replaceChildren();
+}
+
+/* ---------- resizing, stacking and linking on the canvas ---------- */
+const WHEN = [["click", "is clicked"], ["change", "changes"], ["submit", "is submitted (Enter or its button)"], ["load", "the app opens"]];
+const DO = [["press", "press / run it"], ["copy", "put this one's value in it"], ["set", "put this text in it"], ["toggle", "show or hide it"], ["show", "show it"], ["hide", "hide it"], ["toast", "show a popup"], ["clear", "empty this one"]];
+const links = () => (doc.links ||= []);
+const hasRun = (id) => !!live?.apis[id]?.run || !!live?.wraps[id]?.querySelector("button,a,summary");
+const hasValue = (id) => !!live?.apis[id];
+function goodLink(from, to) {
+  // Button → search bar means press it. Search box → results means pass the words on. It can be changed afterwards.
+  const source = locate(from)?.c.type;
+  if (["button", "linkbutton", "iconbutton"].includes(source)) return hasRun(to) ? { when: "click", action: "press" } : { when: "click", action: "toggle" };
+  if (source === "searchbar") return { when: "submit", action: hasValue(to) ? "copy" : "toggle" };
+  if (hasValue(from) && hasValue(to)) return { when: "change", action: "copy" };
+  return { when: "click", action: hasRun(to) ? "press" : "toggle" };
+}
+function addLink(from, to, details) {
+  if (from === to) return null;
+  remember();
+  const made = { id: uid(), from, to, ...goodLink(from, to), ...(details || {}) };
+  links().push(made);
+  const source = locate(from)?.c;
+  if (source?.type === "button" && (source.props.action === "toast") && (source.props.message || "It works!") === "It works!") source.props.action = "none";
+  selected = from;
+  changed();
+  return made;
+}
+function compAt(x, y, skip) {
+  for (const el of document.elementsFromPoint(x, y)) {
+    const found = el.closest?.("#root .cmp");
+    if (found && (!skip || (found !== skip && !skip.contains(found)))) return found;
+  }
+  return null;
+}
+function markDrop(found) {
+  document.querySelectorAll(".drop-on").forEach((o) => o.classList.remove("drop-on"));
+  found?.classList.add("drop-on");
+}
+function drag(handle, onMove, onDone) {
+  handle.addEventListener("pointerdown", (start) => {
+    start.preventDefault();
+    start.stopPropagation();
+    const wrap = handle.closest(".cmp");
+    wrap.draggable = false;
+    handle.setPointerCapture(start.pointerId);
+    const move = (e) => { e.preventDefault(); onMove(e, start); };
+    const up = (e) => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      markDrop(null);
+      onDone(e, start);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  });
+  handle.addEventListener("click", (e) => e.stopPropagation());
+}
+function addHandles() {
+  const hit = selected && locate(selected), wrap = hit && live?.wraps[selected];
+  if (!wrap) return;
+  const c = hit.c, parentWidth = () => wrap.parentElement.getBoundingClientRect().width;
+  wrap.style.position = wrap.style.position || "relative";
+  // size
+  for (const [side, xOn, yOn] of [["right", 1, 0], ["bottom", 0, 1], ["corner", 1, 1]]) {
+    const handle = h("div", { class: `vab-h size ${side}`, title: "Drag to resize", role: "slider", "aria-label": `Resize ${label(c)}` });
+    let w0, h0;
+    drag(handle, (e, s) => {
+      if (w0 === undefined) { const r = wrap.getBoundingClientRect(); w0 = r.width; h0 = r.height; }
+      if (xOn) { wrap.style.width = `${Math.min(parentWidth(), Math.max(24, w0 + e.clientX - s.clientX))}px`; wrap.style.flex = "none"; }
+      if (yOn) wrap.style.height = `${Math.max(18, h0 + e.clientY - s.clientY)}px`;
+      drawWires();
+    }, () => {
+      if (w0 === undefined) return;
+      remember();
+      const r = wrap.getBoundingClientRect();
+      if (xOn) { c.props.w = Math.round(r.width); c.props.wUnit = "px"; c.props.half = false; }
+      if (yOn) c.props.h = Math.round(r.height);
+      changed();
+    });
+    wrap.append(handle);
+  }
+  // moving on top of something else
+  const mover = h("div", { class: "vab-h tool move", text: "✥ Move on top", title: "Drag onto another component to sit on top of it. Drag onto empty space to put it back in line." });
+  let x0 = null;
+  drag(mover, (e, s) => {
+    x0 = true;
+    wrap.style.transform = `translate(${e.clientX - s.clientX}px,${e.clientY - s.clientY}px)`;
+    wrap.style.zIndex = 40;
+    wrap.style.pointerEvents = "none";
+    markDrop(compAt(e.clientX, e.clientY, wrap));
+  }, (e) => {
+    wrap.style.transform = "";
+    wrap.style.pointerEvents = "";
+    if (!x0) return;
+    const under = compAt(e.clientX, e.clientY, wrap);
+    remember();
+    if (under) {
+      const box = under.getBoundingClientRect(), mine = wrap.getBoundingClientRect();
+      const size = c.props.w ? mine : mine;
+      c.overlay = { on: under.dataset.cid, x: Math.round(((e.clientX - box.left - Math.min(size.width, 120) / 2) * 100) / box.width), y: Math.round(((e.clientY - box.top - size.height / 2) * 100) / box.height) };
+      c.overlay.x = Math.max(0, Math.min(98, c.overlay.x)); c.overlay.y = Math.max(0, Math.min(98, c.overlay.y));
+      if (!c.props.w && c.props.half) c.props.half = false;
+      toast(`On top of ${label(locate(c.overlay.on).c)}. Use 🔗 to make them work together.`);
+    } else delete c.overlay;
+    changed();
+  });
+  wrap.append(mover);
+  // drawing a link
+  const linker = h("div", { class: "vab-h tool link", text: "🔗 Link", title: "Drag onto another component to link them" });
+  drag(linker, (e) => {
+    drawWires({ from: wrap, x: e.clientX, y: e.clientY });
+    markDrop(compAt(e.clientX, e.clientY, wrap));
+  }, (e) => {
+    const under = compAt(e.clientX, e.clientY, wrap);
+    drawWires();
+    if (under) { const made = addLink(c.id, under.dataset.cid); if (made) toast(linkWords(made)); }
+  });
+  wrap.append(linker);
+}
+const nameOf = (id) => { const c = locate(id)?.c; return c ? label(c) : "(deleted)"; };
+const linkWords = (l) => `When ${nameOf(l.from)} ${(WHEN.find(([v]) => v === l.when) || [, l.when])[1]}: ${(DO.find(([v]) => v === l.action) || [, l.action])[1]} → ${nameOf(l.to)}`;
+function drawWires(rubber) {
+  let svg = $("wires");
+  if (!svg) { svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.id = "wires"; svg.setAttribute("aria-hidden", "true"); $("inner").append(svg); }
+  svg.replaceChildren();
+  const base = $("inner").getBoundingClientRect();
+  const centre = (el) => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2 - base.left, y: r.top + r.height / 2 - base.top }; };
+  const line = (a, b, on, words) => {
+    const bend = Math.max(30, Math.abs(b.y - a.y) / 2 + 20), p = document.createElementNS(svg.namespaceURI, "path");
+    p.setAttribute("d", `M${a.x},${a.y} C${a.x + bend},${a.y} ${b.x + bend},${b.y} ${b.x},${b.y}`);
+    if (on) p.setAttribute("class", "on");
+    svg.append(p);
+    for (const [q, r] of [[b, 4]]) { const dot = document.createElementNS(svg.namespaceURI, "circle"); dot.setAttribute("cx", q.x); dot.setAttribute("cy", q.y); dot.setAttribute("r", r); dot.setAttribute("fill", on ? "#f0abfc" : "#22d3ee"); svg.append(dot); }
+    if (words) { const t = document.createElementNS(svg.namespaceURI, "text"); t.setAttribute("x", (a.x + b.x) / 2 + bend * 0.6); t.setAttribute("y", (a.y + b.y) / 2); t.textContent = words; svg.append(t); }
+  };
+  for (const l of links()) {
+    const a = live?.wraps[l.from], b = live?.wraps[l.to];
+    if (a && b) line(centre(a), centre(b), selected === l.from || selected === l.to, (DO.find(([v]) => v === l.action) || [, ""])[1]);
+  }
+  if (rubber) line(centre(rubber.from), { x: rubber.x - base.left, y: rubber.y - base.top }, true);
+}
+new ResizeObserver(() => { if (!previewing && live) drawWires(); }).observe($("stage"));
+
+function renderPool(q = "") {
+  const pool = $("pool"); pool.replaceChildren();
+  GROUPS.forEach((name, g) => {
+    const items = Object.entries(TYPES).filter(([, t]) => t.g === g && `${t.n} ${t.d}`.toLowerCase().includes(q));
+    if (!items.length) return;
+    pool.append(h("div", { class: "grp", text: name }));
+    for (const [type, t] of items) {
+      const b = h("button", { class: "item", draggable: "true", onclick: () => addComponent(type), ondragstart: (e) => { e.dataTransfer.setData("text/vab-type", type); e.dataTransfer.effectAllowed = "copy"; } },
+        h("span", { class: "ic", text: t.i }), h("span", null, h("b", { text: t.n }), h("small", { text: t.d })));
+      pool.append(b);
+    }
+  });
+}
+
+function newComp(type, props) {
+  const c = { id: uid(), type, props: { ...TYPES[type].p, ...(props || {}) } };
+  if (TYPES[type].box) c.children = [];
+  return c;
+}
+function intoSelected() {
+  const hit = selected && locate(selected);
+  if (hit && TYPES[hit.c.type].box) return { list: hit.c.children, slot: hit.c.type === "tabspanel" ? Number(hit.c.props.active) || 0 : undefined };
+  return { list: doc.comps };
+}
+function addComponent(type, where) {
+  remember();
+  const c = newComp(type), spot = where || intoSelected();
+  if (spot.slot !== undefined) c.slot = spot.slot;
+  spot.list.splice(spot.index ?? spot.list.length, 0, c);
+  selected = c.id;
+  changed();
+  if (matchMedia("(max-width:860px)").matches) panel("canvas");
+  return c;
+}
+
+/* ---------- drag and drop (mouse); touch uses tap-to-add plus the ↑ ↓ buttons ---------- */
+const insLine = h("div", { class: "ins" });
+function dropInfo(e) {
+  const zone = e.target.closest?.("[data-drop]") || (e.target.closest?.("#stage") ? $("root") : null);
+  if (!zone) return null;
+  const kids = [...zone.children].filter((k) => k.classList.contains("cmp"));
+  const before = kids.find((k) => { const r = k.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+  return { zone, before };
+}
+document.addEventListener("dragstart", (e) => {
+  const cmp = e.target.closest?.(".cmp");
+  if (cmp && !previewing) { e.dataTransfer.setData("text/vab-move", cmp.dataset.cid); e.dataTransfer.effectAllowed = "move"; e.stopPropagation(); }
+});
+document.addEventListener("dragover", (e) => {
+  const info = dropInfo(e); if (!info || previewing) return;
+  e.preventDefault();
+  document.querySelectorAll(".over").forEach((o) => o.classList.remove("over"));
+  info.zone.classList.add("over");
+  if (info.before) info.zone.insertBefore(insLine, info.before); else info.zone.append(insLine);
+});
+document.addEventListener("dragend", () => { insLine.remove(); document.querySelectorAll(".over").forEach((o) => o.classList.remove("over")); });
+document.addEventListener("drop", (e) => {
+  const info = dropInfo(e); insLine.remove(); document.querySelectorAll(".over").forEach((o) => o.classList.remove("over"));
+  if (!info || previewing) return;
+  e.preventDefault();
+  const zoneId = info.zone.dataset.drop, target = zoneId === "root" ? doc.comps : locate(zoneId)?.c.children;
+  if (!target) return;
+  const slot = info.zone.dataset.slot !== undefined ? Number(info.zone.dataset.slot) : undefined;
+  const beforeId = info.before?.dataset.cid;
+  const type = e.dataTransfer.getData("text/vab-type"), moveId = e.dataTransfer.getData("text/vab-move");
+  if (type) {
+    const index = beforeId ? target.findIndex((c) => c.id === beforeId) : target.length;
+    addComponent(type, { list: target, index, slot });
+  } else if (moveId && moveId !== zoneId) {
+    const hit = locate(moveId); if (!hit) return;
+    let inside = false; walk((c) => { if (c.id === zoneId) inside = true; }, hit.c.children || []);
+    if (inside) return; // a box can't go inside itself
+    remember();
+    hit.list.splice(hit.list.indexOf(hit.c), 1);
+    const index = beforeId && beforeId !== moveId ? target.findIndex((c) => c.id === beforeId) : target.length;
+    if (slot !== undefined) hit.c.slot = slot;
+    target.splice(index, 0, hit.c);
+    selected = moveId; changed();
+  }
+});
+$("root").addEventListener("click", (e) => {
+  if (previewing) return;
+  const cmp = e.target.closest(".cmp");
+  selected = cmp ? cmp.dataset.cid : null;
+  render();
+  if (cmp && matchMedia("(max-width:860px)").matches) panel("inspect");
+});
+$("scroller").addEventListener("click", (e) => { if (!previewing && (e.target === $("scroller") || e.target === $("stage") || e.target === $("inner"))) { selected = null; render(); } });
+
+/* ---------- inspector ---------- */
+const fld = (text, control) => h("div", { class: "fld" }, h("label", { text }), control);
+function setProp(c, key, value, redraw = true) { remember(); c.props[key] = value; persist(); if (redraw) render(); else { live?.destroy(); live = mount($("root"), doc, { edit: !previewing, selected }); } }
+async function pickFile(accept, then) {
+  const i = h("input", { type: "file", accept }); i.onchange = () => i.files[0] && then(i.files[0]); i.click();
+}
+function readImage(file, done) {
+  // Pictures are shrunk so the app stays small enough to save and export.
+  const url = URL.createObjectURL(file), img = new Image();
+  img.onload = () => {
+    const scale = Math.min(1, 1280 / Math.max(img.width, img.height)), cv = document.createElement("canvas");
+    cv.width = Math.round(img.width * scale); cv.height = Math.round(img.height * scale);
+    cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+    URL.revokeObjectURL(url);
+    done(cv.toDataURL("image/jpeg", 0.82));
+  };
+  img.onerror = () => { URL.revokeObjectURL(url); toast("That file isn't a picture this browser can read."); };
+  img.src = url;
+}
+function readMedia(file, done) {
+  if (file.size > 1.5 * 1024 * 1024) return toast("Videos and audio must be under 1.5 MB here. Use a web address for bigger ones (it plays in the exported file).");
+  const r = new FileReader(); r.onload = () => done(r.result); r.readAsDataURL(file);
+}
+function control(c, [key, text, kind, choices]) {
+  const v = c.props[key];
+  if (kind === "area") return fld(text, h("textarea", { value: v ?? "", onchange: (e) => setProp(c, key, e.target.value), oninput: (e) => { c.props[key] = e.target.value; live?.destroy(); live = mount($("root"), doc, { edit: true, selected }); persist(); } }));
+  if (kind === "text") {
+    let editing = false;
+    return fld(text, h("input", { value: v ?? "", oninput: (e) => {
+      if (!editing) { remember(); editing = true; }
+      c.props[key] = e.target.value; live?.destroy(); live = mount($("root"), doc, { edit: true, selected }); persist();
+    }, onblur: () => { editing = false; } }));
+  }
+  if (kind === "num") return fld(text, h("input", { type: "number", value: v ?? 0, onchange: (e) => setProp(c, key, Number(e.target.value)) }));
+  if (kind === "color") return fld(text, h("input", { type: "color", value: v || "#6366f1", onchange: (e) => setProp(c, key, e.target.value) }));
+  if (kind === "select") { const s = h("select", { onchange: (e) => setProp(c, key, e.target.value) }); choices.forEach((o) => s.append(h("option", { text: o, value: o }))); s.value = v; return fld(text, s); }
+  if (kind === "image" || kind === "media") {
+    const read = kind === "image" ? readImage : readMedia, accept = kind === "image" ? "image/*" : (c.type === "video" ? "video/*" : "audio/*");
+    return fld(text, h("div", null,
+      h("div", { class: "rowb" }, h("button", { class: "tbtn", text: "⬆ Upload", onclick: () => pickFile(accept, (f) => read(f, (d) => setProp(c, key, d))) }), v ? h("button", { class: "tbtn", text: "Remove", onclick: () => setProp(c, key, "") }) : null),
+      h("input", { style: "margin-top:5px", placeholder: "or a web address (https://…)", value: String(v || "").startsWith("data:") ? "" : (v || ""), onchange: (e) => setProp(c, key, e.target.value.trim()) }),
+      h("p", { class: "hint", text: "Web addresses show in the exported file. Inside this app only uploads show, so tools can't send data out." })));
+  }
+  return null;
+}
+const ACTIONS = [["none", "Do nothing"], ["toast", "Show a popup message"], ["set_text", "Put text in another component"], ["copy", "Copy one component's value to another"], ["toggle", "Show / hide a component"], ["count", "Add to a counter"], ["run", "Run a debugger or show a notification"], ["open", "Open a modal dialog"], ["ask_ai", "Ask the AI"]];
+function logicEditor(c) {
+  const others = []; walk((o) => { if (o.id !== c.id) others.push(o); });
+  const pick = (key, text) => { const s = h("select", { onchange: (e) => setProp(c, key, e.target.value) }, h("option", { value: "", text: "— choose —" })); others.forEach((o) => s.append(h("option", { value: o.id, text: label(o) }))); s.value = c.props[key] || ""; return fld(text, s); };
+  const box = h("div", { class: "card2" }, h("h2", { class: "sec", text: "⚡ Logic link" }));
+  if (TYPES[c.type].targets) { box.append(pick("target", "Send the search text to")); return box; }
+  const act = h("select", { onchange: (e) => setProp(c, "action", e.target.value) }); ACTIONS.forEach(([v, t]) => act.append(h("option", { value: v, text: t }))); act.value = c.props.action || "none";
+  box.append(fld("When clicked", act));
+  const a = c.props.action;
+  if (a === "toast" || a === "set_text") box.append(fld("Message", h("input", { value: c.props.message || "", onchange: (e) => setProp(c, "message", e.target.value) })));
+  if (a === "copy" || a === "ask_ai") box.append(pick("source", a === "ask_ai" ? "Question comes from" : "Copy from"));
+  if (["set_text", "copy", "toggle", "count", "run", "open", "ask_ai"].includes(a)) box.append(pick("target", a === "ask_ai" ? "Show status in" : a === "copy" || a === "set_text" ? "Put it in" : "Which component"));
+  if (a === "ask_ai") box.append(h("p", { class: "hint", text: "The question appears as a note beside the chat, and you send it. Tools can't start the AI on their own: it can control your computer." }));
+  return box;
+}
+function forgetComp(id) {
+  doc.links = links().filter((l) => l.from !== id && l.to !== id);
+  walk((o) => { if (o.overlay?.on === id) delete o.overlay; });
+}
+function renderInspector() {
+  const root = $("inspector"); root.replaceChildren();
+  const hit = selected && locate(selected);
+  if (!hit) {
+    let count = 0; walk(() => count++);
+    root.append(h("div", { class: "card2" }, h("p", { class: "hint", text: "Tap a component to edit it. Then drag the white squares to resize it, ✥ to put it on top of another, and 🔗 to link them." }), h("p", { class: "hint", text: `${count} component${count === 1 ? "" : "s"} on this page.` })),
+      h("div", { class: "rowb" }, h("button", { class: "tbtn danger", text: "🗑 Clear the page", onclick: () => { if (count && confirm("Remove everything from the page?")) { remember(); doc.comps = []; doc.links = []; selected = null; changed(); } } })));
+    return;
+  }
+  const c = hit.c, t = TYPES[c.type], i = hit.list.indexOf(c);
+  root.append(h("div", { class: "card2" }, h("b", { text: `${t.i} ${t.n}` }), h("p", { class: "hint", text: t.d }),
+    h("div", { class: "rowb" },
+      h("button", { class: "tbtn", text: "↑", title: "Move up", disabled: i === 0 || undefined, onclick: () => { remember(); hit.list.splice(i - 1, 0, hit.list.splice(i, 1)[0]); changed(); } }),
+      h("button", { class: "tbtn", text: "↓", title: "Move down", disabled: i === hit.list.length - 1 || undefined, onclick: () => { remember(); hit.list.splice(i + 1, 0, hit.list.splice(i, 1)[0]); changed(); } }),
+      h("button", { class: "tbtn", text: "⧉", title: "Duplicate", onclick: () => { remember(); const copy = JSON.parse(JSON.stringify(c)); walk((k) => { k.id = uid(); }, [copy]); hit.list.splice(i + 1, 0, copy); selected = copy.id; changed(); } }),
+      h("button", { class: "tbtn danger", text: "🗑", title: "Delete", onclick: () => { remember(); hit.list.splice(i, 1); forgetComp(c.id); selected = null; changed(); } }))));
+  const props = h("div", { class: "card2" }, h("h2", { class: "sec", text: "Properties" }));
+  t.f.forEach((f) => { const el = control(c, f); if (el) props.append(el); });
+  const width = h("select", { onchange: (e) => setProp(c, "half", e.target.value === "half") }); [["full", "Full width"], ["half", "Half width"]].forEach(([v, n]) => width.append(h("option", { value: v, text: n }))); width.value = c.props.half ? "half" : "full";
+  const align = h("select", { onchange: (e) => setProp(c, "align", e.target.value) }); ["left", "center", "right"].forEach((o) => align.append(h("option", { text: o, value: o }))); align.value = c.props.align || "left";
+  const hidden = h("input", { type: "checkbox", checked: !!c.props.startHidden, onchange: (e) => setProp(c, "startHidden", e.target.checked) });
+  const sizes = h("div", { class: "rowb" },
+    h("input", { type: "number", min: 0, style: "flex:1", "aria-label": "Width", placeholder: "auto", value: c.props.w || "", onchange: (e) => { setProp(c, "w", Number(e.target.value) || 0); } }),
+    (() => { const s = h("select", { style: "flex:1", "aria-label": "Width unit", onchange: (e) => setProp(c, "wUnit", e.target.value) }); ["px", "%"].forEach((u) => s.append(h("option", { value: u, text: u }))); s.value = c.props.wUnit || "px"; return s; })(),
+    h("input", { type: "number", min: 0, style: "flex:1", "aria-label": "Height in pixels", placeholder: "auto", value: c.props.h || "", onchange: (e) => setProp(c, "h", Number(e.target.value) || 0) }));
+  props.append(fld("Size: width, unit, height (or drag the white squares)", sizes), fld("Width", width), fld("Align", align), fld("Text color", h("input", { type: "color", value: c.props.color0 || "#e2e8f0", onchange: (e) => setProp(c, "color0", e.target.value) })), h("label", { class: "hint", style: "display:flex;gap:6px;align-items:center" }, hidden, "Start hidden (a button can show it)"));
+  root.append(props);
+  root.append(linksEditor(c), overlayEditor(c));
+  if (t.logic || t.targets) root.append(logicEditor(c));
+}
+function linksEditor(c) {
+  const box = h("div", { class: "card2" }, h("h2", { class: "sec", text: "🔗 Links" }), h("p", { class: "hint", text: "Make this one work with another: drag its 🔗 onto one, or use the lists here." }));
+  for (const l of links().filter((k) => k.from === c.id)) {
+    const edit = h("div", { class: "fld" });
+    const when = h("select", { "aria-label": "When", onchange: (e) => { remember(); l.when = e.target.value; changed(); } }); WHEN.forEach(([v, n]) => when.append(h("option", { value: v, text: `When this ${n}` }))); when.value = l.when;
+    const act = h("select", { "aria-label": "Do what", style: "margin-top:4px", onchange: (e) => { remember(); l.action = e.target.value; changed(); } }); DO.forEach(([v, n]) => act.append(h("option", { value: v, text: n }))); act.value = l.action;
+    edit.append(when, act);
+    if (l.action === "set" || l.action === "toast") edit.append(h("input", { style: "margin-top:4px", "aria-label": "Text", placeholder: "Text", value: l.message || "", onchange: (e) => { remember(); l.message = e.target.value; changed(); } }));
+    box.append(h("div", { class: "link-row" }, h("span", { text: `→ ${nameOf(l.to)}` }), h("button", { text: "✕", "aria-label": "Remove link", onclick: () => { remember(); doc.links = links().filter((k) => k !== l); changed(); } })), edit);
+  }
+  for (const l of links().filter((k) => k.to === c.id)) box.append(h("p", { class: "hint", text: `← ${linkWords(l)}` }));
+  const others = []; walk((o) => { if (o.id !== c.id) others.push(o); });
+  if (others.length) {
+    const s = h("select", { "aria-label": "Link to", onchange: (e) => { if (e.target.value) addLink(c.id, e.target.value); } }, h("option", { value: "", text: "＋ Link to…" }));
+    others.forEach((o) => s.append(h("option", { value: o.id, text: label(o) })));
+    box.append(s);
+  }
+  return box;
+}
+function overlayEditor(c) {
+  const box = h("div", { class: "card2" }, h("h2", { class: "sec", text: "⧉ On top of" }));
+  const others = []; walk((o) => { if (o.id !== c.id && !(c.children || []).includes(o)) others.push(o); });
+  const s = h("select", { "aria-label": "Sit on top of", onchange: (e) => { remember(); if (e.target.value) c.overlay = { on: e.target.value, x: c.overlay?.x ?? 70, y: c.overlay?.y ?? 10 }; else delete c.overlay; changed(); } }, h("option", { value: "", text: "Nothing: in line with the page" }));
+  others.forEach((o) => s.append(h("option", { value: o.id, text: label(o) })));
+  s.value = c.overlay?.on || "";
+  box.append(fld("Sit on top of", s));
+  if (c.overlay) {
+    const slide = (key, name) => fld(`${name}: ${c.overlay[key] || 0}%`, h("input", { type: "range", min: 0, max: 100, value: c.overlay[key] || 0, oninput: (e) => { const w = live?.wraps[c.id]; if (w) w.style[key === "x" ? "left" : "top"] = `${e.target.value}%`; drawWires(); }, onchange: (e) => { remember(); c.overlay[key] = Number(e.target.value); changed(); } }));
+    box.append(slide("x", "Across"), slide("y", "Down"), fld("Stacking order (higher is in front)", h("input", { type: "number", min: 1, max: 99, value: c.props.z || 5, onchange: (e) => setProp(c, "z", Number(e.target.value) || 5) })));
+  } else box.append(h("p", { class: "hint", text: "Or drag its ✥ onto another component." }));
+  return box;
+}
+
+/* ---------- background ---------- */
+function renderBg() {
+  const root = $("bgPanel"), bg = doc.bg; root.replaceChildren(h("h2", { class: "sec", text: "Canvas background" }));
+  const modes = h("div", { class: "seg" }); [["preset", "Presets"], ["solid", "Solid"], ["custom", "Custom"], ["image", "Image"]].forEach(([m, n]) => modes.append(h("button", { text: n, class: bg.mode === m ? "on" : "", onclick: () => setBg(defaultBg(m)) })));
+  root.append(modes);
+  if (bg.mode === "preset") {
+    const grid = h("div", { class: "swatch-grid" }); PRESETS.forEach((p) => grid.append(h("button", { style: `background:${p}`, class: bg.value === p ? "on" : "", "aria-label": "Gradient", onclick: () => setBg({ mode: "preset", value: p }) })));
+    root.append(h("p", { class: "hint", text: "20 curated gradients" }), grid);
+  } else if (bg.mode === "solid") {
+    root.append(fld("Color", h("input", { type: "color", value: bg.color, oninput: (e) => setBg({ ...bg, color: e.target.value }, true) })));
+  } else if (bg.mode === "custom") {
+    const list = h("div");
+    bg.stops.forEach((s, i) => list.append(h("div", { class: "stop" },
+      h("input", { type: "color", value: s.color, oninput: (e) => { s.color = e.target.value; setBg(bg, true); } }),
+      h("input", { type: "range", min: 0, max: 100, value: s.at, oninput: (e) => { s.at = Number(e.target.value); setBg(bg, true); } }),
+      bg.stops.length > 2 ? h("button", { text: "✕", "aria-label": "Remove color", onclick: () => { bg.stops.splice(i, 1); setBg(bg); } }) : null)));
+    root.append(fld(`Angle: ${bg.angle}°`, h("input", { type: "range", min: 0, max: 360, value: bg.angle, onchange: (e) => { bg.angle = Number(e.target.value); setBg(bg); } })),
+      h("p", { class: "hint", text: `${bg.stops.length} of 20 colors` }), list,
+      h("button", { class: "tbtn", style: "width:100%", text: "＋ Add color", disabled: bg.stops.length >= 20 || undefined, onclick: () => { bg.stops.push({ color: "#ec4899", at: 100 }); setBg(bg); } }));
+  } else {
+    root.append(h("div", { class: "rowb" }, h("button", { class: "tbtn", text: "⬆ Upload image", onclick: () => pickFile("image/*", (f) => readImage(f, (d) => setBg({ ...bg, src: d }))) })),
+      fld("Or a web address", h("input", { value: String(bg.src || "").startsWith("data:") ? "" : (bg.src || ""), placeholder: "https://…", onchange: (e) => setBg({ ...bg, src: e.target.value.trim() }) })),
+      h("p", { class: "hint", text: "Web addresses show in the exported file. Inside this app only uploads show." }),
+      h("label", { class: "hint", style: "display:flex;gap:6px;align-items:center" }, h("input", { type: "checkbox", checked: !!bg.overlay, onchange: (e) => setBg({ ...bg, overlay: e.target.checked }) }), "Dark overlay so text stays readable"));
+  }
+}
+const defaultBg = (mode) => ({ preset: { mode, value: PRESETS[0] }, solid: { mode, color: "#0f172a" }, custom: { mode, angle: 135, stops: [{ color: "#4f46e5", at: 0 }, { color: "#ec4899", at: 100 }] }, image: { mode, src: "", overlay: true } })[mode];
+function setBg(bg, quiet) { if (!quiet) remember(); doc.bg = bg; $("stage").style.background = bgCss(bg); persist(); if (!quiet) renderBg(); }
+
+/* ---------- export ---------- */
+function exportedHtml() {
+  const esc = (s) => s.replace(/</g, "\\u003c");
+  const css = $("app-css").textContent, runtime = $("runtime").textContent, data = esc(JSON.stringify(doc));
+  const name = (doc.name || "My app").replace(/[<>&"]/g, "");
+  const bg = bgCss(doc.bg).replace(/</g, "");
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="cw-icon" content="🪄"><meta name="description" content="${name}, made with Visual App Builder.">
+<title>${name}</title><style>${css}</style></head>
+<body class="vab-page" style="background:${bg.replace(/"/g, "&quot;")};background-attachment:fixed">
+<div id="app" class="vab-app"></div>
+<script>${runtime}<\/script>
+<script>
+(function () {
+  var doc = ${data};
+  var app = null, applying = false;
+  function ids(list, out) { (list || []).forEach(function (c) { out.push(c); ids(c.children, out); }); return out; }
+  app = VAB.mount(document.getElementById("app"), doc, { onChange: function (id) { if (window.CW && !applying) CW.set(id, app.get(id)); } });
+  if (!window.CW) return;
+  var state = {}, elements = {};
+  ids(doc.comps, []).forEach(function (c) { if (app.apis[c.id]) { state[c.id] = app.get(c.id); elements[c.id] = { type: "any", description: VAB.TYPES[c.type].n + " " + (c.props.label || c.props.title || "") }; } });
+  CW.ready({ name: doc.name, description: "An app built with Visual App Builder. Each element is one component's value: change it with update_element. Put answers for the user in AI Response Box elements.", elements: elements, actions: {} }, state);
+  CW.onApply(function (patch) { applying = true; Object.keys(patch).forEach(function (k) { if (patch[k] !== null) app.set(k, patch[k]); }); applying = false; });
+})();
+<\/script></body></html>`;
+}
+function exportApp() {
+  const blob = new Blob([exportedHtml()], { type: "text/html" });
+  const name = `${(doc.name || "my-app").replace(/[^\w-]+/g, "-")}.html`;
+  if (window.CW?.download) CW.download(blob, name);
+  else {
+    const a = h("a", { href: URL.createObjectURL(blob), download: name });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
+  toast("Exported. Add it with Tools → Upload your own tool.");
+}
+
+/* ---------- top bar ---------- */
+function panel(name) {
+  document.body.dataset.panel = name;
+  document.querySelectorAll("nav.mob button").forEach((b) => b.classList.toggle("on", b.dataset.p === name));
+}
+document.querySelectorAll("nav.mob button").forEach((b) => { b.onclick = () => panel(b.dataset.p); });
+function setSide(which) { $("tabTools").classList.toggle("on", which === "tools"); $("tabBg").classList.toggle("on", which === "bg"); $("toolsPanel").hidden = which !== "tools"; $("bgPanel").hidden = which !== "bg"; if (which === "bg") renderBg(); }
+$("tabTools").onclick = () => setSide("tools");
+$("tabBg").onclick = () => setSide("bg");
+$("search").oninput = (e) => renderPool(e.target.value.trim().toLowerCase());
+let naming = false;
+$("appName").oninput = (e) => { if (!naming) { remember(); naming = true; } doc.name = e.target.value; persist(); };
+$("appName").onblur = (e) => { naming = false; doc.name = e.target.value.trim() || "My app"; e.target.value = doc.name; persist(); };
+$("previewBtn").onclick = () => {
+  previewing = !previewing; selected = null;
+  $("previewBtn").textContent = previewing ? "✏ Back to editing" : "👁 Preview";
+  $("previewBtn").classList.toggle("on", previewing);
+  render();
+  if (previewing) panel("canvas");
+};
+$("exportBtn").onclick = exportApp;
+$("saveToolBtn").onclick = () => {
+  if (!window.CW) return toast("Saving as a tool works inside Shared Canvas.");
+  if (!doc.comps.length) return toast("Add something to the page first.");
+  CW.event("save_tool", { title: doc.name || "My app", html: exportedHtml() });
+};
+$("tabTools").textContent = `🧱 Tools (${Object.keys(TYPES).length})`;
+$("undo").onclick = () => { if (!undoStack.length) return; pushHistory(redoStack); doc = JSON.parse(undoStack.pop()); selected = null; changed(); renderBg(); };
+$("redo").onclick = () => { if (!redoStack.length) return; pushHistory(undoStack); doc = JSON.parse(redoStack.pop()); selected = null; changed(); renderBg(); };
+document.addEventListener("keydown", (e) => {
+  if (/INPUT|TEXTAREA|SELECT/.test(e.target.tagName) || e.target.isContentEditable) return;
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); $(e.shiftKey ? "redo" : "undo").click(); }
+  if (e.key === "Delete" && selected && !previewing) { const hit = locate(selected); if (hit) { remember(); hit.list.splice(hit.list.indexOf(hit.c), 1); forgetComp(hit.c.id); selected = null; changed(); } }
+});
+
+/* ---------- the AI can build too ---------- */
+const needComp = (id) => { const hit = locate(String(id)); if (!hit) throw new Error(`no component ${id}`); return hit; };
+const typeNames = Object.keys(TYPES).join(", ");
+const MANIFEST = {
+  name: "Visual App Builder",
+  description: "A drag-and-drop app builder. The page is the `app` element: {name, bg, comps}. Use the actions instead of editing it by hand. Component types: " + typeNames + ".",
+  suggestions: ["Build a contact form", "Make a landing page"],
+  agent_tips: "Add components with add_component, one call each, then adjust with update_component. Boxes (card, formgroup, accordion, tabspanel, modaldialog) hold others: pass parent. Buttons use props action (toast, set_text, copy, toggle, count, run, open, ask_ai), message, source and target (component ids). Call list_components to get ids. To make parts work together use link_components (for example a button pressing a search bar). Use set_size for sizes, and place_on to sit one component on top of another. Tell the human to press Export HTML when they want the file.",
+  elements: { app: { type: "object", description: "The whole page. Prefer the actions." } },
+  actions: {
+    add_component: { description: "Add one component. args: type, props (optional), parent (optional box id). Returns its id.", args: { type: "string", props: "object", parent: "string" } },
+    update_component: { description: "Change a component's props. args: id, props.", args: { id: "string", props: "object" } },
+    remove_component: { description: "Delete a component. args: id.", args: { id: "string" } },
+    list_components: { description: "List every component with id, type and props.", args: {} },
+    link_components: { description: "Make one component react to another. args: from, to (ids), when (click, change, submit, load), action (press, copy, set, toggle, show, hide, toast, clear), message (for set and toast). Leave when and action out for a sensible choice.", args: { from: "string", to: "string", when: "string", action: "string", message: "string" } },
+    unlink_components: { description: "Remove the links between two components. args: from, to.", args: { from: "string", to: "string" } },
+    list_links: { description: "List every link.", args: {} },
+    set_size: { description: "Size a component. args: id, width, height (numbers in pixels), unit (px or % for width). 0 means automatic.", args: { id: "string", width: "number", height: "number", unit: "string" } },
+    place_on: { description: "Sit a component on top of another, so it moves with it. args: id, on (the component underneath; empty puts it back in line), x and y (where, 0 to 100 percent across and down).", args: { id: "string", on: "string", x: "number", y: "number" } },
+    set_background: { description: "Set the page background. args: gradient (CSS), or color (#hex).", args: { gradient: "string", color: "string" } },
+    set_app_name: { description: "Name the app. args: name.", args: { name: "string" } },
+    clear_page: { description: "Remove everything from the page.", args: {} },
+    try_app: { description: "Test the finished app without touching the page or the screen: it runs a hidden copy, does the steps, and returns every component's value, which are hidden, any pop-up messages and errors. args: steps, a list of {press: id} or {type: id, text}. Use it after building or changing the app to check the links really work.", args: { steps: "array" } },
+  },
+};
+if (window.CW) {
+  CW.onAction("add_component", ({ type, props, parent }) => {
+    if (!TYPES[type]) throw new Error(`unknown type ${type}. Types: ${typeNames}`);
+    const spot = parent ? needComp(parent).c.children : doc.comps;
+    if (!spot) throw new Error(`${parent} can't hold other components`);
+    remember(); const c = newComp(type, props); spot.push(c); selected = c.id; changed();
+    return { id: c.id };
+  });
+  CW.onAction("update_component", ({ id, props }) => { const { c } = needComp(id); remember(); Object.assign(c.props, props || {}); changed(); return { ok: true }; });
+  CW.onAction("remove_component", ({ id }) => { const { c, list } = needComp(id); remember(); list.splice(list.indexOf(c), 1); if (selected === id) selected = null; changed(); return { ok: true }; });
+  CW.onAction("list_components", () => { const out = []; walk((c, _l, parent) => out.push({ id: c.id, type: c.type, parent: parent?.id || null, props: Object.fromEntries(Object.entries(c.props).filter(([, v]) => !String(v).startsWith("data:"))) })); return out; });
+  const WHENS = WHEN.map(([v]) => v), DOS = DO.map(([v]) => v);
+  CW.onAction("link_components", ({ from, to, when, action, message }) => {
+    needComp(from); needComp(to);
+    if (from === to) throw new Error("a component can't link to itself");
+    if (when && !WHENS.includes(when)) throw new Error(`when must be one of ${WHENS.join(", ")}`);
+    if (action && !DOS.includes(action)) throw new Error(`action must be one of ${DOS.join(", ")}`);
+    const made = addLink(from, to, { ...(when ? { when } : {}), ...(action ? { action } : {}), ...(message ? { message } : {}) });
+    return { id: made.id, does: linkWords(made) };
+  });
+  CW.onAction("unlink_components", ({ from, to }) => { remember(); const before = links().length; doc.links = links().filter((l) => !(l.from === from && l.to === to)); changed(); return { removed: before - doc.links.length }; });
+  CW.onAction("list_links", () => links().map((l) => ({ ...l, does: linkWords(l) })));
+  CW.onAction("set_size", ({ id, width, height, unit }) => { const { c } = needComp(id); remember(); if (width !== undefined) c.props.w = Number(width) || 0; if (height !== undefined) c.props.h = Number(height) || 0; if (unit) c.props.wUnit = unit === "%" ? "%" : "px"; changed(); return { ok: true }; });
+  CW.onAction("place_on", ({ id, on, x, y }) => { const { c } = needComp(id); remember(); if (on) { needComp(on); c.overlay = { on, x: Math.max(0, Math.min(100, Number(x) || 0)), y: Math.max(0, Math.min(100, Number(y) || 0)) }; } else delete c.overlay; changed(); return { ok: true }; });
+  CW.onAction("set_background", ({ gradient, color }) => { setBg(color ? { mode: "solid", color } : { mode: "preset", value: gradient || PRESETS[0] }); return { ok: true }; });
+  CW.onAction("set_app_name", ({ name }) => { doc.name = String(name || "My app"); changed(); return { ok: true }; });
+  CW.onAction("try_app", async ({ steps } = {}) => {
+    // A hidden copy of the finished app: steps run on it, never on the page being edited.
+    const box = h("div", { style: "position:fixed;left:-10000px;top:0;width:800px;visibility:hidden" });
+    document.body.append(box);
+    const toasts = [], errors = [], did = [];
+    const watch = new MutationObserver((ms) => ms.forEach((m) => m.addedNodes.forEach((n) => {
+      if (n.classList && n.classList.contains("vab-toast")) { toasts.push(n.textContent); n.remove(); }
+    })));
+    watch.observe(document.body, { childList: true });
+    const onError = (e) => errors.push(String((e && e.message) || e));
+    window.addEventListener("error", onError);
+    let live = null;
+    try {
+      live = mount(box, JSON.parse(JSON.stringify(doc)), {});
+      for (const s of (Array.isArray(steps) ? steps : []).slice(0, 20)) {
+        const id = String((s && (s.press || s.type)) || ""), wrap = live.wraps[id];
+        if (!wrap) { did.push({ step: s, ok: false, error: `no component ${id}` }); continue; }
+        try {
+          if (s.press) {
+            const target = wrap.querySelector("button,a,summary,input[type=checkbox],input[type=radio]") || wrap;
+            target.click();
+          } else {
+            const field = wrap.querySelector("input,textarea,select");
+            if (field) { field.value = String(s.text ?? ""); field.dispatchEvent(new Event("input", { bubbles: true })); field.dispatchEvent(new Event("change", { bubbles: true })); }
+            else live.set(id, String(s.text ?? ""));
+          }
+          did.push({ step: s, ok: true });
+        } catch (e) { did.push({ step: s, ok: false, error: String(e.message || e) }); errors.push(String(e.message || e)); }
+        await new Promise((r) => setTimeout(r, 60));
+      }
+      const values = {}, hidden = [];
+      Object.keys(live.wraps).forEach((id) => {
+        if (live.apis[id]) values[id] = String(live.get(id) ?? "").slice(0, 300);
+        if (live.wraps[id].style.display === "none") hidden.push(id);
+      });
+      return { ok: !errors.length && did.every((d) => d.ok), steps: did, values, hidden, messages: toasts, errors };
+    } finally {
+      watch.disconnect();
+      window.removeEventListener("error", onError);
+      if (live) live.destroy();
+      box.remove();
+    }
+  });
+  CW.onAction("clear_page", () => { remember(); doc.comps = []; doc.links = []; selected = null; changed(); return { ok: true }; });
+  CW.onApply((patch) => { if (patch.app && typeof patch.app === "object") { doc = { ...blank(), ...patch.app }; render(); renderBg(); } });
+}
+
+/* ---------- start ---------- */
+renderPool();
+if (window.CW) {
+  CW.ready(MANIFEST, { app: doc });
+} else {
+  try { const saved = JSON.parse(localStorage.getItem("vab.doc")); if (saved?.comps) doc = saved; } catch { /* first run */ }
+}
+render();
+panel("canvas");
+if (matchMedia("(max-width:860px)").matches) panel("tools");
+</script>
+</body>
+</html>

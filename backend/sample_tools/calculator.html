@@ -1,0 +1,318 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="🧮">
+<meta name="description" content="A calculator with a unit converter and shared history — the AI never guesses arithmetic.">
+<title>Calculator</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#6d5efc; --ai:#fff1bf; --key:#eef0f4; --err:#e5484d; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1f232b; --ink:#e7e9ee; --muted:#8e95a5; --line:#323744; --ai:#4d3f12; --key:#2a2f39; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 18px 16px 40px; display: grid; grid-template-columns: minmax(260px, 340px) 1fr; gap: 16px; }
+  @media (max-width: 640px) { .wrap { grid-template-columns: 1fr; } }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px; }
+  input, select, button { font: inherit; color: inherit; }
+  .screen { background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin-bottom: 10px; transition: background .8s; }
+  .screen.ai { background: var(--ai); transition: none; }
+  #display { width: 100%; border: 0; background: transparent; font: 500 20px/1.3 ui-monospace, Consolas, monospace; text-align: right; padding: 0; }
+  #display:focus { outline: none; }
+  #preview { text-align: right; color: var(--muted); font: 15px ui-monospace, Consolas, monospace; min-height: 22px; overflow-wrap: anywhere; }
+  #preview.err { color: var(--err); font-size: 12px; }
+  .keys { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
+  .keys button { background: var(--key); border: 0; border-radius: 9px; padding: 10px 0; cursor: pointer; font-size: 15px; }
+  .keys button:hover { filter: brightness(.95); }
+  .keys .op { color: var(--accent); font-weight: 600; } .keys .fn { font-size: 12px; color: var(--muted); }
+  .keys .eq { background: var(--accent); color: #fff; grid-column: span 2; }
+  .conv { display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .conv input, .conv select, #cat { width: 100%; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 7px 8px; }
+  #cat { margin-bottom: 8px; }
+  .swap { background: none; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; cursor: pointer; color: var(--muted); }
+  #convOut { font: 600 22px/1.3 ui-monospace, Consolas, monospace; text-align: center; padding: 6px 0 2px; overflow-wrap: anywhere; }
+  .side { display: grid; gap: 16px; align-content: start; }
+  .histhead { display: flex; align-items: baseline; }
+  .link { margin-left: auto; background: none; border: 0; color: var(--muted); text-decoration: underline; cursor: pointer; font-size: 12px; }
+  ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 320px; overflow: auto; }
+  li { display: flex; gap: 8px; align-items: baseline; padding: 6px 8px; border-radius: 8px; cursor: pointer; transition: background .8s; font-family: ui-monospace, Consolas, monospace; font-size: 13px; }
+  li:hover { background: var(--bg); } li.ai { background: var(--ai); transition: none; }
+  li .e { color: var(--muted); flex: 1; min-width: 0; overflow-wrap: anywhere; } li .r { font-weight: 600; }
+  .empty { color: var(--muted); font-size: 13px; padding: 6px 2px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="panel">
+    <h2>Calculator</h2>
+    <div class="screen" id="screen">
+      <input id="display" data-key="display" aria-label="Expression" placeholder="0" autocomplete="off">
+      <div id="preview"></div>
+    </div>
+    <div class="keys" id="keys"></div>
+  </div>
+  <div class="side">
+    <div class="panel">
+      <h2>Unit converter</h2>
+      <select id="cat" aria-label="Category"></select>
+      <div class="conv">
+        <input id="convIn" type="number" value="1" aria-label="Value" step="any">
+        <span></span><span></span>
+        <select id="convFrom" aria-label="From unit"></select>
+        <button class="swap" id="swap" title="Swap units">⇄</button>
+        <select id="convTo" aria-label="To unit"></select>
+      </div>
+      <div id="convOut"></div>
+    </div>
+    <div class="panel">
+      <div class="histhead"><h2>History</h2><button class="link" id="clearHist">Clear</button></div>
+      <ul id="hist"></ul>
+    </div>
+  </div>
+</div>
+<script>
+const $ = (s) => document.querySelector(s);
+let rendering = false;
+
+// ---- units: factor to the category's base unit (temperature is special-cased) --------------------
+const UNITS = {
+  length: { mm: .001, cm: .01, m: 1, km: 1000, in: .0254, ft: .3048, yd: .9144, mi: 1609.344, nmi: 1852 },
+  mass: { mg: .001, g: 1, kg: 1000, t: 1e6, oz: 28.349523125, lb: 453.59237, st: 6350.29318 },
+  volume: { ml: .001, l: 1, tsp: .00492892159375, tbsp: .01478676478125, floz: .0295735295625, cup: .2365882365, pt: .473176473, qt: .946352946, gal: 3.785411784 },
+  time: { ms: .001, s: 1, min: 60, h: 3600, day: 86400, week: 604800, year: 31557600 },
+  data: { B: 1, KB: 1e3, MB: 1e6, GB: 1e9, TB: 1e12, KiB: 1024, MiB: 1048576, GiB: 1073741824 },
+  speed: { "m/s": 1, "km/h": 1 / 3.6, mph: .44704, knot: 1852 / 3600, "ft/s": .3048 },
+  area: { cm2: 1e-4, m2: 1, km2: 1e6, ha: 1e4, acre: 4046.8564224, ft2: .09290304, in2: .00064516, mi2: 2589988.110336 },
+  temperature: { C: 1, F: 1, K: 1 },
+};
+const ALIASES = {
+  millimeter: "mm", centimeter: "cm", meter: "m", metre: "m", kilometer: "km", kilometre: "km", inch: "in", inche: "in",
+  foot: "ft", feet: "ft", yard: "yd", mile: "mi", "nautical mile": "nmi", milligram: "mg", gram: "g", kilogram: "kg", kilo: "kg",
+  tonne: "t", ton: "t", ounce: "oz", pound: "lb", lbs: "lb", stone: "st", milliliter: "ml", millilitre: "ml", liter: "l", litre: "l",
+  teaspoon: "tsp", tablespoon: "tbsp", "fl oz": "floz", "fluid ounce": "floz", pint: "pt", quart: "qt", gallon: "gal",
+  millisecond: "ms", second: "s", sec: "s", minute: "min", hour: "h", hr: "h", d: "day", wk: "week", yr: "year",
+  byte: "B", kilobyte: "KB", megabyte: "MB", gigabyte: "GB", terabyte: "TB", kph: "km/h", kmh: "km/h", "km/hr": "km/h",
+  "miles per hour": "mph", "kilometers per hour": "km/h", kn: "knot", kt: "knot", "meters per second": "m/s",
+  "sq m": "m2", "sq km": "km2", "sq ft": "ft2", "sq in": "in2", "sq mi": "mi2", hectare: "ha",
+  "sq meter": "m2", "sq metre": "m2", "sq kilometer": "km2", "sq kilometre": "km2", "sq feet": "ft2", "sq foot": "ft2",
+  "sq inch": "in2", "sq inche": "in2", "sq mile": "mi2", "sq centimeter": "cm2",
+  celsius: "C", centigrade: "C", fahrenheit: "F", kelvin: "K",
+};
+const UNIT_INDEX = {};
+for (const [cat, units] of Object.entries(UNITS)) for (const u of Object.keys(units)) UNIT_INDEX[u.toLowerCase()] = [cat, u];
+
+function findUnit(name) {
+  let s = String(name || "").trim().toLowerCase().replace(/°/g, "").replace(/²/g, "2").replace(/^square /, "sq ").replace(/\s+/g, " ");
+  const tries = [s, s.replace(/es$/, ""), s.replace(/s$/, ""), s.replace(/^degrees? /, "")];
+  for (const t of tries) {
+    if (UNIT_INDEX[t]) return UNIT_INDEX[t];
+    if (ALIASES[t]) return UNIT_INDEX[ALIASES[t].toLowerCase()];
+  }
+  return null;
+}
+const toBase = { C: (v) => v, F: (v) => (v - 32) * 5 / 9, K: (v) => v - 273.15 };
+const fromBase = { C: (v) => v, F: (v) => v * 9 / 5 + 32, K: (v) => v + 273.15 };
+
+function convert(value, from, to) {
+  const a = findUnit(from), b = findUnit(to);
+  if (!a) throw new Error(`unknown unit "${from}"`);
+  if (!b) throw new Error(`unknown unit "${to}"`);
+  if (a[0] !== b[0]) throw new Error(`can't convert ${a[0]} (${a[1]}) to ${b[0]} (${b[1]})`);
+  const v = Number(value);
+  if (!isFinite(v)) throw new Error(`"${value}" is not a number`);
+  const out = a[0] === "temperature" ? fromBase[b[1]](toBase[a[1]](v)) : v * UNITS[a[0]][a[1]] / UNITS[b[0]][b[1]];
+  return { value: out, from: a[1], to: b[1], category: a[0] };
+}
+
+// ---- safe expression evaluator (no eval) ------------------------------------------------------
+const FUNCS = { sqrt: Math.sqrt, abs: Math.abs, round: (x, d = 0) => Math.round(x * 10 ** d) / 10 ** d, floor: Math.floor, ceil: Math.ceil,
+  sin: Math.sin, cos: Math.cos, tan: Math.tan, asin: Math.asin, acos: Math.acos, atan: Math.atan, ln: Math.log, log: Math.log10,
+  exp: Math.exp, min: Math.min, max: Math.max };
+const CONSTS = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI };
+
+function evaluate(src) {
+  const text = String(src).replace(/×|(?<=[\d)]\s*)x(?=\s*[\d(.])/g, "*").replace(/÷/g, "/").replace(/−/g, "-").replace(/π/g, "pi")
+    .replace(/(\d+(?:\.\d+)?)\s*%\s*of\s+/gi, "($1/100)*").replace(/,(?=\d{3}\b)/g, "");
+  const toks = text.match(/\d*\.?\d+(?:e[+-]?\d+)?|[a-z_]\w*|\*\*|[-+*/^%(),]|\S/gi) || [];
+  let i = 0;
+  const peek = () => toks[i], eat = (t) => { if (toks[i] !== t) throw new Error(t ? `expected "${t}"` : "unexpected end"); i++; };
+  function expr() { let v = term(); while (peek() === "+" || peek() === "-") v = toks[i++] === "+" ? v + term() : v - term(); return v; }
+  function term() {
+    let v = unary();
+    while (peek() === "*" || peek() === "/" || (peek() && /^[a-z_(.\d]/i.test(peek()))) {
+      const op = /^[*/]$/.test(peek()) ? toks[i++] : "*";  // implicit multiplication: 2pi, 3(4+1)
+      const r = unary();
+      if (op === "/" && r === 0) throw new Error("division by zero");
+      v = op === "*" ? v * r : v / r;
+    }
+    return v;
+  }
+  function unary() { if (peek() === "-") { i++; return -unary(); } if (peek() === "+") { i++; return unary(); } return power(); }
+  function power() { const b = postfix(); if (peek() === "^" || peek() === "**") { i++; return b ** unary(); } return b; }
+  function postfix() { let v = primary(); while (peek() === "%") { i++; v /= 100; } return v; }
+  function primary() {
+    const t = toks[i++];
+    if (t === undefined) throw new Error("unexpected end");
+    if (/^\d*\.?\d/.test(t)) return parseFloat(t);
+    if (t === "(") { const v = expr(); eat(")"); return v; }
+    const name = t.toLowerCase();
+    if (FUNCS[name]) {
+      eat("("); const args = [expr()];
+      while (peek() === ",") { i++; args.push(expr()); }
+      eat(")"); return FUNCS[name](...args);
+    }
+    if (name in CONSTS) return CONSTS[name];
+    throw new Error(`unknown "${t}"`);
+  }
+  const v = expr();
+  if (i < toks.length) throw new Error(`unexpected "${toks[i]}"`);
+  if (!isFinite(v)) throw new Error("result is not a finite number");
+  return v;
+}
+
+const fmt = (n) => { const r = Number(n.toPrecision(10)); return Math.abs(r) >= 1e15 || (r !== 0 && Math.abs(r) < 1e-9) ? r.toExponential(6) : String(r); };
+const CONV_RE = /^\s*(-?\d*\.?\d+(?:e[+-]?\d+)?)\s*(.+?)\s+(?:to|in|into|as)\s+(.+?)\s*$/i;
+
+// Works out a calculator line: plain math, or "10 km in miles" style conversions.
+function solve(input) {
+  const m = String(input).match(CONV_RE);
+  if (m && findUnit(m[2]) && findUnit(m[3])) {
+    const c = convert(m[1], m[2], m[3]);
+    return { kind: "convert", expr: `${m[1]} ${c.from} → ${c.to}`, result: `${fmt(c.value)} ${c.to}`, value: c.value };
+  }
+  const v = evaluate(input);
+  return { kind: "calc", expr: String(input).trim(), result: fmt(v), value: v };
+}
+
+// ---- history elements -----------------------------------------------------------------------------
+const history = () => Object.entries(CW.state).filter(([id, v]) => id.startsWith("calc:") && v && typeof v === "object")
+  .sort((a, b) => (b[1].order || 0) - (a[1].order || 0));
+function record(entry) {
+  const order = Math.max(0, ...history().map(([, v]) => v.order || 0)) + 1;
+  const id = "calc:" + order;
+  CW.set(id, { expr: entry.expr, result: entry.result, kind: entry.kind, order });
+  history().slice(40).forEach(([old]) => CW.set(old, null));
+  return id;
+}
+const answer = (e) => ({ answer: `${e.expr} = ${e.result}`, result: e.result, value: e.value });
+
+const INITIAL = { "display": "" };
+
+const MANIFEST = {
+  name: "Calculator",
+  suggestions: ["15% of 80", "10 km in miles"],
+  description: "A calculator with a unit converter and a shared history. The element \"display\" is the calculator's input line; " +
+    "history entries are \"calc:<n>\" {expr, result, kind: \"calc\"|\"convert\"}. Math supports + - * / ^, %, \"15% of 80\", " +
+    "parentheses, pi, e, sqrt, abs, round(x, digits), floor, ceil, sin/cos/tan, ln, log, exp, min, max. Units: length, mass, " +
+    "volume, time, data, speed, area and temperature (C/F/K). Use the actions — they compute exactly and return the answer.",
+  elements: {
+    "display": { type: "string" },
+    "calc:*": { type: "object", properties: { expr: "string", result: "string", kind: "calc|convert" } },
+  },
+  actions: {
+    calculate: { description: "Evaluate a math expression (or \"10 km in miles\") and add it to the history. args: {expression}", params: { expression: "string" } },
+    convert: { description: "Convert a value between units. args: {value: number, from: unit, to: unit} e.g. {value: 72, from: \"F\", to: \"C\"}", params: { value: "number", from: "string", to: "string" } },
+    clear_history: { description: "Delete every history entry", params: {} },
+  },
+  agent_tips: "Never do arithmetic in your head — call calculate and tell the user the returned answer. " +
+    "For unit questions call convert (or calculate with \"5 kg in lb\").",
+};
+
+// ---- UI -------------------------------------------------------------------------------------------
+const KEYS = [["sqrt(", "fn"], ["^", "op"], ["(", "op"], [")", "op"], ["⌫", "fn"],
+  ["7"], ["8"], ["9"], ["/", "op"], ["C", "fn"], ["4"], ["5"], ["6"], ["*", "op"], ["%", "op"],
+  ["1"], ["2"], ["3"], ["-", "op"], ["pi", "fn"], ["0"], ["."], ["+", "op"], ["=", "eq"]];
+for (const [k, cls] of KEYS) {
+  const b = document.createElement("button");
+  b.textContent = k; if (cls) b.className = cls;
+  b.onclick = () => press(k);
+  $("#keys").append(b);
+}
+
+function setDisplay(v) { $("#display").value = v; CW.set("display", v); preview(); }
+function press(k) {
+  const d = $("#display").value;
+  if (k === "C") return setDisplay("");
+  if (k === "⌫") return setDisplay(d.slice(0, -1));
+  if (k === "=") return submit();
+  setDisplay(d + k);
+}
+function submit() {
+  const d = $("#display").value.trim();
+  if (!d) return;
+  try { const e = solve(d); record(e); setDisplay(e.kind === "calc" ? e.result : ""); render(); }
+  catch (err) { $("#preview").textContent = err.message; $("#preview").className = "err"; }
+}
+function preview() {
+  const p = $("#preview"), d = $("#display").value.trim();
+  p.className = "";
+  try { p.textContent = d ? "= " + solve(d).result : ""; } catch (_) { p.textContent = ""; }
+}
+
+function fillUnits() {
+  const cat = $("#cat").value, units = Object.keys(UNITS[cat] || UNITS.length);
+  for (const [sel, pick] of [[$("#convFrom"), 0], [$("#convTo"), 1]]) {
+    sel.innerHTML = units.map((u) => `<option>${u}</option>`).join("");
+    sel.value = units[Math.min(pick, units.length - 1)];
+  }
+}
+function showConversion() {
+  try { const c = convert($("#convIn").value || 0, $("#convFrom").value, $("#convTo").value); $("#convOut").textContent = `${fmt(c.value)} ${c.to}`; }
+  catch (err) { $("#convOut").textContent = "—"; }
+}
+
+function render(flash = []) {
+  rendering = true;
+  if (document.activeElement !== $("#display")) { $("#display").value = CW.state.display || ""; preview(); }
+  $("#screen").classList.toggle("ai", flash.includes("display"));
+  const ul = $("#hist");
+  ul.textContent = "";
+  for (const [id, v] of history()) {
+    const li = document.createElement("li");
+    li.className = flash.includes(id) ? "ai" : "";
+    li.title = "Click to reuse the result";
+    li.innerHTML = '<span class="e"></span><span class="r"></span>';
+    li.children[0].textContent = v.expr; li.children[1].textContent = "= " + v.result;
+    li.onclick = () => setDisplay($("#display").value + String(v.result).replace(/\s.*$/, ""));
+    ul.append(li);
+    if (flash.includes(id)) requestAnimationFrame(() => requestAnimationFrame(() => li.classList.remove("ai")));
+  }
+  if (!ul.children.length) ul.innerHTML = '<div class="empty">Nothing yet — calculate something, or ask the agent "what is 15% of 80?".</div>';
+  if (flash.includes("display")) requestAnimationFrame(() => requestAnimationFrame(() => $("#screen").classList.remove("ai")));
+  rendering = false;
+}
+
+$("#cat").innerHTML = Object.keys(UNITS).map((c) => `<option value="${c}">${c[0].toUpperCase() + c.slice(1)}</option>`).join("");
+$("#cat").onchange = () => { fillUnits(); showConversion(); };
+["#convIn", "#convFrom", "#convTo"].forEach((s) => ($(s).oninput = showConversion));
+$("#swap").onclick = () => { const f = $("#convFrom").value; $("#convFrom").value = $("#convTo").value; $("#convTo").value = f; showConversion(); };
+$("#convOut").ondblclick = () => {
+  const c = convert($("#convIn").value || 0, $("#convFrom").value, $("#convTo").value);
+  record({ kind: "convert", expr: `${$("#convIn").value} ${c.from} → ${c.to}`, result: `${fmt(c.value)} ${c.to}` }); render();
+};
+$("#convOut").title = "Double-click to save to history";
+$("#display").onfocus = () => CW.focus("display", true);
+$("#display").onblur = () => CW.focus("display", false);
+$("#display").oninput = () => { CW.set("display", $("#display").value); preview(); };
+$("#display").onkeydown = (e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setDisplay(""); };
+$("#clearHist").onclick = () => { history().forEach(([id]) => CW.set(id, null)); render(); };
+
+CW.onApply((patch, source) => render(source === "ai" || source === "action" ? Object.keys(patch) : []));
+CW.onAction("calculate", ({ expression } = {}) => {
+  const e = solve(expression ?? ""); const id = record(e); render([id]); return answer(e);
+});
+CW.onAction("convert", ({ value, from, to } = {}) => {
+  const c = convert(value, from, to);
+  const e = { kind: "convert", expr: `${value} ${c.from} → ${c.to}`, result: `${fmt(c.value)} ${c.to}`, value: c.value };
+  const id = record(e); render([id]);
+  $("#cat").value = c.category; fillUnits(); $("#convIn").value = value; $("#convFrom").value = c.from; $("#convTo").value = c.to; showConversion();
+  return answer(e);
+});
+CW.onAction("clear_history", () => { const n = history().length; history().forEach(([id]) => CW.set(id, null)); render(); return { deleted: n }; });
+
+CW.ready(MANIFEST, INITIAL);
+$("#cat").value = "length"; fillUnits(); $("#convFrom").value = "mi"; $("#convTo").value = "km"; showConversion();
+render();
+</script>
+</body>
+</html>

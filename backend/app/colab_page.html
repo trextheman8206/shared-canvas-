@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Google Colab · Shared Canvas</title>
+<style>
+  :root { --bg:#030d2e; --panel:#0c1838; --line:#22315c; --text:#e8ecf8; --muted:#9aa6c8; --accent:#5aa2ff; --ok:#3ecf8e; --warn:#f2b84b; --bad:#ff6b6b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI", system-ui, sans-serif; }
+  header { display:flex; align-items:center; gap:12px; padding:14px 18px; border-bottom:1px solid var(--line); }
+  header a { color:var(--accent); text-decoration:none; }
+  h1 { font-size:17px; margin:0; flex:1; }
+  main { max-width:980px; margin:0 auto; padding:16px; display:grid; grid-template-columns:minmax(0, 1fr); gap:14px; }
+  section { min-width:0; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .scroll { overflow-x:auto; max-width:100%; }
+  h2 { font-size:14px; margin:0 0 10px; color:var(--muted); font-weight:600; letter-spacing:.02em; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  button { background:#17295a; color:var(--text); border:1px solid #31477e; border-radius:7px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button.main { background:var(--accent); border-color:var(--accent); color:#03122f; font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  input, select, textarea { background:#071230; color:var(--text); border:1px solid var(--line); border-radius:7px; padding:7px 9px; font:inherit; }
+  textarea { width:100%; min-height:64px; font-family:Consolas, monospace; font-size:12px; }
+  .pill { display:inline-block; padding:3px 10px; border-radius:999px; font-weight:600; font-size:13px; background:#1b2a55; }
+  .ready { background:rgba(62,207,142,.18); color:var(--ok); } .loading,.connecting { background:rgba(242,184,75,.16); color:var(--warn); }
+  .session_ended,.error { background:rgba(255,107,107,.15); color:var(--bad); }
+  .muted { color:var(--muted); } .small { font-size:12px; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 6px; border-bottom:1px solid var(--line); vertical-align:top; }
+  code { font-family:Consolas, monospace; font-size:12px; color:#bcd3ff; overflow-wrap:anywhere; word-break:break-all; }
+  .grid2 { display:grid; grid-template-columns:repeat(auto-fit, minmax(260px, 1fr)); gap:10px; }
+  #log { max-height:260px; overflow:auto; font-family:Consolas, monospace; font-size:12px; white-space:pre-wrap; background:#071230; border-radius:7px; padding:8px; }
+  .err { color:var(--bad); } .ok { color:var(--ok); }
+  #tokmsg { font-size:13px; font-weight:600; }
+</style>
+</head>
+<body>
+<header><h1>Google Colab GPU · Sorrel</h1><a href="/">← Back to Shared Canvas</a></header>
+<main>
+  <section>
+    <h2>Session</h2>
+    <div class="row"><span id="state" class="pill">…</span><span id="detail" class="muted"></span></div>
+    <div class="row small muted" id="recover" style="margin-top:6px"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="main" id="connect">Connect</button>
+      <select id="gpu" title="Preferred GPU"><option value="">Any GPU</option><option>T4</option><option>L4</option><option>A100</option></select>
+      <button id="selftest">Run capability test</button>
+      <button id="stop">Stop GPU runtime</button>
+    </div>
+    <div class="grid2 small" style="margin-top:10px">
+      <div>GPU: <b id="gpuname">–</b></div><div>Loaded release: <code id="loaded">–</code></div>
+      <div>Laptop model-weight bytes: <b id="weights">0</b></div><div>Recent latency: <span id="lat">–</span></div>
+    </div>
+    <div id="err" class="err small" style="margin-top:6px"></div>
+  </section>
+
+  <section>
+    <h2>Accounts and tokens (stored encrypted for this Windows user; never shown again)</h2>
+    <div class="row">
+      <span id="google" class="muted"></span>
+      <button id="signin">Sign in to Google for Colab</button>
+      <label class="small muted">OAuth client JSON <input type="file" id="clientfile" accept=".json"></label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <input id="readtok" type="password" placeholder="Hugging Face read-only token (hf_…)" autocomplete="off" size="34">
+      <button data-kind="read" class="savetok">Save read token</button>
+      <input id="writetok" type="password" placeholder="Write token, only for experiments" autocomplete="off" size="30">
+      <button data-kind="write" class="savetok">Save write token</button>
+    </div>
+    <div id="tokstate" class="small muted" style="margin-top:6px"></div>
+    <div id="tokmsg" class="small" role="status" style="margin-top:4px"></div>
+  </section>
+
+  <section>
+    <h2>Run any Hugging Face model on the Colab GPU</h2>
+    <div class="row">
+      <input id="hfrepo" placeholder="owner/name, e.g. Qwen/Qwen3-8B or google/gemma-3-12b-it" autocomplete="off" size="44">
+      <label class="small"><input type="checkbox" id="hftrust"> needs its own code (trust_remote_code)</label>
+      <button class="main" id="addhf">Add model</button>
+    </div>
+    <div class="small muted" style="margin-top:6px">Only the model's details are read here. Colab downloads it into its own VM and loads it in 16-bit, 8-bit or 4-bit to fit the GPU; choose it under Google Colab in the model list. Gated models (Llama, Gemma…) need a read token that can access them.</div>
+  </section>
+
+  <section>
+    <h2>Releases (private Hub revisions Colab loads; only IDs are kept on this laptop)</h2>
+    <div class="scroll"><table><thead><tr><th>Release</th><th>Revision</th><th>Capabilities</th><th>Scores</th><th></th></tr></thead><tbody id="rels"></tbody></table></div>
+    <div class="row" style="margin-top:8px">
+      <button id="rollback">Roll back</button>
+      <select id="cmpa"></select><select id="cmpb"></select><button id="compare">Compare</button>
+    </div>
+    <div id="cmpout" class="small" style="margin-top:6px"></div>
+    <details style="margin-top:10px"><summary class="small">Add release (paste the JSON printed by train_colab cell 13)</summary>
+      <textarea id="reljson" placeholder='{"repo": "you/sorrel", "variant": "sorrel-tiny-scratch", "revision": "<40-character hash>", "label": "Sorrel Tiny (from scratch)"}'></textarea>
+      <button id="addrel">Add release</button>
+    </details>
+  </section>
+
+  <section>
+    <h2>Run improvement experiment</h2>
+    <div class="row">
+      <select id="skill"><option value="stopwatch_intent">“start my stopwatch” vs “how do I start my stopwatch?”</option></select>
+      <label class="small">Rounds <input id="rounds" type="number" min="1" max="6" value="2" style="width:60px"></label>
+      <label class="small">GPU minutes <input id="mins" type="number" min="2" max="120" value="20" style="width:70px"></label>
+      <button class="main" id="runexp">Run improvement experiment</button>
+      <button id="resumeexp" hidden>Resume unfinished experiment</button>
+      <button id="stopexp">Stop experiment</button>
+    </div>
+    <div id="expstate" class="small muted" style="margin-top:6px"></div>
+    <div class="small muted" style="margin-top:6px">Chat stays pinned to its release. Accepted children appear in Releases; a losing candidate never replaces its parent.</div>
+    <div class="scroll"><table style="margin-top:8px"><thead><tr><th>Round</th><th>Proposal (agent-generated)</th><th>Parent → baseline → candidate</th><th>Decision</th><th>Next round starts from</th></tr></thead><tbody id="rounds_t"></tbody></table></div>
+    <div id="log" style="margin-top:8px"></div>
+  </section>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let last = null;
+async function api(path, body, method) {
+  const r = await fetch("/api/colab" + path, { method: method || (body === undefined ? "GET" : "POST"), credentials: "same-origin",
+    headers: body instanceof Blob || typeof body === "string" ? {} : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : (body instanceof Blob || typeof body === "string" ? body : JSON.stringify(body)) });
+  const raw = await r.text();
+  let data = {};
+  try { data = raw ? JSON.parse(raw) : {}; } catch { data = { detail: raw.slice(0, 300) }; }
+  if (!r.ok) {
+    const d = data.detail;
+    const msg = typeof d === "string" ? d
+      : Array.isArray(d) ? d.map(x => `${(x.loc || []).slice(-1)[0]}: ${x.msg}`).join("; ")
+      : (d && d.error) || r.statusText || `HTTP ${r.status}`;
+    throw new Error(msg + (d && d.recover ? " → " + d.recover : ""));
+  }
+  return data;
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+function show(s) {
+  last = s;
+  const st = $("state"); st.textContent = s.label; st.className = "pill " + s.state;
+  $("detail").textContent = s.detail || "";
+  $("recover").textContent = s.recover ? "Next step: " + s.recover : "";
+  const signedIn = !!(s.credentials && s.credentials.signed_in);
+  $("connect").textContent = !signedIn ? "Sign in first" : s.state === "session_ended" || s.state === "error" ? "Reconnect" : s.state === "ready" ? "Connected" : "Connect";
+  $("connect").disabled = !signedIn || ["connecting", "loading", "ready"].includes(s.state);
+  $("gpuname").textContent = (s.gpu && (s.gpu.name || s.gpu.accelerator)) || "–";
+  $("loaded").textContent = (s.loaded && s.loaded.release_id) || "–";
+  $("weights").textContent = String(s.desktop.weight_bytes) + " (blocked desktop requests: " + s.desktop.blocked_requests + ")";
+  $("lat").textContent = (s.latency || []).map(l => l.seconds + "s").join(", ") || "–";
+  const c = s.credentials;
+  $("google").textContent = c.signed_in ? "Google: signed in " + (c.account || "") : (c.oauth_client ? "Google: not signed in" : "Google: add an OAuth client JSON first (Gmail's works)");
+  $("tokstate").textContent = "Read token: " + (c.hf_read_token ? "saved" : "missing") + " · Write token: " + (c.hf_write_token ? "saved" : "not saved") + (c.problem ? " · " + c.problem : "");
+  const active = s.active && s.active.id;
+  $("rels").innerHTML = s.releases.map(r => `<tr><td>${esc(r.label)}${r.id === active ? ' <span class="pill ready">active</span>' : ""}<div class="small muted">${esc(r.kind)}${r.parent ? " · child of " + esc(r.parent.split("@")[0]) : ""}</div></td>
+    <td><code>${esc(r.revision)}</code></td><td class="small">${Object.entries(r.capabilities || {}).map(([k, v]) => esc(k) + ": " + esc(v)).join("<br>")}</td>
+    <td class="small">${Object.entries(r.scores || {}).map(([k, v]) => esc(k) + ": " + esc(v)).join("<br>")}</td>
+    <td><button data-use="${esc(r.id)}" ${r.id === active ? "disabled" : ""}>Use this release</button> <button data-remove="${esc(r.id)}" ${r.id === active ? "disabled" : ""} title="Forget it here (nothing is deleted on the Hub)">Remove</button></td></tr>`).join("") || '<tr><td colspan="5" class="muted">No releases yet.</td></tr>';
+  const opts = s.releases.map(r => `<option value="${esc(r.id)}">${esc(r.label)} · ${esc(r.revision.slice(0, 8))}</option>`).join("");
+  for (const id of ["cmpa", "cmpb"]) { const v = $(id).value; $(id).innerHTML = opts; if (v) $(id).value = v; }
+  $("rollback").disabled = !(s.history || []).length;
+  const rsi = s.rsi || {}, exp = s.experiment || {};
+  const expRunning = !!rsi.running || exp.status === "running";
+  $("runexp").disabled = expRunning || s.state !== "ready";
+  $("stopexp").disabled = !expRunning || s.state !== "ready";
+  $("resumeexp").hidden = !(exp.status === "interrupted" && !rsi.running);
+  $("resumeexp").disabled = s.state !== "ready";
+  $("expstate").textContent = exp.experiment ? `Last experiment: ${exp.experiment} · ${exp.status}${exp.stop_reason ? " · " + exp.stop_reason : ""}` : "";
+  const rows = ((rsi.result || {}).summary) || [];
+  $("rounds_t").innerHTML = rows.map(r => `<tr><td>${r.round}</td><td class="small"><code>${esc(JSON.stringify(r.proposal))}</code><div class="muted">by rule: ${esc(r.generated_by)}</div></td>
+    <td class="small">${r.parent_success} → ${r.baseline_success} → <b>${r.candidate_success}</b><div class="muted">unintended starts ${r.unintended} · ${r.gpu_minutes} GPU-min</div>${r.policy_test ? '<div class="muted">inherited vs original policy: ' + esc(r.policy_test.verdict) + " (" + r.policy_test.delta + ")</div>" : ""}</td>
+    <td class="small">${esc(r.decision)}<div class="muted">${esc(r.reason)}</div></td><td class="small"><code>${esc((r.child || r.parent || "").slice(0, 12))}</code><div class="muted">${esc(JSON.stringify(r.next_policy))}</div></td></tr>`).join("");
+  $("log").textContent = (rsi.log || []).slice(-40).map(x => JSON.stringify(x)).join("\n") + (rsi.result && rsi.result.error ? "\n" + rsi.result.error : "");
+}
+async function act(fn) { $("err").textContent = ""; try { const s = await fn(); if (s && s.state) show(s); } catch (e) { $("err").textContent = e.message; } }
+$("connect").onclick = () => act(() => api("/connect", { gpu: $("gpu").value }));
+$("stop").onclick = () => { if (confirm("Stop the app-owned Colab GPU runtime? Your chats stay; the next message will need Reconnect.")) act(() => api("/stop", {})); };
+$("selftest").onclick = () => act(async () => { const r = await api("/selftest", {}); $("err").textContent = "Capability test: " + JSON.stringify(r.selftest); return r; });
+$("signin").onclick = () => act(async () => { const r = await api("/signin", {}); const url = r && (r.authorize_url || (r.data && r.data.authorize_url)); $("err").textContent = "Finish signing in in your browser, then come back here. "; if (url) { const a = document.createElement("a"); a.href = url; a.target = "_blank"; a.rel = "noopener"; a.textContent = "No Google page? Open it here."; $("err").appendChild(a); } return null; });
+$("clientfile").onchange = (e) => { const f = e.target.files[0]; if (f) act(() => api("/client", f)); };
+document.querySelectorAll(".savetok").forEach(b => b.onclick = async () => {
+  const kind = b.dataset.kind, el = $(kind === "read" ? "readtok" : "writetok"), msg = $("tokmsg"), name = kind === "read" ? "Read" : "Write";
+  const token = el.value.replace(/\s+/g, "");
+  msg.className = "small"; msg.textContent = "";
+  if (!token) { msg.className = "small err"; msg.textContent = `Paste your ${name.toLowerCase()} token into the box first.`; el.focus(); return; }
+  if (!/^hf_[A-Za-z0-9]{20,200}$/.test(token)) {
+    msg.className = "small err";
+    msg.textContent = `That isn't a Hugging Face token. A token starts with hf_ and is about 37 letters and numbers. Copy it again from huggingface.co → Settings → Access Tokens (the token's name, like "sorrel-read", won't work).`;
+    return;
+  }
+  b.disabled = true; msg.textContent = "Saving…";
+  try {
+    const s = await api("/hf-token", { kind, token });
+    el.value = ""; show(s);
+    const saved = kind === "read" ? s.credentials.hf_read_token : s.credentials.hf_write_token;
+    msg.className = saved ? "small ok" : "small err";
+    msg.textContent = saved ? `✓ ${name} token saved.` : `${name} token didn't save. Try again.`;
+  } catch (e) {
+    msg.className = "small err";
+    msg.textContent = /401|sign in|signed out|not signed/i.test(e.message)
+      ? "Shared Canvas signed you out, so the token wasn't saved. Press F5, sign in, and paste it again."
+      : `${name} token wasn't saved: ${e.message}`;
+  } finally { b.disabled = false; }
+});
+$("rels").onclick = (e) => {
+  const d = e.target.dataset || {};
+  if (d.use) act(() => api("/use", { id: d.use }));
+  else if (d.remove && confirm("Remove this from the list? Nothing is deleted on Hugging Face.")) act(() => api("/remove", { id: d.remove }));
+};
+$("rollback").onclick = () => act(() => api("/rollback", {}));
+$("compare").onclick = () => act(async () => { const r = await api(`/compare?a=${encodeURIComponent($("cmpa").value)}&b=${encodeURIComponent($("cmpb").value)}`);
+  $("cmpout").innerHTML = '<table><tr><th>Metric</th><th>' + esc(r.a.label) + '</th><th>' + esc(r.b.label) + '</th></tr>' + r.rows.map(x => `<tr><td>${esc(x.metric)}</td><td>${esc(x.a)}</td><td>${esc(x.b)}</td></tr>`).join("") + "</table>"; return null; });
+$("addrel").onclick = () => act(async () => { const r = await api("/releases", JSON.parse($("reljson").value)); $("reljson").value = ""; return r; });
+function busy(button, work) { button.disabled = true; return act(work).finally(() => { if (last) show(last); }); }
+$("runexp").onclick = () => busy($("runexp"), () => api("/experiment", { skill: $("skill").value, max_rounds: Math.max(1, +$("rounds").value || 2), gpu_minutes: Math.max(2, +$("mins").value || 20) }));
+$("resumeexp").onclick = () => busy($("resumeexp"), () => api("/experiment", { skill: $("skill").value, max_rounds: Math.max(1, +$("rounds").value || 2), gpu_minutes: Math.max(2, +$("mins").value || 20), resume: true }));
+$("stopexp").onclick = () => busy($("stopexp"), () => api("/experiment/stop", {}));
+$("addhf").onclick = () => busy($("addhf"), async () => { const r = await api("/models", { repo: $("hfrepo").value.trim(), trust_remote_code: $("hftrust").checked });
+  $("hfrepo").value = ""; $("err").textContent = `Added ${r.added.label}. Choose it under Google Colab in the model list.`; return r; });
+async function poll() { try { show(await api("")); } catch (e) { $("err").textContent = e.message; } setTimeout(poll, (last && ["connecting", "loading"].includes(last.state)) || (last && last.rsi && last.rsi.running) ? 1500 : 5000); }
+poll();
+</script>
+</body>
+</html>

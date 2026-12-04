@@ -1,0 +1,70 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="📝">
+<meta name="description" content="A one-page project brief form: goal, audience, scope and risks that you and the AI fill in together.">
+<title>Project brief</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#6d5efc; --ai:#fff1bf; --lock:#e11d48; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --card:#1d2027; --ink:#e7e9ee; --muted:#8e95a5; --line:#333845; --ai:#4d3f12; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  form { max-width: 640px; margin: 0 auto; padding: 20px 18px; display: grid; gap: 14px; }
+  h1 { font-size: 18px; margin: 0; }
+  .sub { color: var(--muted); font-size: 12px; margin-top: -8px; }
+  label { display: grid; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  input, textarea, select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; transition: background .8s; }
+  input:focus, textarea:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  textarea { min-height: 90px; resize: vertical; }
+  .ai { background: var(--ai); transition: none; }
+</style>
+</head>
+<body>
+<form id="f" onsubmit="return false">
+  <h1>Project brief</h1>
+  <div class="sub">Type in any field — the agent won't overwrite a field while you're in it.</div>
+  <label>Project name <input data-key="project_name"></label>
+  <label>Audience <input data-key="audience"></label>
+  <label>Goal <input data-key="goal"></label>
+  <label>Tone
+    <select data-key="tone"><option>neutral</option><option>playful</option><option>formal</option><option>bold</option></select>
+  </label>
+  <label>Notes <textarea data-key="notes"></textarea></label>
+</form>
+<script>
+const fields = [...document.querySelectorAll("[data-key]")];
+
+CW.ready({
+  name: "Project brief",
+  suggestions: ["Set goal to Ship the beta"],
+  description: "A short form. Every element is a plain string field. tone must be one of neutral, playful, formal, bold.",
+  elements: {
+    project_name: { type: "string" }, audience: { type: "string" }, goal: { type: "string" },
+    tone: { type: "string", enum: ["neutral", "playful", "formal", "bold"] }, notes: { type: "string" },
+  },
+}, { project_name: "", audience: "", goal: "", tone: "neutral", notes: "" });
+
+function sync(highlight = []) {
+  for (const f of fields) {
+    const k = f.dataset.key;
+    if (document.activeElement !== f) f.value = CW.state[k] ?? "";
+    if (highlight.includes(k)) {
+      f.classList.add("ai");
+      requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove("ai")));
+    }
+  }
+}
+
+for (const f of fields) {
+  const k = f.dataset.key;
+  f.addEventListener("focus", () => CW.focus(k, true));
+  f.addEventListener("blur", () => CW.focus(k, false));
+  f.addEventListener(f.tagName === "SELECT" ? "change" : "input", () => CW.set(k, f.value));
+}
+
+CW.onApply((patch, source) => sync(source === "ai" ? Object.keys(patch) : []));
+sync();
+</script>
+</body>
+</html>

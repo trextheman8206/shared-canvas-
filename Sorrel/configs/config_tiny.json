@@ -1,0 +1,4 @@
+﻿{"name": "sorrel-tiny", "vocab_size": 4096, "d_model": 256, "n_layers": 6, "n_heads": 4, "d_ff": 688, "max_seq_len": 256,
+ "n_emotions": 7,
+ "plan": {"purpose": "smoke test and first milestone", "train_tokens": 3000000, "precision": "fp16 on T4 / bf16 on L4+A100",
+          "context": 256}}

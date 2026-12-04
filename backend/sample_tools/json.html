@@ -1,0 +1,258 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="cw-icon" content="{ }">
+<meta name="description" content="Paste or write JSON: it checks it as you type and points at the exact line of a mistake, shows it as a tree you can fold, and formats, minifies or sorts it. You and the AI work on the same JSON.">
+<title>JSON</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1d2330; --muted:#6b7385; --line:#d9dce3; --accent:#0891b2; --bad:#dc2626; --good:#059669; --ai:#fff1bf;
+          --key:#7c3aed; --str:#047857; --num:#b45309; --lit:#2563eb; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b1030; --card:#111842; --ink:#e7e9ee; --muted:#8e95b5; --line:#2a3366; --ai:#4d3f12;
+          --key:#c4b5fd; --str:#6ee7b7; --num:#fcd34d; --lit:#93c5fd; } }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { font: 14px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
+  header { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  h1 { font-size: 15px; margin: 0 8px 0 0; }
+  button { font: inherit; font-size: 13px; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  #status { margin-left: auto; font-size: 12px; font-weight: 600; }
+  #status.ok { color: var(--good); } #status.bad { color: var(--bad); }
+  main { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 10px; }
+  @media (max-width: 700px) { main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; } }
+  .pane { min-height: 0; display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .pane h2 { margin: 0; padding: 6px 10px; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); border-bottom: 1px solid var(--line); }
+  .edit { flex: 1; min-height: 0; display: flex; }
+  #gutter { padding: 8px 6px; text-align: right; color: var(--muted); font: 12px/1.5 ui-monospace, Consolas, monospace; user-select: none; overflow: hidden; white-space: pre; }
+  #gutter .err { color: var(--bad); font-weight: 700; }
+  #text { flex: 1; resize: none; border: 0; outline: 0; padding: 8px; background: transparent; color: var(--ink); font: 12px/1.5 ui-monospace, Consolas, monospace; white-space: pre; tab-size: 2; }
+  #text.ai { background: var(--ai); }
+  #error { padding: 6px 10px; color: var(--bad); font-size: 12px; border-top: 1px solid var(--line); display: none; }
+  #tree { flex: 1; overflow: auto; padding: 8px 10px; font: 12px/1.6 ui-monospace, Consolas, monospace; }
+  details { margin-left: 14px; } summary { cursor: pointer; margin-left: -14px; list-style: none; } summary::before { content: "▸ "; color: var(--muted); }
+  details[open] > summary::before { content: "▾ "; }
+  .row { margin-left: 14px; cursor: pointer; } .row:hover, summary:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+  .k { color: var(--key); } .s { color: var(--str); } .n { color: var(--num); } .l { color: var(--lit); } .m { color: var(--muted); }
+  #path { padding: 6px 10px; border-top: 1px solid var(--line); font: 12px ui-monospace, Consolas, monospace; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>{ } JSON</h1>
+  <button id="format" title="Indent it neatly">Format</button>
+  <button id="minify" title="All on one line">Minify</button>
+  <button id="sort" title="Sort every object's keys A to Z">Sort keys</button>
+  <button id="copy">Copy</button>
+  <button id="clear">Clear</button>
+  <span id="status"></span>
+</header>
+<main>
+  <section class="pane">
+    <h2>JSON</h2>
+    <div class="edit"><div id="gutter">1</div><textarea id="text" spellcheck="false" placeholder='Paste JSON here, e.g. {"name": "Loona", "tags": ["ai", "fox"]}'></textarea></div>
+    <div id="error"></div>
+  </section>
+  <section class="pane">
+    <h2>Tree <span class="m">(click a value to see its path)</span></h2>
+    <div id="tree"></div>
+    <div id="path">path: —</div>
+  </section>
+</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const text = $("#text");
+
+// Paths: a.b[0]["x y"] or /a/b/0, the same as the AI's json tool.
+function parts(path) {
+  path = String(path || "").trim();
+  if (!path || path === "$" || path === "/") return [];
+  if (path.startsWith("/")) return path.slice(1).split("/").map((p) => (/^\d+$/.test(p) ? +p : p.replace(/~1/g, "/").replace(/~0/g, "~")));
+  path = path.replace(/^\$\.?|^\./, "");
+  const out = []; const re = /\[(\d+)\]|\[\s*"((?:[^"\\]|\\.)*)"\s*\]|\.?([^.[\]]+)/g; let m, at = 0;
+  while ((m = re.exec(path))) {
+    if (m.index !== at) throw new Error(`can't read the path near "${path.slice(at, at + 20)}"`);
+    at = re.lastIndex;
+    out.push(m[1] !== undefined ? +m[1] : m[2] !== undefined ? JSON.parse(`"${m[2]}"`) : m[3]);
+  }
+  if (at !== path.length) throw new Error(`can't read the path near "${path.slice(at, at + 20)}"`);
+  return out;
+}
+const join = (ps) => ps.map((p) => (typeof p === "number" ? `[${p}]` : /^[A-Za-z_$][\w$]*$/.test(p) ? `.${p}` : `[${JSON.stringify(p)}]`)).join("").replace(/^\./, "");
+function getAt(data, path) {
+  let node = data;
+  for (const p of parts(path)) {
+    if (node === null || typeof node !== "object" || !(p in node)) throw new Error(`${path}: nothing at ${JSON.stringify(p)}`);
+    node = node[p];
+  }
+  return node;
+}
+function setAt(data, path, value, remove = false) {
+  const ps = parts(path);
+  if (!ps.length) { if (remove) throw new Error("give the path of what to delete"); return value; }
+  const copy = structuredClone(data); let node = copy;
+  ps.slice(0, -1).forEach((p, i) => {
+    if (node[p] === undefined && !remove) node[p] = typeof ps[i + 1] === "number" ? [] : {};
+    if (node[p] === null || typeof node[p] !== "object") throw new Error(`${path}: ${JSON.stringify(p)} has nothing inside it`);
+    node = node[p];
+  });
+  const last = ps.at(-1);
+  if (remove) { if (!(last in node)) throw new Error(`${path}: nothing there to delete`); Array.isArray(node) ? node.splice(last, 1) : delete node[last]; }
+  else node[last] = value;
+  return copy;
+}
+const sortKeys = (v) => (Array.isArray(v) ? v.map(sortKeys) : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sortKeys(v[k])])) : v);
+
+// Where JSON first goes wrong, as a character position and a reason. Browsers don't all say where, so this reads it
+// itself: a small strict reader that stops at the first mistake.
+function firstMistake(src) {
+  let i = 0;
+  const ws = () => { while (i < src.length && " \t\r\n".includes(src[i])) i++; };
+  const fail = (why) => { throw { at: i, why }; };
+  const lit = (word) => { if (src.startsWith(word, i)) i += word.length; else fail(`expected a value`); };
+  function str() {
+    i++;
+    while (i < src.length && src[i] !== '"') {
+      if (src[i] === "\\") { i++; if (!'"\\/bfnrtu'.includes(src[i] ?? "")) fail("a backslash must start a valid escape like \\n"); }
+      else if (src.charCodeAt(i) < 32) fail("text can't contain a raw line break: use \\n");
+      i++;
+    }
+    if (src[i] !== '"') fail("this text is never closed with a \"");
+    i++;
+  }
+  function num() { const m = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/.exec(src.slice(i)); if (!m) fail("expected a number"); i += m[0].length; }
+  function val() {
+    ws();
+    const c = src[i];
+    if (c === "{") {
+      i++; ws();
+      if (src[i] === "}") { i++; return; }
+      for (;;) {
+        ws(); if (src[i] !== '"') fail(src[i] === "}" ? "no comma before the closing }" : "a key needs \"double quotes\"");
+        str(); ws(); if (src[i] !== ":") fail("expected : after the key"); i++;
+        val(); ws();
+        if (src[i] === ",") { i++; continue; }
+        if (src[i] === "}") { i++; return; }
+        fail("expected , or } here");
+      }
+    }
+    if (c === "[") {
+      i++; ws();
+      if (src[i] === "]") { i++; return; }
+      for (;;) {
+        val(); ws();
+        if (src[i] === ",") { i++; ws(); if (src[i] === "]") fail("no comma before the closing ]"); continue; }
+        if (src[i] === "]") { i++; return; }
+        fail("expected , or ] here");
+      }
+    }
+    if (c === '"') return str();
+    if (c === "t") return lit("true");
+    if (c === "f") return lit("false");
+    if (c === "n") return lit("null");
+    if (c === "-" || (c >= "0" && c <= "9")) return num();
+    if (c === "'") fail("use \"double quotes\", not 'single'");
+    fail(c === undefined ? "it ends too soon" : c === "}" || c === "]" ? "expected a value before this" : `unexpected ${c}`);
+  }
+  try { val(); ws(); if (i < src.length) fail("there's more after the end of the JSON"); return null; }
+  catch (e) { if (e && "at" in e) return e; throw e; }
+}
+
+function check(src) {
+  if (!src.trim()) return { ok: true, empty: true };
+  try { return { ok: true, data: JSON.parse(src) }; }
+  catch (e) {
+    const found = firstMistake(src);
+    const at = found ? found.at : 0;
+    const before = src.slice(0, at).split("\n");
+    return { ok: false, error: found ? found.why : String(e.message), line: before.length, col: before.at(-1).length + 1 };
+  }
+}
+
+function value(v) {
+  if (typeof v === "string") return `<span class="s">${esc(JSON.stringify(v))}</span>`;
+  if (typeof v === "number") return `<span class="n">${v}</span>`;
+  return `<span class="l">${v}</span>`;
+}
+const esc = (s) => s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
+function tree(v, label, path, depth) {
+  const name = label === null ? "" : `<span class="k">${esc(String(label))}</span>: `;
+  if (v && typeof v === "object") {
+    const entries = Array.isArray(v) ? v.map((x, i) => [i, x]) : Object.entries(v);
+    const sum = Array.isArray(v) ? `[${v.length}]` : `{${entries.length}}`;
+    const d = document.createElement("details"); d.open = depth < 2;
+    d.innerHTML = `<summary data-path="${esc(join(path))}">${name}<span class="m">${sum}</span></summary>`;
+    entries.slice(0, 500).forEach(([k, x]) => d.append(tree(x, k, [...path, k], depth + 1)));
+    if (entries.length > 500) d.insertAdjacentHTML("beforeend", `<div class="row m">… ${entries.length - 500} more</div>`);
+    return d;
+  }
+  const row = document.createElement("div"); row.className = "row"; row.dataset.path = join(path);
+  row.innerHTML = name + value(v);
+  return row;
+}
+
+function render(fromAi = false) {
+  const src = text.value;
+  const lines = src.split("\n").length;
+  const r = check(src);
+  $("#gutter").innerHTML = Array.from({ length: lines }, (_, i) => (r.line === i + 1 ? `<span class="err">${i + 1}</span>` : i + 1)).join("\n");
+  const status = $("#status");
+  status.className = r.ok ? "ok" : "bad";
+  status.textContent = r.empty ? "" : r.ok ? "✓ Valid JSON" : `✗ Line ${r.line ?? "?"}, column ${r.col ?? "?"}`;
+  $("#error").style.display = r.ok ? "none" : "block";
+  $("#error").textContent = r.ok ? "" : `${r.error}${r.line ? ` (line ${r.line}, column ${r.col})` : ""}`;
+  const t = $("#tree"); t.replaceChildren();
+  if (r.ok && !r.empty) t.append(tree(r.data, null, [], 0));
+  if (fromAi) { text.classList.add("ai"); setTimeout(() => text.classList.remove("ai"), 700); }
+  return r;
+}
+let typing = 0;
+function save(src) { text.value = src; CW.set("text", src); render(); }
+function transform(fn) { const r = check(text.value); if (!r.ok || r.empty) return render(); save(fn(r.data)); }
+
+text.addEventListener("input", () => { CW.set("text", text.value); clearTimeout(typing); typing = setTimeout(render, 120); });
+text.addEventListener("scroll", () => { $("#gutter").scrollTop = text.scrollTop; });
+text.addEventListener("focus", () => CW.focus("text", true));
+text.addEventListener("blur", () => CW.focus("text", false));
+text.addEventListener("keydown", (e) => { if (e.key === "Tab") { e.preventDefault(); document.execCommand("insertText", false, "  "); } });
+$("#format").onclick = () => transform((d) => JSON.stringify(d, null, 2));
+$("#minify").onclick = () => transform((d) => JSON.stringify(d));
+$("#sort").onclick = () => transform((d) => JSON.stringify(sortKeys(d), null, 2));
+$("#copy").onclick = () => navigator.clipboard?.writeText(text.value);
+$("#clear").onclick = () => save("");
+$("#tree").addEventListener("click", (e) => {
+  const el = e.target.closest("[data-path]");
+  if (el) $("#path").textContent = `path: ${el.dataset.path || "(the whole thing)"}`;
+});
+
+function data() { const r = check(text.value); if (!r.ok) throw new Error(`the JSON isn't valid: ${r.error}`); return r.empty ? null : r.data; }
+const reply = (fn) => (args = {}) => { try { return fn(args); } catch (e) { return { ok: false, error: String(e.message || e) }; } };
+const parseValue = (v) => { if (typeof v !== "string") return v; try { return JSON.parse(v); } catch { return v; } };
+
+CW.onApply((patch, source) => { if ("text" in patch && document.activeElement !== text) { text.value = CW.state.text ?? ""; render(source === "ai"); } });
+CW.onAction("validate", reply(() => { const r = check(text.value); return r.ok ? { ok: true, valid: true } : { ok: true, valid: false, error: r.error, line: r.line, column: r.col }; }));
+CW.onAction("get", reply(({ path }) => ({ ok: true, path: path || "", value: getAt(data(), path) })));
+CW.onAction("set", reply(({ path, value: v }) => { save(JSON.stringify(setAt(data(), path, parseValue(v)), null, 2)); render(true); return { ok: true }; }));
+CW.onAction("delete", reply(({ path }) => { save(JSON.stringify(setAt(data(), path, null, true), null, 2)); render(true); return { ok: true }; }));
+CW.onAction("format", reply(({ indent } = {}) => { const n = Number(indent ?? 2); save(n ? JSON.stringify(data(), null, n) : JSON.stringify(data())); return { ok: true }; }));
+CW.onAction("sort_keys", reply(() => { save(JSON.stringify(sortKeys(data()), null, 2)); return { ok: true }; }));
+
+CW.ready({
+  name: "JSON",
+  description: "One JSON document in the state's `text` (a string). Write it with update_element text, or use the actions to change one part. Paths look like users[0].name or /users/0/name.",
+  suggestions: ["Format this JSON", "Add a field to every item", "Why isn't this valid?"],
+  elements: { text: { type: "string" } },
+  actions: {
+    validate: { description: "Is it valid JSON? If not, the error with its line and column. args: {}", params: {} },
+    get: { description: "The value at a path. args: {path}", params: { path: "string" } },
+    set: { description: "Set the value at a path (made if missing). args: {path, value: JSON text}", params: { path: "string", value: "string" } },
+    delete: { description: "Remove what's at a path. args: {path}", params: { path: "string" } },
+    format: { description: "Re-indent it (indent 0 = one line). args: {indent}", params: { indent: "number" } },
+    sort_keys: { description: "Sort every object's keys A to Z. args: {}", params: {} },
+  },
+}, { text: "" });
+text.value = CW.state.text ?? "";
+render();
+</script>
+</body>
+</html>

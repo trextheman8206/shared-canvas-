@@ -1,0 +1,4 @@
+﻿{"name": "sorrel-dev-150m", "vocab_size": 32000, "d_model": 768, "n_layers": 16, "n_heads": 12, "d_ff": 2304, "max_seq_len": 1024,
+ "n_emotions": 7,
+ "plan": {"purpose": "development model", "train_tokens": 3000000000, "precision": "bf16 (A100/L4) or fp16 (T4)",
+          "context": 1024}}
