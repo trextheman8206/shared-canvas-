@@ -10,9 +10,22 @@ modify it, rebrand it, ship it inside your own product, and **sell it or service
 personal or commercial use. The license only asks that you keep the license and copyright notice with
 copies you hand out and note files you changed. It comes with no warranty.
 
+## Downloads: the phone app
+
+The Android companion app lets your phone act as an extra way to control your computer. The
+[latest release](https://github.com/trextheman8206/shared-canvas-/releases/latest) has:
+
+- **[SharedCanvas-Android.apk](https://github.com/trextheman8206/shared-canvas-/releases/latest/download/SharedCanvas-Android.apk)**:
+  the ready-made phone app. Install it on Android (allow "install unknown apps"), or put it at
+  `control_mesh/device/SharedCanvas.apk` so the laptop offers it to phones at `/device/android.apk`.
+- **[android-native-libs-arm64.zip](https://github.com/trextheman8206/shared-canvas-/releases/latest/download/android-native-libs-arm64.zip)**:
+  the native `.so` libraries. You only need these to build the app yourself from `control_mesh/android`.
+  Unzip into `control_mesh/android/app/src/main` (the zip holds a `jniLibs/` folder).
+- **shared-canvas-latest.zip**: this repo's source as one zip.
+
 **Not included in this repo** (download or build them yourself): model weights, the bundled llama.cpp
-CUDA runtime for TritMind (`TritMind/runtime/`), the prebuilt Android APK and native `.so` libraries,
-demo videos, and all personal data (`backend/data/`, `.env` files, account databases). Copy
+CUDA runtime for TritMind (`TritMind/runtime/`), the Android APK and native `.so` libraries (see the
+release above), demo videos, and all personal data (`backend/data/`, `.env` files, account databases). Copy
 `control_mesh/.env.example` to `control_mesh/.env` and fill in your own values.
 
 **About the web UI:** `frontend/dist` is the current built interface (the one `start.bat` serves), plus small
