@@ -161,6 +161,20 @@ def tiny_gguf(path, numbers: dict) -> None:
     path.write_bytes(out)
 
 
+def test_download_list_leaves_out_speed_up_add_ons(monkeypatch):
+    tree = [{"type": "file", "path": "MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf", "size": 1_570_000_000},
+            {"type": "file", "path": "MTP/mtp-Qwen4-35B-A3B-BF16.gguf", "size": 3_770_000_000},
+            {"type": "file", "path": "dspark-Inkling-2-Mini-Q8_0.gguf", "size": 504_000_000},
+            {"type": "file", "path": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf", "size": 9_750_000_000},
+            {"type": "file", "path": "UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00002-of-00002.gguf", "size": 11_520_000_000}]
+    serve(monkeypatch, lambda request: httpx.Response(200, json=tree))
+    from pathlib import Path
+    files = asyncio.run(localai.Downloads(localai.Library(Path("x"))).files("unsloth/Qwen4-35B-A3B-GGUF"))
+    assert [f["file"] for f in files] == ["UD-IQ1_S/Qwen4-35B-A3B-UD-IQ1_S-00001-of-00002.gguf"]
+    assert files[0]["size"] == 21_270_000_000, "both parts of a split model count"
+    assert localai.is_drafter_file("dspark-Inkling-2-Mini-Q8_0.gguf") and not localai.is_drafter_file("Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf")
+
+
 def test_models_with_their_own_guesser(tmp_path):
     own, plain = tmp_path / "own.gguf", tmp_path / "plain.gguf"
     tiny_gguf(own, {"qwen35.block_count": 33, "qwen35.nextn_predict_layers": 1, "qwen35.full_attention_interval": 4})

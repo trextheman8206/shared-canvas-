@@ -265,7 +265,8 @@ class Library:
         home = Path.home()
         if os.environ.get("CW_ONLY_APP_MODELS"):
             return [("app", self.dir)]
-        return [("app", self.dir), ("trained", big_data_root() / "models"), ("LM Studio", home / ".lmstudio" / "models"), ("LM Studio", home / ".cache" / "lm-studio" / "models"),
+        return [("app", self.dir), ("trained", big_data_root() / "models"), ("downloaded", big_data_root() / "downloads"),
+                ("LM Studio", home / ".lmstudio" / "models"), ("LM Studio", home / ".cache" / "lm-studio" / "models"),
                 ("Hugging Face", Path(os.environ.get("HF_HOME") or home / ".cache" / "huggingface") / "hub"),
                 ("Google Drive", drive_shelf())]  # last, so a copy already on the laptop wins
 
@@ -287,14 +288,40 @@ class Library:
     def forget(self) -> None:
         self._scanned = None
 
+    def drafters(self) -> list[dict]:
+        """Speed-up drafter files found by the last scan (they aren't models, so scan() leaves them out)."""
+        self.scan()
+        return list(getattr(self, "_drafters", []))
+
+    def drafter_for(self, model: dict) -> dict | None:
+        """The drafter published for this model: in the same model folder (one repository), else named after it."""
+        here = Path(model["path"]).parent.name.lower()
+        stem = re.sub(r"[-_.](?:uncensored|instruct|it|chat|gguf)\b|[-_.](?:ad-)?(?:ud-)?(?:iq|q|bf|f)\d\w*$", "", model["name"].lower())
+        mine = [d for d in self.drafters() if d["kind"] != "draft-mtp" or not self._has_own_guesser(model)]
+        return (next((d for d in mine if Path(d["path"]).parent.name.lower() == here), None)
+                or next((d for d in mine if stem and stem in d["name"].lower()), None))
+
+    @staticmethod
+    def _has_own_guesser(model: dict) -> bool:
+        return gguf_uint(model["path"], ".nextn_predict_layers") > 0
+
     def _scan(self) -> list[dict]:
         found: dict[str, dict] = {}
+        drafters: list[dict] = []
         for source, root in self._roots():
             if not root.exists():
                 continue
             for path in root.rglob("*.gguf"):
                 lower = path.name.lower()
                 if is_projector(lower) or path.name.endswith(".part"):
+                    continue
+                try:
+                    kind = drafter_kind(path)
+                except OSError:
+                    continue
+                if kind:
+                    drafters.append({"id": self._model_id(source, root, path), "path": str(path), "name": path.stem,
+                                     "kind": kind, "size": path.stat().st_size, "source": source})
                     continue
                 split = re.search(r"-(\d{5})-of-(\d{5})\.gguf$", lower)
                 if split and split.group(1) != "00001":
@@ -318,6 +345,7 @@ class Library:
                     **({"on_drive": True, "tier": self.drive_tier(size)} if source == "Google Drive" else {})})
         if not os.environ.get("CW_ONLY_APP_MODELS"):
             found.update({m["id"]: m for m in self._ollama() if m["id"] not in found})
+        self._drafters = drafters
         return sorted(found.values(), key=lambda m: m["id"].lower())
 
     @staticmethod
@@ -518,6 +546,77 @@ def _gguf_numbers(path: str, size: int, mtime: int, fields: tuple[str, ...]) -> 
     except (OSError, struct.error, KeyError, ValueError, OverflowError):
         pass
     return tuple(found.items())
+
+
+def gguf_text(path: str, field: str) -> str:
+    """A text value from the GGUF metadata (e.g. general.architecture), without reading the tensors."""
+    try:
+        stamp = Path(path).stat()
+    except OSError:
+        return ""
+    return _gguf_text(path, stamp.st_size, stamp.st_mtime_ns, field)
+
+
+@lru_cache(maxsize=512)
+def _gguf_text(path: str, size: int, mtime: int, field: str) -> str:
+    import struct
+    sizes = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+    try:
+        with open(path, "rb") as f:
+            if f.read(4) != b"GGUF":
+                return ""
+            f.read(12)
+            count = struct.unpack("<Q", f.read(8))[0]
+
+            def text(limit: int = 65536) -> str:
+                length = struct.unpack("<Q", f.read(8))[0]
+                if length > limit:
+                    raise ValueError("GGUF text is too long")
+                return f.read(length).decode("utf-8", "replace")
+            for _ in range(min(count, 5000)):
+                key, kind = text(), struct.unpack("<I", f.read(4))[0]
+                if kind == 8:
+                    if key == field:
+                        return text(1 << 20)
+                    f.seek(struct.unpack("<Q", f.read(8))[0], 1)
+                elif kind == 9:
+                    inner, n = struct.unpack("<I", f.read(4))[0], struct.unpack("<Q", f.read(8))[0]
+                    if inner == 8:
+                        if n > 2_000_000:
+                            raise ValueError("GGUF string array is too long")
+                        for _ in range(n):
+                            f.seek(struct.unpack("<Q", f.read(8))[0], 1)
+                    else:
+                        f.seek(sizes[inner] * n, 1)
+                else:
+                    f.seek(sizes[kind], 1)
+    except (OSError, struct.error, KeyError, ValueError, OverflowError):
+        pass
+    return ""
+
+
+# Files that only draft for a bigger model (llama.cpp speculative decoding): they can't be chatted with on their own,
+# so they're kept out of the model list and used automatically next to the model they belong to.
+DRAFTER_ARCHS = {"dflash": "draft-dflash", "dspark": "draft-dspark", "eagle3": "draft-eagle3"}
+
+
+DRAFTER_NAME = re.compile(r"(?:^|/)(?:mtp|dspark|dflash|eagle3?|draft(?:er)?)(?:/|[-_])", re.I)
+
+
+def is_drafter_file(name: str) -> bool:
+    """A drafter by its name in a repository listing: MTP/mtp-Qwen4-35B-A3B-Q4_K.gguf, dspark-Inkling-2-Mini-Q8_0.gguf.
+    Listed as models, they looked like tiny 'best quality' versions that fit any graphics card."""
+    return bool(DRAFTER_NAME.search(name))
+
+
+def drafter_kind(path: Path) -> str | None:
+    """The --spec-type a drafter file needs, or None for a normal model."""
+    name = path.name.lower()
+    if name.startswith("mtp-") or path.parent.name.lower() == "mtp":
+        return "draft-mtp"  # an MTP head exported on its own (convert_hf_to_gguf --mtp)
+    if path.stat().st_size > 3 * MINI_MAX_BYTES:
+        return None  # drafters are small: never read the metadata of a big model just to check
+    return DRAFTER_ARCHS.get(gguf_text(str(path), "general.architecture"))
 
 
 def model_attention(path: str) -> dict:
@@ -784,6 +883,11 @@ class Runner:
             self._change_places = self.alive() and self.state == "ready" and self.places != self.places_wanted() and bool(self.is_quiet is None or self.is_quiet())
             model = self.library.find(model_id) if model_id else (self.model if self.alive() else self.default_model())
             if not model:
+                drafter = next((d for d in self.library.drafters() if d["id"] == model_id), None) if model_id else None
+                if drafter:
+                    raise RuntimeError(f"{drafter['name']} is a speed-up drafter, not a model: it only guesses ahead for the "
+                                       "model it was made for, so it can't load on its own. Download that model (from the same "
+                                       "page) and it's used automatically to make it faster.")
                 raise RuntimeError("No model yet. Open 📥 Models and download one.")
             if model.get("on_drive"):  # kept on Google Drive: copy it to the laptop first, then it loads like any other
                 self.state, self.detail = "loading", f"Copying {model['name']} from Google Drive…"
@@ -1291,6 +1395,8 @@ class Downloads:
         room = (gpu["total_mb"] - GPU_SPARE_MB) * 1_048_576 if gpu else 0
         out, parts = [], {}
         for f in gguf:
+            if is_drafter_file(f["path"]):
+                continue  # a speed-up add-on (e.g. MTP/mtp-...-BF16.gguf), not a model: it can't be chatted with
             lfs = f.get("lfs") or {}
             size = lfs.get("size") or f.get("size") or 0
             if m := re.search(r"^(.*)-(\d{5})-of-\d{5}\.gguf$", f["path"], re.I):

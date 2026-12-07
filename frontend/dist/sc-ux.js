@@ -23,12 +23,13 @@ header > div.ml-auto > :is(div:has(> #model-picker), div:has(> #computer-mode)):
 .dark [data-sc-ux="close-app"] { color: #f87171 !important; }
 .sc-ux-float { display: none; }
 @media (min-width: ${PHONE + 1}px) {
-  /* The title shares the toolbar's row instead of taking a row of its own, and the toolbar wraps beside it. */
-  #root header { flex-wrap: nowrap; align-items: center; row-gap: 0; }
-  #root header > div:first-child { flex: none; }
-  #root header > div.ml-auto { flex: 1 1 auto; min-width: 0; justify-content: flex-end; row-gap: 6px; }
-  /* The gauges are the toolbar's tallest item: a little smaller, so each toolbar row is as tall as a button. */
-  #root header > div.ml-auto > div.relative:first-child { zoom: .78; }
+  /* The title shares the toolbar's first row instead of taking a row of its own. The toolbar wraps beside it, every
+     row starting at the same left edge, and the title sits centred on the first row (as tall as the gauges). */
+  #root header { flex-wrap: nowrap; align-items: flex-start; row-gap: 0; }
+  #root header > div:first-child { flex: none; align-self: flex-start; min-height: var(--sc-ux-row1, 56px); }
+  /* the status dot is its own item next to the title: keep it beside the title, centred on the first row */
+  #root header > span { flex: none; align-self: flex-start; margin-top: calc(var(--sc-ux-row1, 56px) / 2 - 4px); }
+  #root header > div.ml-auto { flex: 1 1 auto; min-width: 0; justify-content: flex-start; row-gap: 8px; }
 }
 @media (max-width: ${PHONE}px) {
   html, body, #root { overflow-x: hidden; max-width: 100vw; }
@@ -109,6 +110,14 @@ header > div.ml-auto > :is(div:has(> #model-picker), div:has(> #computer-mode)):
   function measure() {
     const header = document.querySelector("#root header");
     if (header) root.style.setProperty("--sc-ux-header", `${Math.round(header.getBoundingClientRect().height)}px`);
+    // The toolbar's first row is as tall as its tallest item (the gauges, taller when temperatures show).
+    const bar = document.querySelector("#root header > div.ml-auto");
+    if (bar && bar.children.length) {
+      const top = bar.children[0].getBoundingClientRect().top;
+      const row1 = [...bar.children].filter((c) => Math.abs(c.getBoundingClientRect().top - top) < 30);
+      const tallest = Math.max(...row1.map((c) => c.getBoundingClientRect().bottom)) - top;
+      if (tallest > 0) root.style.setProperty("--sc-ux-row1", `${Math.round(tallest)}px`);
+    }
     // The page's own background, so our floating pieces match light and dark themes.
     let bg = "";
     for (let el = header || document.body; el && !bg; el = el.parentElement) {
