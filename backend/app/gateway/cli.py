@@ -610,6 +610,19 @@ def provider_config(account: dict) -> dict:
 EVERYONE = "*"  # a rule for all the host's users who haven't been given one of their own
 
 
+_THINKING_SUFFIX = re.compile(
+    r"\s+\((?:thinking(?:[ :/-]+(?:minimal|low|medium|high|max|xhigh))?|minimal|low|medium|high|max|xhigh)\)$",
+    re.IGNORECASE,
+)
+
+
+def credit_model(account: dict | None, model: str) -> str:
+    # Antigravity passes its display labels as model keys. Preserve every other provider's IDs.
+    if not account or account.get("brand") != "gemini":
+        return model
+    return _THINKING_SUFFIX.sub("", model).strip() or model
+
+
 class Allowances:
     """What each of the host's users may use of the host's AI accounts: per account on/off and daily credits, and per model
     on/off and its own daily credits. Off until the host turns it on. Credits are estimated tokens of what they send and
@@ -672,6 +685,19 @@ class Allowances:
         (self.rules.get(user) or {}).pop(account_id, None)
         self._save()
 
+    def _model_rule(self, account, rules, model):
+        key = credit_model(account, model)
+        variants = [rule for name, rule in rules.items() if credit_model(account, name) == key]
+        positive = [int(rule["daily"]) for rule in variants if int(rule.get("daily") or 0) > 0]
+        return {"on": all(rule.get("on", True) for rule in variants), "daily": min(positive, default=0)}
+
+    def _model_usage(self, account, used):
+        combined = {}
+        for name, count in used.items():
+            key = credit_model(account, name)
+            combined[key] = combined.get(key, 0) + count
+        return combined
+
     def set_rule(self, user: str, account_id: str, change: dict) -> dict:
         """change: {"on"?, "daily"?, "model"?: id, "model_on"?, "model_daily"?}. daily 0 means no daily cap of its own.
         user "*" is everyone the host hasn't set this account for one by one."""
@@ -683,8 +709,12 @@ class Allowances:
         if "daily" in change:
             r["daily"] = max(0, min(100_000_000, int(change["daily"] or 0)))
         if change.get("model"):
-            model = str(change["model"])[:80]
-            m = dict(r["models"].get(model) or {"on": True, "daily": 0})
+            account = ACCOUNTS.get(account_id)
+            model = credit_model(account, str(change["model"])[:80])
+            m = self._model_rule(account, r["models"], model)
+            for name in list(r["models"]):
+                if credit_model(account, name) == model:
+                    r["models"].pop(name)
             if "model_on" in change:
                 m["on"] = bool(change["model_on"])
             if "model_daily" in change:
@@ -706,14 +736,14 @@ class Allowances:
         r = self.rule(user, account_id)
         if not r["on"]:
             return False, f"The host hasn't turned on {name} for you."
-        m = r["models"].get(model) or {"on": True, "daily": 0}
+        m = self._model_rule(account, r["models"], model)
         if not m.get("on", True):
             return False, f"The host hasn't allowed that model of {name} for you."
         today = self._today(user, account_id)
         cap = self.cap(user, account_id)
         if cap is not None and today["total"] >= cap and not (self.pots and self.pots.pot_for(user, account_id) > 0):
             return False, f"You've used today's {cap:,} credits on {name}. They come back tomorrow, or ask the host for more."
-        if m.get("daily") and today["models"].get(model, 0) >= m["daily"]:
+        if m.get("daily") and self._model_usage(account, today["models"]).get(credit_model(account, model), 0) >= m["daily"]:
             return False, f"You've used today's {m['daily']:,} credits on that model of {name}. Pick another, or ask the host."
         return True, ""
 
@@ -746,9 +776,14 @@ class Allowances:
         out = []
         for a in ACCOUNTS.items if ACCOUNTS else []:
             v = self.view(user, a["id"])
+            choices = {}
+            for model_id, label in ACCOUNTS.models(a):
+                key = credit_model(a, model_id)
+                choices.setdefault(key, key if a["brand"] == "gemini" and model_id != "default" else label)
+            rules = {key: self._model_rule(a, v["models"], key) for key in choices}
             out.append({"account": a["id"], "label": f"{BRANDS[a['brand']]['label']}: {a['name']}", "brand": a["brand"],
-                        "choices": ACCOUNTS.models(a), "on": v["on"], "daily": v["daily"], "model_rules": v["models"],
-                        "used": v["used"], "used_models": v["used_models"],
+                        "choices": list(choices.items()), "on": v["on"], "daily": v["daily"], "model_rules": rules,
+                        "used": v["used"], "used_models": self._model_usage(a, v["used_models"]),
                         "own": user == EVERYONE or self.own_rule(user, a["id"])})  # False: Everyone's rule applies to them
         return out
 

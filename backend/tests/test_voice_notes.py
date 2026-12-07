@@ -238,19 +238,19 @@ def keys(monkeypatch):
     return k, told, tapped, down, helper
 
 
-def test_a_quick_tap_still_pastes(keys):
+def test_ctrl_v_passes_through_as_native_paste(keys):
     k, told, tapped, _, helper = keys
-    assert k._handle(0x56, True) is True and k._handle(0x56, False) is True
-    assert tapped == [0x56] and not told
+    assert k._handle(0x56, True) is False and k._handle(0x56, False) is False
+    assert not tapped and not told
 
 
 def test_holding_starts_and_letting_go_ends(keys):
     k, told, tapped, _, _ = keys
-    k._handle(0x56, True)
+    k._handle(0x43, True)
     k.fire()
-    assert k._handle(0x56, True) is True  # key repeat is swallowed
-    k._handle(0x56, False)
-    assert [t["event"] for t in told] == ["start", "end"] and told[0]["kind"] == "talk" and not tapped
+    assert k._handle(0x43, True) is True  # key repeat is swallowed
+    k._handle(0x43, False)
+    assert [t["event"] for t in told] == ["start", "end"] and told[0]["kind"] == "type" and not tapped
 
 
 def test_each_key_does_its_own_thing(keys):
@@ -264,11 +264,11 @@ def test_each_key_does_its_own_thing(keys):
 
 def test_letting_go_of_ctrl_first_ends_it_too(keys):
     k, told, _, down, helper = keys
-    k._handle(0x56, True)
+    k._handle(0x43, True)
     k.fire()
     down.clear()
     k._handle(helper.VK_LCONTROL, False)
-    assert k._handle(0x56, False) is True
+    assert k._handle(0x43, False) is True
     assert [t["event"] for t in told] == ["start", "end"]
 
 
@@ -508,9 +508,9 @@ def tap(k, vk=0x43):
 def test_two_taps_of_ctrl_c_start_talking_and_one_more_stops(keys):
     k, told, tapped, _, _ = keys
     tap(k)
-    assert tapped == [0x43] and not told  # the first is still a normal copy
+    assert tapped == [0x43] and told == [{"event": "tap", "kind": "type"}]  # the first is still a normal copy
     tap(k)
-    assert told == [{"event": "start", "kind": "type", "hands_free": True}] and tapped == [0x43]  # the second copies nothing
+    assert told[-1] == {"event": "start", "kind": "type", "hands_free": True} and tapped == [0x43]  # the second copies nothing
     assert k._handle(0x41, True) is False  # you can use other shortcuts meanwhile
     assert k._handle(0x43, True) is True and k._handle(0x43, False) is True
     assert told[-1] == {"event": "end", "kind": "type"} and tapped == [0x43] and not k.hands_free
@@ -521,7 +521,7 @@ def test_two_slow_taps_are_two_copies(keys, monkeypatch):
     tap(k)
     k.last_tap -= helper.DOUBLE_TAP_SECONDS + 0.1
     tap(k)
-    assert tapped == [0x43, 0x43] and not told
+    assert tapped == [0x43, 0x43] and [t["event"] for t in told] == ["tap", "tap"]
 
 
 def test_escape_cancels_hands_free(keys):
@@ -533,8 +533,9 @@ def test_escape_cancels_hands_free(keys):
 
 def test_double_tap_is_only_ctrl_c(keys):
     k, told, tapped, _, _ = keys
-    tap(k, 0x56), tap(k, 0x56)
-    assert tapped == [0x56, 0x56] and not told
+    for _ in range(2):
+        assert not k._handle(0x56, True) and not k._handle(0x56, False)
+    assert not tapped and not told
 
 
 # -- hearing while you talk ---------------------------------------------------------------------------------
@@ -583,7 +584,7 @@ def test_a_long_speech_isnt_cut_off():
 
 
 # -- names ------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("said,name", [("Hi, my name is Jamie.", "Jamie"), ("My name's Sam and I do sales.", "Sam"), ("You can call me Alex.", "Alex"), ("This is Maria speaking.", "Maria"), ("Hello, I'm Jordan.", "Jordan"), ("I'm Priya, by the way.", "Priya"),
+@pytest.mark.parametrize("said,name", [("Hi, my name is Sam.", "Sam"), ("My name's Sam and I do sales.", "Sam"), ("You can call me Alex.", "Alex"), ("This is Maria speaking.", "Maria"), ("Hello, I'm Jordan.", "Jordan"), ("I'm Priya, by the way.", "Priya"),
                                        ("I'm tired.", ""), ("I'm going home.", ""), ("I think my name is on the list", ""), ("this is great", ""), ("I'm sorry.", ""), ("Call me later.", "") , ("I'm not sure.", "")])
 def test_hearing_introductions(said, name):
     from app.voice_notes import name_in
@@ -600,12 +601,12 @@ def test_a_name_replaces_the_label_on_every_line(store, monkeypatch):
 
 
 def test_your_name_carries_over_to_new_notes(store, monkeypatch):
-    taker = writer(store, monkeypatch, True, "My name is Jamie.")
+    taker = writer(store, monkeypatch, True, "My name is Sam.")
     taker.write_down("mic", 1000.0, tone(1))
-    assert store.view(taker.note_id)["lines"][0]["label"] == "Jamie"
+    assert store.view(taker.note_id)["lines"][0]["label"] == "Sam"
     new = store.create()
     store.add_line(new["id"], 2000.0, "you", "Hello", "mic")
-    assert store.view(new["id"])["lines"][0]["label"] == "Jamie"
+    assert store.view(new["id"])["lines"][0]["label"] == "Sam"
 
 
 def test_a_name_you_typed_beats_one_it_heard(store, monkeypatch):
@@ -813,7 +814,7 @@ def test_a_changed_shortcut_replaces_the_old_one(keys):
     down.clear()
     told.clear()
     tap(k, 0x77), tap(k, 0x77)  # an F key on its own, with its double tap
-    assert told == [{"event": "start", "kind": "type", "hands_free": True}]
+    assert told[-1] == {"event": "start", "kind": "type", "hands_free": True}
     assert k._handle(0x77, True) is True and told[-1]["event"] == "end"
 
 
@@ -865,3 +866,34 @@ def test_looking_for_a_surface_gives_up_quickly(monkeypatch):
     started = time.monotonic()
     assert hologram.element_ledge(100, 100, 1000, stop_y=900, seconds=0.3) is None
     assert time.monotonic() - started < 1.0
+
+def test_desktop_dictation_binds_only_ctrl_c_even_with_old_preferences(monkeypatch):
+    keys, _, sent = closed_keys(monkeypatch)
+    monkeypatch.setattr(keys, "setting", lambda name: {"shortcuts": {"type": "alt+c", "talk": "ctrl+v"}, "voice_pill": True}.get(name))
+    keys.apply_keys()
+    bindings = {item["kind"]: (item["vk"], item["mods"]) for item in sent[-1]["items"]}
+    assert bindings == {"type": (0x43, ["ctrl"]), "notes": (0x4E, ["ctrl"])}
+    keys.apply_style()
+    assert next(order for order in sent if order["do"] == "style")["pill"] is False
+
+
+def test_desktop_quick_copy_and_hold_dictation(monkeypatch):
+    import sys
+    if sys.platform != "win32":
+        pytest.skip("Windows keyboard helper")
+    from app import voice_helper
+    helper = voice_helper.Keys()
+    events, forwarded = [], []
+    monkeypatch.setattr(voice_helper, "tell", lambda **e: events.append(e))
+    monkeypatch.setattr(helper, "_tap", forwarded.append)
+    monkeypatch.setattr(helper, "_mods_match", lambda vk: True)
+    assert not helper._handle(0x56, True)
+    assert not helper._handle(0x56, False)
+    helper._released_quickly(0x43)
+    assert forwarded == [0x43]
+    assert not any(e["event"] == "start" for e in events)
+    helper.waiting = 0x43
+    helper._held_long_enough(0x43)
+    assert events[-1] == {"event": "start", "kind": "type"}
+    assert helper._handle(0x43, False)
+    assert events[-1] == {"event": "end", "kind": "type"}

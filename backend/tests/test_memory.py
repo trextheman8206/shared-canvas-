@@ -45,7 +45,7 @@ def test_memory():
     assert "first-person" in summary_request(lesson)[0]["content"] and "Cyberpunk" in summary_request(lesson)[1]["content"]
 
     # notes the agent keeps
-    note = store.remember(nova, "Jamie's favourite show is Cyberpunk: Edgerunners")
+    note = store.remember(nova, "Sam's favourite show is Cyberpunk: Edgerunners")
     assert note["kind"] == "note" and note["status"] == "ready"
     store.remember(ledger, "Invoices go in Documents/Invoices")
 

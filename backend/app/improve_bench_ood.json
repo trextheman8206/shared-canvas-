@@ -1,0 +1,47 @@
+[
+  {
+    "id": "ood-spaceship",
+    "type": "create",
+    "category": "threejs",
+    "ask": "build a 3D deep-space metallic starfighter spaceship cruising through a starfield with a dark tinted glass cockpit canopy, swept wings with contrasting trim, and glowing cyan thrusters with circular sprite exhaust particles using three.js"
+  },
+  {
+    "id": "ood-forge-lantern",
+    "type": "create",
+    "category": "threejs-asset",
+    "slug": "forge_lantern",
+    "kind": "prop",
+    "ask": "build a 3D blacksmith hanging lantern stand with a carved stone plinth, curved wrought-iron post and hook, heat-proof dark forged metal lantern cage (never flammable wood), and warm glowing glass core"
+  },
+  {
+    "id": "ood-beat-pad",
+    "type": "create",
+    "category": "html-app",
+    "ask": "build an interactive 4x4 drum beat step-sequencer pad grid with a BPM slider, Play/Stop toggle button, step column highlight, Web Audio percussion synth, and custom inline SVG icons (no emojis)"
+  },
+  {
+    "id": "followup-solar-spaceship",
+    "type": "followup",
+    "category": "threejs",
+    "seed_key": "solar_system",
+    "ask": "Add a detailed 3D metallic spaceship with a dark glass cockpit, contrasting wings, and glowing cyan thrusters orbiting smoothly around the outer planets, while keeping the glowing sun and rotating planets working."
+  },
+  {
+    "id": "edit-knight-boots",
+    "type": "edit",
+    "category": "threejs-asset",
+    "slug": "knight",
+    "kind": "character",
+    "seed_key": "knight_bad_feet",
+    "ask": "The knight looks good overall, except the feet/boots look horrible and floating. Fix ONLY the legs and grounded armored boots with distinct dark leather soles and steel greaves touching y = 0 while keeping the torso, helmet, shield, and sword intact."
+  },
+  {
+    "id": "edit-wagon-materials",
+    "type": "edit",
+    "category": "threejs-asset",
+    "slug": "lantern_cart",
+    "kind": "vehicle",
+    "seed_key": "cart_wood_lantern",
+    "ask": "Fix the textures and real-world material logic: give the wheels dark iron rims and distinct darker wood spokes so they contrast with the lighter oak wagon bed, and change the lit hanging lantern housing to heat-proof dark forged metal with glowing glass instead of wood so it wouldn't burn in real life."
+  }
+]

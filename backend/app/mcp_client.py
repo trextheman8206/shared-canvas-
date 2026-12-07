@@ -282,7 +282,8 @@ class UserMCP:
     async def manager(self, actor: str) -> MCPManager:
         if actor not in self.managers:
             self.managers[actor] = MCPManager()
-            await self.managers[actor].configure(self.servers_of(actor))
+            from .guest_access import is_guest
+            await self.managers[actor].configure([] if is_guest(actor) else self.servers_of(actor))
         return self.managers[actor]
 
     async def set_servers(self, actor: str, servers: list[dict]) -> MCPManager:
@@ -291,7 +292,8 @@ class UserMCP:
         self.configs[actor] = [{**s, "guest": True} for s in servers]
         self._save()
         self.managers.setdefault(actor, MCPManager())
-        await self.managers[actor].configure(self.configs[actor])
+        from .guest_access import is_guest
+        await self.managers[actor].configure([] if is_guest(actor) else self.configs[actor])
         return self.managers[actor]
 
     def shutdown(self) -> None:

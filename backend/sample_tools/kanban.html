@@ -9,15 +9,17 @@
   :root { --bg:#f6f7f9; --col:#eceef2; --card:#fff; --ink:#1d2330; --muted:#6b7385; --accent:#6d5efc; --ai:#fff1bf; }
   @media (prefers-color-scheme: dark) { :root { --bg:#14161b; --col:#1d2027; --card:#272b34; --ink:#e7e9ee; --muted:#8e95a5; --ai:#4d3f12; } }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+  html, body { height: 100%; }
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
   header { padding: 14px 18px 0; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
   h1 { font-size: 16px; margin: 0; }
   .sub { color: var(--muted); font-size: 12px; }
   .history { background: var(--card); color: var(--ink); border: 0; border-radius: 6px; padding: 4px 8px; cursor: pointer; }
   .history:disabled { opacity: .5; cursor: default; }
-  .board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 18px 18px; }
-  @media (max-width: 640px) { .board { grid-template-columns: 1fr; } }
-  .col { background: var(--col); border-radius: 10px; padding: 10px; min-height: 180px; display: flex; flex-direction: column; gap: 8px; }
+  /* The board fills the panel: tall columns are big drop targets, and a long column scrolls on its own. */
+  .board { flex: 1; min-height: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; padding: 12px 18px 18px; }
+  @media (max-width: 640px) { .board { grid-template-columns: 1fr; grid-auto-rows: minmax(180px, auto); overflow-y: auto; } }
+  .col { background: var(--col); border-radius: 10px; padding: 10px; min-height: 180px; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; }
   .col.over { outline: 2px dashed var(--accent); outline-offset: -2px; }
   .col h2 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 2px 4px; display: flex; justify-content: space-between; }
   .card { background: var(--card); border-radius: 8px; padding: 7px 6px 7px 10px; box-shadow: 0 1px 2px rgba(0,0,0,.08); display: flex; gap: 6px; align-items: center; cursor: grab; transition: background .8s; }

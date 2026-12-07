@@ -15,6 +15,19 @@ from pathlib import Path
 
 # Attention layers only (full + linear attention); keep MLP frozen so base JS logic is preserved.
 TARGETS = r"^.*language_model\.layers\.\d+\.(?:self_attn\.(?:q_proj|k_proj|v_proj|o_proj)|linear_attn\.(?:in_proj_qkv|in_proj_z|out_proj))$"
+# Every linear layer, the MLP's too: what the Qwen 4B-class coding fine-tunes that improved used. The MLP holds much of
+# what a model knows (APIs, syntax, idioms), so new knowledge lands there.
+ALL_LINEAR = r"^.*language_model\.layers\.\d+\.(?:self_attn\.(?:q_proj|k_proj|v_proj|o_proj)|linear_attn\.(?:in_proj_qkv|in_proj_z|out_proj)|mlp\.(?:gate_proj|up_proj|down_proj))$"
+TARGET_SETS = {"attention": TARGETS, "all": ALL_LINEAR}
+DEFAULT_RANK, DEFAULT_TARGETS = 16, "attention"
+
+
+def adapter_shape(adapter: str | Path) -> tuple[int, str]:
+    """(rank, target set) an adapter was trained with; 'custom' for a target list this file didn't write."""
+    config = json.loads((Path(adapter) / "adapter_config.json").read_text("utf-8"))
+    found = config.get("target_modules")
+    targets = next((name for name, rx in TARGET_SETS.items() if found == rx), "custom")
+    return int(config.get("r") or 0), targets
 
 
 def say(**fields):
@@ -68,9 +81,29 @@ def encode(tokenizer, chat: list[dict], max_length: int, tools: list | None = No
 HOLD_OUT_EVERY = 50  # every 50th example of a lesson is never trained on: it's what the language check is measured on
 
 
-def load(base: str, adapter: str | None, trainable: bool):
+def plan_stack(adapters: list[str], trainable: bool, rank: int | None, targets: str | None) -> tuple[str | None, bool, list[str]]:
+    """(the adapter to keep training or None, whether to start a new one, the adapters that stay frozen underneath).
+    `adapters` is a stack, oldest first: each one's change lands on the same original weights, so they add up, and
+    merging adds them the same way. Training continues the top one when the requested shape matches it; a new shape
+    starts a fresh adapter on top and freezes the rest, so nothing learned is lost and no extra model copy is made."""
+    if not trainable:
+        return None, False, adapters
+    if not adapters:
+        return None, True, []
+    had = adapter_shape(adapters[-1])
+    want = (rank if rank is not None else had[0], targets or had[1])
+    if want == had:
+        return adapters[-1], False, adapters[:-1]
+    return None, True, adapters
+
+
+def load(base: str, adapter: str | None, trainable: bool, rank: int | None = None, targets: str | None = None):
     """The model squeezed to 4 bits on the graphics card. The output layer stays as it is (bf16): the usual setup
-    helper makes it 32-bit, which alone overflows a 6 GB card for this model's 248k-word vocabulary."""
+    helper makes it 32-bit, which alone overflows a 6 GB card for this model's 248k-word vocabulary.
+    `adapter` may be a comma-separated stack (see plan_stack). A new adapter gets `rank` (alpha twice that, as before)
+    on `targets`; only the top adapter ever trains, and only it is saved."""
+    stack = [x for x in (adapter or "").split(",") if x]
+    head, fresh, frozen = plan_stack(stack, trainable, rank, targets)
     import torch
     from peft import LoraConfig, PeftModel, get_peft_model
     from transformers import AutoModelForImageTextToText, AutoTokenizer, BitsAndBytesConfig
@@ -86,10 +119,22 @@ def load(base: str, adapter: str | None, trainable: bool):
     if trainable:
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
         model.enable_input_require_grads()
-    if adapter:
-        model = PeftModel.from_pretrained(model, adapter, is_trainable=trainable)
-    elif trainable:
-        model = get_peft_model(model, LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, target_modules=TARGETS, task_type="CAUSAL_LM"))
+    if head:
+        model = PeftModel.from_pretrained(model, head, is_trainable=True)
+    elif fresh:
+        r = rank or DEFAULT_RANK
+        model = get_peft_model(model, LoraConfig(r=r, lora_alpha=2 * r, lora_dropout=0.05,
+                                                 target_modules=TARGET_SETS[targets or DEFAULT_TARGETS], task_type="CAUSAL_LM"))
+    elif frozen:
+        model = PeftModel.from_pretrained(model, frozen[0], is_trainable=False)
+        frozen = frozen[1:]
+    if frozen:
+        names = [f"frozen{i}" for i in range(len(frozen))]
+        for name, path in zip(names, frozen):
+            model.load_adapter(path, adapter_name=name, is_trainable=False)
+        model.base_model.set_adapter(["default", *names])  # all of them shape the output
+        for pname, p in model.named_parameters():
+            p.requires_grad_(trainable and "lora_" in pname and ".default." in pname)
     return tokenizer, model
 
 
@@ -113,23 +158,54 @@ def answer_loss(model, ids, labels):
     return total / max(1, len(target))
 
 
-def read_rows(tokenizer, path: str, max_length: int, held_out: bool | None) -> tuple[list, int]:
+def read_rows(tokenizer, path: str, max_length: int, held_out: bool | None, *, return_stats: bool = False):
     """The examples that fit; with held_out=True, only every 50th; False, the rest; None, all rows."""
-    rows, skipped = [], 0
+    rows, skipped, bad, all_lens, too_long_lens = [], 0, 0, [], []
     for number, line in enumerate(Path(path).read_text("utf-8").splitlines()):
         if held_out is not None and (number % HOLD_OUT_EVERY == 0) != held_out:
             continue
         try:
             row = json.loads(line)
             chat = to_chat(row)
-            got = encode(tokenizer, chat, max_length, row.get("tools")) if chat else None
+            if not chat or chat[-1]["role"] != "assistant":
+                bad += 1
+                skipped += 1
+                continue
+            tools = row.get("tools")
+            full = encode(tokenizer, chat, max_length, tools)
+            if full:
+                all_lens.append(len(full[0]))
+                rows.append(full)
+            else:
+                # Measure exact token length so silent truncation/filtering is visible.
+                unbounded = encode(tokenizer, chat, 1_000_000, tools)
+                if unbounded:
+                    tlen = len(unbounded[0])
+                    all_lens.append(tlen)
+                    too_long_lens.append(tlen)
+                else:
+                    bad += 1
+                skipped += 1
         except (json.JSONDecodeError, TypeError, ValueError, KeyError):
-            got = None
-        if got:
-            rows.append(got)
-        else:
+            bad += 1
             skipped += 1
-    return rows, skipped
+    if not return_stats:
+        return rows, skipped
+    s_all = sorted(all_lens)
+    stats = {
+        "kept": len(rows),
+        "skipped": skipped,
+        "too_long": len(too_long_lens),
+        "unreadable": bad,
+        "max_length": max_length,
+        "min_tok": s_all[0] if s_all else 0,
+        "med_tok": s_all[len(s_all) // 2] if s_all else 0,
+        "p90_tok": s_all[min(len(s_all) - 1, int(len(s_all) * 0.90))] if s_all else 0,
+        "p99_tok": s_all[min(len(s_all) - 1, int(len(s_all) * 0.99))] if s_all else 0,
+        "max_tok": s_all[-1] if s_all else 0,
+        "too_long_lengths": sorted(too_long_lens, reverse=True)[:10],
+    }
+    return rows, skipped, stats
 
 
 def evaluate(a) -> None:
@@ -149,19 +225,36 @@ def train(a) -> None:
     import gc
     import torch
     say(stage="loading", text="Loading the coder squeezed to 4 bits")
-    tokenizer, model = load(a.base, a.adapter_in, True)
-    rows, skipped = read_rows(tokenizer, a.data, a.max_length, False)
+    tokenizer, model = load(a.base, a.adapter_in, True, a.rank, a.targets)
+    held = None if getattr(a, "no_holdout", False) else False
+    rows, skipped, ds_stats = read_rows(tokenizer, a.data, a.max_length, held, return_stats=True)
+    say(stage="dataset_stats", **ds_stats)
     if not rows:
         raise SystemExit("No examples in that dataset fit.")
-    random.seed(a.seed)
-    random.shuffle(rows)
+    if getattr(a, "longest_first", False):
+        rows.sort(key=lambda r: len(r[0]), reverse=True)
+    else:
+        random.seed(a.seed)
+        random.shuffle(rows)
     if a.limit:
         rows = rows[:a.limit]
     total = len(rows) * a.epochs
-    say(stage="training", text=f"{len(rows)} examples ({skipped} too long or unreadable, left out)", total=total, examples=len(rows))
 
     params = [p for p in model.parameters() if p.requires_grad]
-    optimiser = torch.optim.AdamW(params, lr=a.rate, weight_decay=a.weight_decay)
+    opt_choice = getattr(a, "optimizer", "paged_adamw8bit")
+    opt_name = "adamw"
+    if opt_choice == "paged_adamw8bit":
+        try:
+            import bitsandbytes as bnb
+            optimiser = bnb.optim.PagedAdamW8bit(params, lr=a.rate, weight_decay=a.weight_decay)
+            opt_name = "paged_adamw8bit"
+        except Exception as exc:
+            say(stage="warning", text=f"PagedAdamW8bit unavailable ({exc}); falling back to torch.optim.AdamW")
+            optimiser = torch.optim.AdamW(params, lr=a.rate, weight_decay=a.weight_decay)
+    else:
+        optimiser = torch.optim.AdamW(params, lr=a.rate, weight_decay=a.weight_decay)
+
+    say(stage="training", text=f"{len(rows)} examples ({skipped} too long or unreadable, left out)", total=total, examples=len(rows), optimizer=opt_name, max_length=a.max_length)
     updates = math.ceil(total / a.accumulate)
     warm = max(1, updates // 20)
 
@@ -210,9 +303,10 @@ def train(a) -> None:
         if step <= 5 or step % 10 == 0 or step == total:
             say(stage="training", step=step, total=total, loss=round(smooth, 4), seconds=round(time.time() - started), peak_gb=round(peak, 2))
         if a.check and step >= a.check:
-            say(stage="checked", peak_gb=round(peak, 2), oom_skips=oom_skips, seconds_per_example=round((time.time() - started) / step, 2))
+            max_seen = max(len(x[0]) for x in order[:step])
+            say(stage="checked", peak_gb=round(peak, 2), oom_skips=oom_skips, seconds_per_example=round((time.time() - started) / step, 2), max_tokens_seen=max_seen, optimizer=opt_name)
             return
-    model.save_pretrained(a.adapter_out)
+    model.save_pretrained(a.adapter_out, selected_adapters=["default"])  # just the one that trained
     spe = round((time.time() - started) / max(1, len(order)), 3)
     say(stage="saved", path=a.adapter_out, loss=round(smooth, 4), peak_gb=round(peak, 2), seconds_per_example=spe)
 
@@ -241,7 +335,12 @@ def merge(a) -> None:
                     pairs.setdefault(m.group(1) + ".weight", {})[m.group(2)] = f.get_tensor(key).float()
         for key, pair in pairs.items():
             lora.setdefault(key, []).append((pair["A"], pair["B"], scale))
-    done = 0
+    # A retrained built-in guesser (mtp_train_worker.py) replaces the original mtp.* weights as they're copied.
+    guesser: dict = {}
+    if getattr(a, "mtp_weights", None):
+        from safetensors.torch import load_file
+        guesser = load_file(a.mtp_weights)
+    done = swapped = 0
     for shard in sorted(base.glob("*.safetensors")):
         tensors = {}
         with safe_open(str(shard), "pt") as f:
@@ -251,6 +350,11 @@ def merge(a) -> None:
                 if key in lora:
                     t = (t.float() + sum(s * (b @ a_) for a_, b, s in lora[key])).to(t.dtype)
                     done += 1
+                if key in guesser:
+                    if guesser[key].shape != t.shape:
+                        raise SystemExit(f"The trained guesser's {key} is {tuple(guesser[key].shape)}, not {tuple(t.shape)}.")
+                    t = guesser[key].to(t.dtype)
+                    swapped += 1
                 tensors[key] = t
             save_file(tensors, str(out / shard.name), metadata=meta or {"format": "pt"})
             del tensors
@@ -261,7 +365,9 @@ def merge(a) -> None:
             shutil.copy2(extra, out / extra.name)
     if done != len(lora):
         raise SystemExit(f"Only {done} of {len(lora)} trained layers matched the model's weights.")
-    say(stage="saved", path=str(out), merged=done)
+    if swapped != len(guesser):
+        raise SystemExit(f"Only {swapped} of {len(guesser)} trained guesser weights matched the model's.")
+    say(stage="saved", path=str(out), merged=done, **({"guesser_swapped": swapped} if guesser else {}))
 
 
 def main() -> None:
@@ -272,14 +378,20 @@ def main() -> None:
     p.add_argument("--adapter-out")
     p.add_argument("--out", help="with --merge: where the merged model goes")
     p.add_argument("--merge", action="store_true", help="add the adapters in --adapter-in (comma-separated) into --base")
+    p.add_argument("--mtp-weights", help="with --merge: a retrained built-in guesser (mtp.* weights) to use instead of the original")
     p.add_argument("--evaluate", action="store_true", help="the loss on each --data's kept-back examples (comma-separated)")
     p.add_argument("--eval-all", action="store_true", help="with --evaluate: score every row in --data instead of every 50th")
     p.add_argument("--rate", type=float, default=1e-4)
     p.add_argument("--weight-decay", type=float, default=0.01)
-    p.add_argument("--rank", type=int, default=16)
+    p.add_argument("--rank", type=int, default=None, help=f"LoRA rank for a new adapter (default {DEFAULT_RANK})")
+    p.add_argument("--targets", choices=sorted(TARGET_SETS), default=None,
+                   help="layers a new adapter trains: attention (default) or all (adds the MLP)")
     p.add_argument("--epochs", type=int, default=1)
     p.add_argument("--accumulate", type=int, default=8)
-    p.add_argument("--max-length", type=int, default=2048)
+    p.add_argument("--max-length", type=int, default=4096)
+    p.add_argument("--optimizer", choices=["paged_adamw8bit", "adamw"], default="paged_adamw8bit")
+    p.add_argument("--longest-first", action="store_true", help="process longest examples first instead of shuffling")
+    p.add_argument("--no-holdout", action="store_true", help="include every row in --data instead of reserving every 50th row")
     p.add_argument("--limit", type=int, default=0)
     p.add_argument("--seed", type=int, default=7)
     p.add_argument("--check", type=int, default=0, help="stop after this many examples and report memory and speed")

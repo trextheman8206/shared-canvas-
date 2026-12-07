@@ -51,6 +51,7 @@ def test_chat_stays_inside_its_card(stack, width, height):
         page.evaluate("""() => {
           document.getElementById('messages').append(...Array.from({ length: 30 }, (_, i) => Object.assign(document.createElement('div'), { textContent: 'message ' + i })));
           document.getElementById('review-card').hidden = false;
+          document.querySelector('.chat-options').open = true;  // "Options for this reply" folds the option buttons away until opened
           const prompt = document.getElementById('prompt');
           prompt.value = '/'; prompt.dispatchEvent(new Event('input'));
         }""")
@@ -63,5 +64,5 @@ def test_chat_stays_inside_its_card(stack, width, height):
     agent.tasks.delete_plan(alice_id, chat)
     assert not found["out"], found
     assert found["scroll"] <= found["width"], found
-    assert not found["hidden"], found
+    assert not found["hidden"], (found["hidden"], found)
     assert found["messages"] >= 150, found

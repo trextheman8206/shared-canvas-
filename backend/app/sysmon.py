@@ -8,6 +8,9 @@ from __future__ import annotations
 import json
 import re
 import os
+import platform
+import subprocess
+from functools import lru_cache
 import sys
 import threading
 import time
@@ -456,6 +459,102 @@ def _adapter_memory() -> dict[str, tuple[int, int]]:
     return sizes
 
 
+_LAPTOP_CHASSIS = {8, 9, 10, 14, 30, 31, 32}
+_DESKTOP_CHASSIS = {3, 4, 5, 6, 7, 13, 15, 16, 17, 23, 24, 35, 36}
+_DEVICE_LABELS = {"desktop": "This desktop PC", "laptop": "This laptop", "tablet": "This tablet", "computer": "This computer"}
+
+
+def _form_factor(chassis, category, has_battery=False):
+    def numbers(vals):
+        out = set()
+        for value in vals:
+            try:
+                out.add(int(value))
+            except (ValueError, TypeError):
+                pass
+        return out
+
+    types = numbers(chassis if isinstance(chassis, (tuple, list)) else [chassis])
+    category = numbers([category])
+    if 30 in types:
+        return "tablet"
+    if types & _LAPTOP_CHASSIS:
+        return "laptop"
+    if types & _DESKTOP_CHASSIS:
+        return "desktop"  # a UPS must not turn a desktop into a laptop
+    if 2 in category:
+        return "laptop"
+    if category & {1, 3, 4, 5, 6, 7}:
+        return "desktop"
+    return "laptop" if has_battery else "computer"
+
+
+def _windows_inventory() -> dict:
+    """Read only the fields shown in the UI; no serials or identifiers."""
+    script = (
+        "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); "
+        "$ErrorActionPreference='SilentlyContinue'; "
+        "$system=Get-CimInstance Win32_ComputerSystem; "
+        "$chassis=@(Get-CimInstance Win32_SystemEnclosure | ForEach-Object { $_.ChassisTypes }); "
+        "$cpu=Get-CimInstance Win32_Processor | Select-Object -First 1 -ExpandProperty Name; "
+        "$gpu=@(Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name); "
+        "@{category=$system.PCSystemType; chassis=$chassis; cpu=$cpu; gpus=$gpu} | ConvertTo-Json -Compress"
+    )
+    try:
+        # Select the built-in Windows PowerShell, not an executable in the project or PATH.
+        exe = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        r = subprocess.run([str(exe), "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True,
+                           check=True, timeout=5, encoding="utf-8-sig", errors="replace",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        result = json.loads(r.stdout)
+        return result if isinstance(result, dict) else {}
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return {}
+
+
+def _windows_cpu_name() -> str:
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as key:
+            return str(winreg.QueryValueEx(key, "ProcessorNameString")[0]).strip()
+    except (OSError, ImportError):
+        return ""
+
+
+@lru_cache(maxsize=1)
+def hardware_info() -> dict:
+    inventory = _windows_inventory() if os.name == "nt" else {}
+    battery = False
+    if os.name == "nt" and not inventory.get("chassis") and not inventory.get("category") and psutil:
+        try:
+            battery = psutil.sensors_battery() is not None
+        except (OSError, AttributeError, NotImplementedError):
+            pass
+    kind = _form_factor(inventory.get("chassis"), inventory.get("category"), battery)
+    name = (_windows_cpu_name() if os.name == "nt" else "") or str(inventory.get("cpu") or "").strip() or platform.processor()
+    gpus = inventory.get("gpus")
+    gpus = gpus if isinstance(gpus, list) else [gpus]
+    return {"os": platform.system(), "form_factor": kind, "device_label": _DEVICE_LABELS[kind],
+            "cpu_model": name or None,
+            "cpu_cores": psutil.cpu_count(logical=False) if psutil else None,
+            "cpu_threads": (psutil.cpu_count() if psutil else os.cpu_count()),
+            "gpu_names": list(dict.fromkeys(str(g).strip() for g in gpus if isinstance(g, str)
+                                           and g.strip() and "basic render" not in g.lower()))}
+
+
+def _fallback_gpu_rows(rows, names, nvidia):
+    known = {" ".join(g["name"].casefold().split()) for g in rows}
+    for name in names:
+        key = " ".join(name.casefold().split())
+        if key not in known:
+            row = {"name": name, "usage": None, "temp_c": None}
+            if nvidia and "nvidia" in key and not any("nvidia" in other for other in known):
+                row.update({k: v for k, v in nvidia.items() if k != "name"})
+            rows.append(row)
+            known.add(key)
+    return rows
+
+
 class SystemMonitor:
     def __init__(self, odometer_path: Path) -> None:
         self.path = odometer_path
@@ -506,12 +605,14 @@ class SystemMonitor:
             n = self._nvml
             handle = n.nvmlDeviceGetHandleByIndex(0)
             # A laptop card that's asleep can refuse one question and still answer the others. Keep what's known.
-            for key, read in (("usage", lambda: n.nvmlDeviceGetUtilizationRates(handle).gpu),
+            for key, read in (("name", lambda: n.nvmlDeviceGetName(handle)),
+                              ("usage", lambda: n.nvmlDeviceGetUtilizationRates(handle).gpu),
                               ("temp_c", lambda: n.nvmlDeviceGetTemperature(handle, 0)),
                               ("memory_used_mb", lambda: round(n.nvmlDeviceGetMemoryInfo(handle).used / 1048576)),
                               ("memory_total_mb", lambda: round(n.nvmlDeviceGetMemoryInfo(handle).total / 1048576))):
                 try:
-                    self._gpu_known[key] = read()
+                    value = read()
+                    self._gpu_known[key] = value.decode(errors="replace") if isinstance(value, bytes) else value
                 except n.NVMLError:
                     pass
             return dict(self._gpu_known)
@@ -530,6 +631,7 @@ class SystemMonitor:
                 self._counters = Counters()
                 self._names = _adapter_names()
                 self._sizes = _adapter_memory()
+            hardware = hardware_info()
             counters = self._counters.read()
             memory = psutil.virtual_memory() if psutil else None
             zones = [k / 10 - 273.15 for k in counters.get("thermal", {}).values() if 2300 < k < 4000]
@@ -563,7 +665,7 @@ class SystemMonitor:
             for code, name in (self._names or {}).items():
                 row = {"name": name, "usage": round(min(100.0, usage.get(code, 0.0)), 1), "temp_c": None}
                 if nvidia and "nvidia" in name.lower():
-                    row.update({k: v for k, v in nvidia.items() if k != "usage"})
+                    row.update({k: v for k, v in nvidia.items() if k not in ("usage", "name")})
                     # Windows' counters (and Task Manager's 3D graph) leave out CUDA work such as training, so the
                     # card can read 0% while it's flat out. NVIDIA's own figure counts it: take whichever is higher.
                     if nvidia.get("usage") is not None:
@@ -576,6 +678,11 @@ class SystemMonitor:
                 if shared:  # RAM it's borrowing: most of what built-in graphics use
                     row["shared_used_mb"], row["shared_total_mb"] = round(borrowed.get(code, 0.0)), shared
                 gpus.append(row)
+            cuda_name = (nvidia or {}).get("name")
+            names = hardware["gpu_names"]
+            if cuda_name and not any("nvidia" in name.lower() for name in [*names, *(g["name"] for g in gpus)]):
+                names = [*names, cuda_name]
+            _fallback_gpu_rows(gpus, names, nvidia)
             gpus.sort(key=lambda g: "nvidia" not in g["name"].lower())
             drives = []
             for part in (psutil.disk_partitions(all=False) if psutil else []):
@@ -588,11 +695,13 @@ class SystemMonitor:
                 drives.append({"name": part.mountpoint.rstrip("\\"), "used_gb": round(used.used / 2**30, 1), "total_gb": round(used.total / 2**30, 1), "usage": used.percent})
             self._last = {
                 "disk": {"usage": round(min(100.0, max(0.0, disk_busy)), 1) if disk_busy is not None else None, "drives": drives},
-                "cpu": {"usage": round(min(100.0, next(iter(cpu_utility.values()))), 1) if cpu_utility else (psutil.cpu_percent(interval=None) if psutil else None),
+                "cpu": {"name": hardware["cpu_model"], "cores": hardware["cpu_cores"], "threads": hardware["cpu_threads"],
+                        "usage": round(min(100.0, next(iter(cpu_utility.values()))), 1) if cpu_utility else (psutil.cpu_percent(interval=None) if psutil else None),
                         "temp_c": round(max(zones), 1) if zones else None},
                 "ram": {"usage": memory.percent if memory else None, "used_mb": round(memory.used / 1048576) if memory else None,
                         "total_mb": round(memory.total / 1048576) if memory else None, "temp_c": None},
                 "gpus": gpus,
+                "hardware": hardware,
                 "training": training_runs(),
             }
             self._last_at = time.monotonic()

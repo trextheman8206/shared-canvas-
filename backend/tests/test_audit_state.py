@@ -91,6 +91,7 @@ def test_rejected_action_repairs_the_originating_iframe(monkeypatch):
     async def run():
         future = asyncio.get_running_loop().create_future()
         main.pending_actions['audit-call'] = future
+        main.pending_action_clients['audit-call'] = 'audit-client'
         try:
             await main.handle('audit-client', {'type':'action_patch','call_id':'audit-call','patch':{'card':None}})
             repair = main.hub.send.call_args.args[1]
@@ -100,4 +101,5 @@ def test_rejected_action_repairs_the_originating_iframe(monkeypatch):
                 await future
         finally:
             main.pending_actions.pop('audit-call', None)
+            main.pending_action_clients.pop('audit-call', None)
     asyncio.run(run())

@@ -44,6 +44,8 @@ SIMPLE_CANVAS_EDIT = re.compile(r"^(?:please\s+)?(?:add|move)\s+.{1,180}\s+(?:to
 # Each person's turn can ask for its own thinking level; turns run side by side, so this can't be shared.
 thinking_for_turn: contextvars.ContextVar[str | None] = contextvars.ContextVar("thinking_for_turn", default=None)
 planned_thinking: contextvars.ContextVar[bool] = contextvars.ContextVar("planned_thinking", default=False)
+plain_chat_only: contextvars.ContextVar[bool] = contextvars.ContextVar("plain_chat_only", default=False)
+PLAIN_CHAT_ADAPTERS = (OpenAICompatProvider, LocalProvider, AnthropicProvider, MockProvider)
 
 
 class ModelGateway:
@@ -117,6 +119,11 @@ class ModelGateway:
     # -- completion ----------------------------------------------------------------------------
     async def complete(self, tier: str, messages: list[dict], tools: list[dict], on_event: EventFn) -> Completion:
         override = model_override.get()
+        restricted = plain_chat_only.get()
+        if restricted:
+            tools = []
+            if override and type(self.providers.get(override[0])) not in PLAIN_CHAT_ADAPTERS:
+                raise ProviderError("Chat Only cannot use this AI sign-in or device. Ask the host for a plain chat model.")
         if override and override[0] not in self.providers:
             override = None  # e.g. an AI account that has since been removed
         if override and isinstance(self.providers.get(override[0]), CliProvider) and not self.providers[override[0]].allowed_for(request_actor.get(), override[1]):
@@ -126,6 +133,8 @@ class ModelGateway:
             provider.model = override[1]
             return await self._run_chain([(override[0], provider)], "your device", messages, tools, on_event, cooldown=False)
         pinned = self.providers.get(self.selection.get("provider", "")) if self.selection["kind"] == "model" else None
+        if restricted and self.selection["kind"] == "model" and type(pinned) not in PLAIN_CHAT_ADAPTERS:
+            raise ProviderError("Chat Only cannot use the selected AI sign-in or device. Ask the host for a plain chat model.")
         if isinstance(pinned, CliProvider) and not pinned.for_actor(request_actor.get()):
             pass  # the host's own AI subscription answers only the host; everyone else gets the usual profile
         elif self.selection["kind"] == "model":
@@ -135,6 +144,11 @@ class ModelGateway:
                                          messages, tools, on_event, cooldown=False)
         profile = self.profiles.get(self.active_profile) or next(iter(self.profiles.values()))
         chain = [(n, self.providers[n]) for n in profile[tier] if n in self.providers]
+        if restricted:
+            # Profiles can silently fall through to paid APIs. Chat Only uses cloud only if explicitly selected.
+            chain = [(n, provider) for n, provider in chain if type(provider) in (LocalProvider, MockProvider)]
+            if not chain:
+                raise ProviderError("Chat Only needs a local model in this profile or a plain chat model selected by the host.")
         return await self._run_chain(chain, tier, messages, tools, on_event, cooldown=True)
 
     async def _run_chain(self, chain, label, messages, tools, on_event, cooldown: bool) -> Completion:

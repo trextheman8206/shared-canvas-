@@ -118,7 +118,7 @@ class MemoryStore:
         send2trash(str(self._path(owner, mem_id)))  # recoverable from the Recycle Bin
 
     def remember(self, owner: str, text: str) -> dict:
-        """A note the agent keeps (e.g. "Jamie's favourite show is Cyberpunk: Edgerunners")."""
+        """A note the agent keeps (e.g. "Sam's favourite show is Cyberpunk: Edgerunners")."""
         text = " ".join(str(text).split())[:500]
         if not text:
             raise ValueError("nothing to remember")

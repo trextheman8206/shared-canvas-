@@ -59,12 +59,15 @@ class People:
         agents = r.get("agents")
         return {"helpers": int(r.get("helpers") or 0), "can_give": bool(r.get("can_give")), "give_max": int(r.get("give_max") or 0),
                 "can_team": bool(r.get("can_team")),
+                "chat_only": user != EVERYONE and (self.rules.get(user) or {}).get("chat_only") is True,
                 "agents": [str(a) for a in agents][:100] if isinstance(agents, list) else None,
                 "own_agents": r.get("own_agents", True) is not False, "own_max": int(r.get("own_max", OWN_AGENTS) or 0)}
 
     def set_rule(self, user: str, change: dict) -> dict:
         if not (user == EVERYONE or USER.fullmatch(user or "")):
             raise ValueError("unknown person")
+        if "chat_only" in change and (user == EVERYONE or type(change["chat_only"]) is not bool):
+            raise ValueError("Chat Only must be on or off for one specific person")
         with self._lock:
             mine = dict(self.rules.get(user) or {})
             if "agents" in change:  # None: all of the host's agents; a list: only those
@@ -81,6 +84,8 @@ class People:
                 mine["give_max"] = max(0, min(100_000_000, int(change["give_max"] or 0)))
             if "can_team" in change:
                 mine["can_team"] = bool(change["can_team"])
+            if "chat_only" in change:
+                mine["chat_only"] = change["chat_only"]
             self.rules[user] = mine  # only what was set for them: the rest keeps following Everyone's rule
             self._save()
             return self.rule(user)

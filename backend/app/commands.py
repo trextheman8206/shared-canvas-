@@ -21,6 +21,11 @@ COMMAND = re.compile(r"^/([a-z][a-z0-9]*)(?:\s+(.*))?$", re.S | re.I)
 UNITS = {"s": 1, "m": 60, "h": 3600}
 MIN_LOOP_SECONDS = {"host": 10, "user": 60}
 MAX_LOOPS = {"host": 10, "user": 2}
+LOOP_RUNS = {"host": 24, "user": 6}  # a loop ends itself after this many runs (/loop 5m x10 … sets it)
+LOOP_MAX_RUNS = {"host": 200, "user": 24}
+LOOP_MAX_SECONDS = 24 * 3600  # and every loop ends after a day, whatever else
+PUSH_ROUNDS, PUSH_MAX_ROUNDS = 3, 8  # /goal push: rounds of work, each graded by the strict reviewers
+PUSH_ROUND_SECONDS, PUSH_MAX_SECONDS = 15 * 60, 2 * 3600
 
 # What the autocomplete and /help show. `host` commands aren't listed for users.
 LIST = [
@@ -41,12 +46,13 @@ LIST = [
     {"group": "Chat", "name": "rewrite", "hint": "how: text", "about": "Rewrite text, like shorter, friendlier or more formal"},
     {"group": "Chat", "name": "fix", "hint": "text", "about": "Fix the spelling and grammar of some text"},
     {"group": "Chat", "name": "time", "hint": "", "about": "Today's date and the time"},
-    {"group": "Getting things done", "name": "goal", "hint": "[what you want] | clear", "about": "Set what this whole chat is working towards"},
+    {"group": "Getting things done", "name": "goal", "hint": "[what you want] | push [rounds] | stop | clear",
+     "about": "Set what this chat works towards; push works on it in rounds graded by strict reviewers (code + screenshot)"},
     {"group": "Getting things done", "name": "plan", "hint": "show | delete | on | off", "about": "Show the plan or change the Plan First setting"},
     {"group": "Getting things done", "name": "continue", "hint": "", "about": "Carry on from where the AI stopped"},
     {"group": "Getting things done", "name": "steps", "hint": "[number] | default", "about": "How many steps the AI can take in one go"},
     {"group": "Getting things done", "name": "stop", "hint": "", "about": "Stop what the AI is doing"},
-    {"group": "Getting things done", "name": "loop", "hint": "5m check the news | list | stop", "about": "Send a prompt again and again on a timer"},
+    {"group": "Getting things done", "name": "loop", "hint": "5m [x10] check the news | list | stop", "about": "Send a prompt on a timer (24 runs at most by default, never past a day)"},
     {"group": "The AI", "name": "model", "hint": "[name]", "about": "See or change the model"},
     {"group": "The AI", "name": "think", "hint": "off | low | medium | high | extra | max", "about": "How hard the AI thinks"},
     {"group": "The AI", "name": "memory", "hint": "[something to remember]", "about": "See what the AI remembers, or add to it"},
@@ -122,6 +128,14 @@ def parse_interval(text: str) -> tuple[int | None, str]:
     return int(m.group(1)) * UNITS[m.group(2)[0].lower()], m.group(3).strip()
 
 
+def parse_runs(text: str) -> tuple[int | None, str]:
+    """'x10 check the news' or '10x …' or '10 times …' → (10, 'check the news')."""
+    m = re.match(r"^(?:x\s*(\d+)|(\d+)\s*(?:x|times?|runs?))\s+(.+)$", text.strip(), re.S | re.I)
+    if not m:
+        return None, text.strip()
+    return int(m.group(1) or m.group(2)), m.group(3).strip()
+
+
 def describe_interval(seconds: int) -> str:
     if seconds % 3600 == 0:
         return f"{seconds // 3600}h"
@@ -135,6 +149,8 @@ class Loop:
     seconds: int
     prompt: str
     runs: int = 0
+    max_runs: int = 24
+    ends_at: float = 0.0
     task: asyncio.Task | None = field(default=None, repr=False)
 
 
@@ -145,6 +161,7 @@ class Commands:
     def __init__(self, ctx: SimpleNamespace) -> None:
         self.ctx = ctx
         self.loops: dict[str, Loop] = {}
+        self.pushes: dict[str | None, asyncio.Task] = {}
         self.compacting: set[str | None] = set()
         self.compact_jobs: dict[str | None, asyncio.Task] = {}
         self.gmail_job: asyncio.Task | None = None
@@ -447,15 +464,138 @@ class Commands:
 
     async def cmd_goal(self, rest: str, actor: str | None) -> None:
         _, chat = self._chat(actor)
-        if rest.lower() in ("clear", "none", "off", "done"):
+        word = rest.lower().strip()
+        if word in ("stop", "push stop"):
+            task = self.pushes.pop(actor, None)
+            if task and not task.done():
+                task.cancel()
+                self.ctx.agent.cancel(actor)
+                await self._say(actor, "Stopped pushing toward the goal.")
+            else:
+                await self._say(actor, "No goal push is running.")
+            return
+        if word == "push" or word.startswith("push "):
+            await self._goal_push(rest.strip()[4:].strip(), actor, chat)
+            return
+        if word in ("clear", "none", "off", "done"):
+            task = self.pushes.pop(actor, None)
+            if task and not task.done():
+                task.cancel()
             self.ctx.tasks.set_goal(actor, chat, "")
             await self._say(actor, "The goal is cleared.")
         elif rest:
             self.ctx.tasks.set_goal(actor, chat, rest)
-            await self._say(actor, f"🎯 Goal: {rest[:1000]}\nEverything in this chat now works towards this. /goal clear removes it.")
+            await self._say(actor, f"🎯 Goal: {rest[:1000]}\nEverything in this chat now works towards this. /goal push works on it in rounds that strict "
+                                   "reviewers grade (code and a screenshot). /goal clear removes it.")
         else:
             goal = self.ctx.tasks.goal(actor, chat)
             await self._say(actor, f"🎯 Goal: {goal}" if goal else "This chat has no goal yet. Set one like: /goal finish my portfolio website")
+
+    async def _goal_push(self, args: str, actor: str | None, chat: str) -> None:
+        """Work on the chat's goal in rounds. After each round strict reviewers (code, a screenshot, the goal) grade the
+        result and their fix list goes into the next round. Always ends: on a pass, at the round limit (at most 8),
+        when scores stop improving, after 15 minutes waiting on a round, after 2 hours in all, or on /goal stop."""
+        from . import coding_harness
+        if actor:
+            raise ValueError("Goal pushes run on the host's computer, so only the host can start one.")
+        goal = self.ctx.tasks.goal(actor, chat)
+        if not goal:
+            raise ValueError("Set a goal first, like: /goal make the pricing page look professional — then /goal push.")
+        running = self.pushes.get(actor)
+        if running and not running.done():
+            raise ValueError("A goal push is already running. /goal stop ends it.")
+        why = coding_harness.critique_unavailable()
+        if why:
+            raise ValueError(why)
+        digits = re.findall(r"\d+", args)
+        rounds = max(1, min(PUSH_MAX_ROUNDS, int(digits[0]) if digits else PUSH_ROUNDS))
+        vision = await self._prepare_vision()
+        self.pushes[actor] = asyncio.create_task(self._push(actor, chat, goal, rounds))
+        await self._say(actor, f"🚀 Pushing toward the goal in up to {rounds} round{'s' if rounds != 1 else ''}. After each round, strict reviewers grade it: "
+                               f"a visual inspector{' (looking at a screenshot)' if vision else ' (from measured layout checks: this model has no vision)'}, "
+                               "a code reviewer and a goal judge. Their fix list goes into the next round. It stops when they pass it, "
+                               f"after {rounds} rounds, or when the scores stop improving. /goal stop ends it now.")
+
+    async def _prepare_vision(self) -> bool:
+        """If the loaded local model has a vision projector that isn't loaded, load it so the reviewers can see."""
+        runner = getattr(self.ctx, "runner", None)
+        model = getattr(runner, "model", None) or {}
+        if not runner or not model.get("vision_file"):
+            return False
+        if model.get("vision_loaded"):
+            return True
+        try:
+            await runner.ensure(model.get("id"), pictures=True)
+            return bool((getattr(runner, "model", None) or {}).get("vision_loaded"))
+        except Exception:  # noqa: BLE001 - no vision is fine: the reviewers say so
+            return False
+
+    async def _wait_idle(self, actor: str | None, limit: float) -> bool:
+        agent = self.ctx.agent
+        busy = (lambda: agent.user_busy(actor)) if actor else (lambda: agent.busy)
+        await asyncio.sleep(1.5)  # let the turn start
+        end = time.monotonic() + limit
+        while time.monotonic() < end:
+            if not busy():
+                return True
+            await asyncio.sleep(1)
+        return False
+
+    def _attempt(self, actor: str | None, chat: str) -> tuple[str, str]:
+        """What to grade: the canvas's code if there is any, else the AI's last reply."""
+        workspace_of = getattr(self.ctx, "workspace_of", None)
+        ws = workspace_of(actor) if workspace_of else None
+        state = getattr(ws, "state", None) or {}
+        code = state.get("code")
+        if isinstance(code, str) and code.strip():
+            return code, str(state.get("language") or "html")
+        book, _ = self._chat(actor)
+        replies = [m.get("content") for m in book.messages(chat) if m.get("role") == "assistant" and isinstance(m.get("content"), str)]
+        return (replies[-1] if replies else ""), "text"
+
+    async def _push(self, actor: str | None, chat: str, goal: str, rounds: int) -> None:
+        from . import coding_harness
+        scores: list[int] = []
+        fixes = ""
+        started = time.monotonic()
+        end_note = ""
+        try:
+            for r in range(1, rounds + 1):
+                prompt = goal if r == 1 else (
+                    f"Keep improving toward the goal: {goal}\n\nStrict reviewers scored the last attempt {scores[-1]}/100. "
+                    f"Fix these, most important first, and check your work before you finish:\n{fixes}")
+                await self.ctx.submit(prompt, actor)
+                if not await self._wait_idle(actor, PUSH_ROUND_SECONDS):
+                    end_note = "a round took longer than 15 minutes"
+                    break
+                code, language = self._attempt(actor, chat)
+                if not code.strip():
+                    end_note = "there was nothing to grade (no code on the canvas and no reply)"
+                    break
+                verdict = await coding_harness.critique(goal, code, language, scores, r, rounds)
+                if verdict.get("error"):
+                    end_note = f"the reviewers couldn't run: {verdict['error']}"
+                    break
+                scores.append(int(verdict.get("score", 0)))
+                await self._say(actor, coding_harness.describe_round(r, rounds, verdict))
+                decision = verdict.get("decision") or {}
+                if not decision.get("keep_going"):
+                    end_note = decision.get("reason") or "the reviewers stopped it"
+                    break
+                if time.monotonic() - started > PUSH_MAX_SECONDS:
+                    end_note = "two hours passed"
+                    break
+                fixes = verdict.get("fix_list") or ""
+            else:
+                end_note = end_note or "the round limit"
+        except asyncio.CancelledError:
+            end_note = "you stopped it"
+            raise
+        finally:
+            self.pushes.pop(actor, None)
+            trail = " → ".join(str(s) for s in scores) or "no scores"
+            with contextlib.suppress(Exception):
+                await self._say(actor, f"🏁 Goal push finished ({end_note}). Scores: {trail}.")
 
     async def cmd_clear(self, rest: str, actor: str | None) -> None:
         book, chat = self._chat(actor)
@@ -573,6 +713,8 @@ class Commands:
                 raise ValueError("The conversation changed during compaction. Try again when it is idle.")
             info = book.save_compaction(chat, keep, note, saved)
             save_handoff(actor, chat, summary)
+            from .coding_harness import flush_daily
+            flush_daily(actor, chat, summary)  # OpenClaw-style flush: the handoff also lands in the harness's dated log (when it's on)
             await self.ctx.tell(actor, {"type": "context_compacted", "chat_id": chat, "compaction": info})
             return info
         finally:
@@ -945,7 +1087,7 @@ class Commands:
             if not mine:
                 await self._say(actor, "No loops running. Start one like: /loop 5m check the news")
                 return
-            await self._say(actor, "Loops:\n" + "\n".join(f"{i + 1}. every {describe_interval(l.seconds)} ({l.runs} so far): {l.prompt[:80]}"
+            await self._say(actor, "Loops:\n" + "\n".join(f"{i + 1}. every {describe_interval(l.seconds)} (run {l.runs} of {l.max_runs}): {l.prompt[:80]}"
                                                           for i, l in enumerate(mine)) + "\n/loop stop ends them all, /loop stop 1 ends one.")
             return
         if word == "stop" or word.startswith("stop "):
@@ -958,18 +1100,22 @@ class Commands:
             await self._say(actor, f"Stopped {len(chosen)} loop{'' if len(chosen) == 1 else 's'}.")
             return
         seconds, prompt = parse_interval(rest)
+        runs, prompt = parse_runs(prompt)
         who = "user" if actor else "host"
         if seconds is None or not prompt:
-            raise ValueError("Say how often and what to do, like: /loop 5m check the news")
+            raise ValueError("Say how often and what to do, like: /loop 5m check the news (or /loop 5m x10 check the news for 10 runs)")
         if seconds < MIN_LOOP_SECONDS[who]:
             raise ValueError(f"The shortest loop is every {MIN_LOOP_SECONDS[who]} seconds.")
         if len(mine) >= MAX_LOOPS[who]:
             raise ValueError(f"You can have {MAX_LOOPS[who]} loops at once. /loop stop ends them.")
-        loop = Loop(uuid.uuid4().hex[:8], actor, seconds, prompt[:2000])
+        max_runs = max(1, min(LOOP_MAX_RUNS[who], runs or LOOP_RUNS[who]))
+        loop = Loop(uuid.uuid4().hex[:8], actor, seconds, prompt[:2000], max_runs=max_runs, ends_at=time.time() + LOOP_MAX_SECONDS)
         self.loops[loop.id] = loop
         loop.task = asyncio.create_task(self._run_loop(loop))
         note = " Each run uses your daily tokens. Loops stop if you close the app." if actor else ""
-        await self._say(actor, f"🔁 Every {describe_interval(seconds)}: {loop.prompt[:120]}\nFirst run now.{note} /loop stop ends it.")
+        until = time.strftime("%H:%M tomorrow", time.localtime(loop.ends_at))
+        await self._say(actor, f"🔁 Every {describe_interval(seconds)}, {max_runs} run{'s' if max_runs != 1 else ''} at most (and it ends by {until} whatever): "
+                               f"{loop.prompt[:120]}\nFirst run now.{note} /loop stop ends it.")
 
     def _end(self, loop: Loop) -> None:
         self.loops.pop(loop.id, None)
@@ -977,9 +1123,16 @@ class Commands:
             loop.task.cancel()
 
     async def _run_loop(self, loop: Loop) -> None:
+        """Never forever: it ends after its runs, or a day, whichever comes first."""
         while loop.id in self.loops:
             loop.runs += 1
             await self.ctx.submit(loop.prompt, loop.actor)
+            if loop.runs >= loop.max_runs or time.time() + loop.seconds > loop.ends_at:
+                self._end(loop)
+                reason = f"its {loop.max_runs} runs" if loop.runs >= loop.max_runs else "a day"
+                with contextlib.suppress(Exception):
+                    await self._say(loop.actor, f"🔁 Loop finished after {reason}: {loop.prompt[:80]}")
+                return
             await asyncio.sleep(loop.seconds)
 
     def stop_loops_of(self, actor: str | None) -> None:

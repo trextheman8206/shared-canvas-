@@ -48,3 +48,6 @@ security_backups/
 .claude/
 .vscode/
 .idea/
+
+# The coding harness's per-project state
+.sc-harness/

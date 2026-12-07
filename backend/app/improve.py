@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import ctypes
 import hashlib
 import json
@@ -18,8 +19,10 @@ from typing import Any, Callable
 import httpx
 
 from . import coder_examples, localai, videolearn
-from .code_verify import Verifier, categorize, verify_python, verify_rust
+from .code_verify import Verifier, categorize, compute_visual_diff, verify_python, verify_rust
+from .coder_train_worker import TARGET_SETS, adapter_shape
 from .code_workflow import (
+    POLISH_PROMPT,
     REPAIR_PROMPT,
     apply_repair,
     asset_source_from_reply,
@@ -27,9 +30,21 @@ from .code_workflow import (
     build_prompt,
     numbered,
     source_from_reply,
+    syntax_symbol_hints,
 )
 from .discovery import DEFAULT_QUERIES, discover_and_ingest
 from .gmail import _protect, save_protected
+from .ternary_emotions import format_affect_directive, select_affect_for_task
+from .vision_judge import (
+    build_vision_repair_user_content,
+    encode_screenshot_data_url,
+    find_judge_gguf,
+    find_mmproj,
+    judge_screenshots_with_server,
+    merge_vision_verdict,
+    start_llama_server,
+    stop_llama_server,
+)
 
 CATEGORIES = (
     "html-app",
@@ -66,7 +81,42 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "target_agent": None,
     "claude_account": None,
     "queries": list(DEFAULT_QUERIES),
+    # LoRA shape for new adapters. Changing it folds the active version into a new base first (nothing is lost).
+    "lora_rank": 16,
+    "lora_targets": "attention",
+    # Tested answers in the model's own words before each cycle: how many prompts (0 = off), and tries per prompt.
+    "self_samples": 0,
+    "self_sample_tries": 4,
 }
+
+# Categories the self-sampling step can check on its own (assets and tool edits need inputs it doesn't have).
+SELF_SAMPLE_CATEGORIES = ("html-app", "css-layout", "css-animation", "game", "threejs", "together", "python", "rust")
+
+
+def _norm_ask(text: str) -> str:
+    return re.sub(r"\s+", " ", str(text or "").split("\n\nCurrent source:")[0]).strip().lower()
+
+
+def _user_text(row: dict) -> str:
+    msgs = row.get("messages") or []
+    return str(next((m.get("content") for m in reversed(msgs[:-1]) if m.get("role") == "user"), "") or "")
+
+
+def adapter_stack(rec: dict | None) -> list[str]:
+    """A version's adapters, oldest first (one, or several when the LoRA shape changed along the way). A stack with a
+    missing piece is treated as none, as a single missing adapter always was: training starts fresh."""
+    stack = [p for p in str((rec or {}).get("adapter") or "").split(",") if p]
+    return stack if all(Path(p).exists() for p in stack) else []
+
+
+def near_dup_key(row: dict) -> str:
+    """The same task and the same code apart from spacing, comments and letter case: a copy for training purposes."""
+    msgs = row.get("messages") or []
+    answer = str(msgs[-1].get("content") or "") if msgs else ""
+    code = re.sub(r"/\*.*?\*/|<!--.*?-->|(?<![:\"'])//[^\n]*", "", answer, flags=re.S)
+    code = re.sub(r"\s+", "", code).lower()
+    ask = _norm_ask(_user_text(row))[:600]
+    return hashlib.sha1(f"{ask}\x00{code}".encode("utf-8")).hexdigest()
 
 CATEGORY_DESCRIPTIONS = {
     "html-app": "interactive self-contained HTML CSS JavaScript web app",
@@ -698,50 +748,6 @@ class ImprovementLoop:
                     kept_lines.append(json.dumps(row, ensure_ascii=False))
                 if kept_lines:
                     ver_path.write_text("\n".join(kept_lines) + "\n", encoding="utf-8")
-            for fname, cat_name, check_fn in (
-                (SEED_PYTHON_DATASET, "python", verify_python),
-                (SEED_RUST_DATASET, "rust", verify_rust),
-            ):
-                src = datasets_dir / fname
-                if not src.exists():
-                    continue
-                checked = 0
-                rej_path = self.dir / "rejects" / f"seed-{src.stem}.jsonl"
-                ver_path = self.dir / "verified" / f"seed-{src.stem}.jsonl"
-                for idx, ln in enumerate(src.read_text("utf-8").splitlines()):
-                    if not ln.strip():
-                        continue
-                    if per_file_limit and checked >= per_file_limit:
-                        break
-                    try:
-                        row = json.loads(ln)
-                    except ValueError:
-                        continue
-                    msgs = row.get("messages") or []
-                    if len(msgs) < 2:
-                        continue
-                    h = row_hash(row)
-                    if h in seen_hashes:
-                        continue
-                    checked += 1
-                    answer = str(msgs[-1].get("content") or "")
-                    res = check_fn(answer)
-                    if not res["ok"]:
-                        rejected += 1
-                        with rej_path.open("a", encoding="utf-8") as rf:
-                            rf.write(json.dumps({**row, "reasons": res.get("reasons", []), "errors": res.get("errors", [])}, ensure_ascii=False) + "\n")
-                        continue
-                    seen_hashes.add(h)
-                    new_hashes.append(h)
-                    passed += 1
-                    row_out = {**row, "category": cat_name}
-                    if idx % HOLD_OUT_EVERY == 0:
-                        eval_count += 1
-                        with (self.dir / "eval" / f"{cat_name}.jsonl").open("a", encoding="utf-8") as ef:
-                            ef.write(json.dumps(row_out, ensure_ascii=False) + "\n")
-                    else:
-                        with ver_path.open("a", encoding="utf-8") as vf:
-                            vf.write(json.dumps(row_out, ensure_ascii=False) + "\n")
 
             self._append_hashes("verified_hashes.txt", new_hashes)
         return {"verified": passed, "rejected": rejected}
@@ -879,52 +885,7 @@ class ImprovementLoop:
             if h not in seen:
                 seen.add(h)
                 new_hashes.append(h)
-            for fname, cat_name, check_fn in (
-                (SEED_PYTHON_DATASET, "python", verify_python),
-                (SEED_RUST_DATASET, "rust", verify_rust),
-            ):
-                src = datasets_dir / fname
-                if not src.exists():
-                    continue
-                checked = 0
-                rej_path = self.dir / "rejects" / f"seed-{src.stem}.jsonl"
-                ver_path = self.dir / "verified" / f"seed-{src.stem}.jsonl"
-                for idx, ln in enumerate(src.read_text("utf-8").splitlines()):
-                    if not ln.strip():
-                        continue
-                    if per_file_limit and checked >= per_file_limit:
-                        break
-                    try:
-                        row = json.loads(ln)
-                    except ValueError:
-                        continue
-                    msgs = row.get("messages") or []
-                    if len(msgs) < 2:
-                        continue
-                    h = row_hash(row)
-                    if h in seen_hashes:
-                        continue
-                    checked += 1
-                    answer = str(msgs[-1].get("content") or "")
-                    res = check_fn(answer)
-                    if not res["ok"]:
-                        rejected += 1
-                        with rej_path.open("a", encoding="utf-8") as rf:
-                            rf.write(json.dumps({**row, "reasons": res.get("reasons", []), "errors": res.get("errors", [])}, ensure_ascii=False) + "\n")
-                        continue
-                    seen_hashes.add(h)
-                    new_hashes.append(h)
-                    passed += 1
-                    row_out = {**row, "category": cat_name}
-                    if idx % HOLD_OUT_EVERY == 0:
-                        eval_count += 1
-                        with (self.dir / "eval" / f"{cat_name}.jsonl").open("a", encoding="utf-8") as ef:
-                            ef.write(json.dumps(row_out, ensure_ascii=False) + "\n")
-                    else:
-                        with ver_path.open("a", encoding="utf-8") as vf:
-                            vf.write(json.dumps(row_out, ensure_ascii=False) + "\n")
-
-            self._append_hashes("verified_hashes.txt", new_hashes)
+        self._append_hashes("verified_hashes.txt", new_hashes)
         return len(new_hashes)
 
     async def run_synthetic(self, want_override: int = 0) -> dict:
@@ -989,6 +950,158 @@ class ImprovementLoop:
             self.state["running_phase"] = None
             self._save_json("state.json", self.state)
 
+    # -- Phase: Self-samples (rejection sampling) ---------------------------------------------------
+    def self_sample_pool(self, want: int, seed: int = 0) -> list[dict]:
+        """Prompts to practise on: tasks already in the training data, weakest benchmark categories first. Never a
+        benchmark task, a held-out task, or one practised before."""
+        bench = json.loads(BENCH_FILE.read_text("utf-8"))
+        banned = {_norm_ask(p.get("ask") or "") for p in bench}
+        evals = self._eval_hashes()
+        for p in sorted((self.dir / "eval").glob("*.jsonl")):
+            for ln in p.read_text("utf-8").splitlines():
+                try:
+                    banned.add(_norm_ask(_user_text(json.loads(ln))))
+                except ValueError:
+                    continue
+        done = self._load_hashes("self_sampled_asks.txt")
+        by_cat: dict[str, list[dict]] = {}
+        seen: set[str] = set()
+        for p in sorted((self.dir / "verified").glob("*.jsonl")):
+            if p.name.startswith("self-"):
+                continue
+            for ln in p.read_text("utf-8").splitlines():
+                try:
+                    row = json.loads(ln)
+                except ValueError:
+                    continue
+                msgs = row.get("messages") or []
+                if len(msgs) < 2 or msgs[-1].get("role") != "assistant" or row_hash(row) in evals:
+                    continue
+                cat = row.get("category") or categorize(_user_text(row), str(msgs[-1].get("content") or ""))
+                key = _norm_ask(_user_text(row))
+                ask_id = hashlib.sha1(key.encode("utf-8")).hexdigest()
+                if cat not in SELF_SAMPLE_CATEGORIES or not key or key in banned or key in seen or ask_id in done:
+                    continue
+                seen.add(key)
+                by_cat.setdefault(cat, []).append({"messages": [dict(m) for m in msgs[:-1]], "category": cat,
+                                                   "ask": _user_text(row).split("\n\nCurrent source:")[0], "ask_id": ask_id})
+        totals: dict[str, int] = {}
+        for p in bench:
+            totals[p["category"]] = totals.get(p["category"], 0) + 1
+        versions = self._load_json("versions.json", {})
+        active = versions.get(self._load_json("active.json", {}).get("version") or "") or {}
+        passed = active.get("bench_by_cat") or {}
+        order = sorted(by_cat, key=lambda c: (int(passed.get(c, 0)) / totals[c] if totals.get(c) else 1.0, c))
+        rng = random.Random(seed)
+        for c in order:
+            rng.shuffle(by_cat[c])
+        picked: list[dict] = []
+        while len(picked) < want and any(by_cat[c] for c in order):
+            for c in order:
+                if by_cat[c] and len(picked) < want:
+                    picked.append(by_cat[c].pop())
+        return picked
+
+    def _check_self_samples(self, drafts: list[tuple[dict, list[str]]], model_name: str) -> dict:
+        """Run every draft through the benchmark's own checks; keep the richest passing one per prompt."""
+        known = self._load_hashes("verified_hashes.txt")
+        out_path = self.dir / "verified" / f"self-{self.now_fn().strftime('%Y-%m-%d')}.jsonl"
+        stats: dict[str, dict[str, int]] = {}
+        kept_rows: list[dict] = []
+        tried = passed_n = 0
+        web = any(item["category"] not in ("python", "rust") for item, _ in drafts)
+        with (Verifier() if web else contextlib.nullcontext()) as verifier:
+            for item, sources in drafts:
+                cat = item["category"]
+                s = stats.setdefault(cat, {"prompts": 0, "samples": 0, "passed": 0, "kept": 0})
+                s["prompts"] += 1
+                good: list[str] = []
+                for src in dict.fromkeys(x for x in sources if x.strip()):
+                    if cat == "python":
+                        res = verify_python(src)
+                    elif cat == "rust":
+                        res = verify_rust(src)
+                    else:
+                        res = verifier.verify_html(src, "threejs" if cat == "threejs" else "html",
+                                                   ask=item["ask"], category=cat, strict=True)
+                    if res.get("ok"):
+                        good.append(src)
+                tried += len(sources)
+                passed_n += len(good)
+                s["samples"] += len(sources)
+                s["passed"] += len(good)
+                if not good:
+                    continue
+                best = max(good, key=lambda src: (self.code_richness_score(cat, item["ask"], src), -len(src)))
+                row = {"messages": [*item["messages"], {"role": "assistant", "content": best}], "category": cat,
+                       "source": "self", "model": model_name}
+                if row_hash(row) in known:
+                    continue
+                kept_rows.append(row)
+                s["kept"] += 1
+        if kept_rows:
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            with out_path.open("a", encoding="utf-8") as f:
+                for row in kept_rows:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            self._sync_verified_hashes_from_file(out_path)
+        self._append_hashes("self_sampled_asks.txt", [item["ask_id"] for item, _ in drafts])
+        return {"prompts": len(drafts), "samples": tried, "passed_samples": passed_n, "kept": len(kept_rows),
+                "pass_rate": round(passed_n / tried, 3) if tried else 0.0, "by_cat": stats}
+
+    async def run_self_samples(self, prompts: int, tries: int = 0, gguf: Path | None = None) -> dict:
+        """Rejection sampling: the active SC-Coder writes several answers per practice prompt at a livelier
+        temperature, the same checks as the benchmark run them (rustc, Python, the page checker), and one passing
+        answer per prompt becomes a new verified example in the model's own words. Failures teach nothing and are
+        dropped. Answers are checked after the model is unloaded, so the checks have the memory."""
+        tries = tries or int(self.settings.get("self_sample_tries") or 4)
+        if gguf is None:
+            active_info = self._load_json("active.json", {})
+            gguf = self.trainer.models_dir / str(active_info.get("gguf") or f"SC-Coder-v000-{self.settings.get('quant') or 'Q6_K'}.gguf")
+        if not gguf.exists():
+            return {"skipped": f"{gguf.name} not found"}
+        pool = self.self_sample_pool(prompts, seed=int(self.now_fn().timestamp()) // 86400)
+        if not pool:
+            return {"skipped": "no practice prompts left"}
+        runtime_dir = self.trainer.runtime_dir()
+        exe = (runtime_dir / "llama-server.exe") if runtime_dir else None
+        if not exe or not exe.exists():
+            raise RuntimeError("llama-server.exe not found in runtime_dir")
+        self.state["running_phase"] = "self"
+        self._save_json("state.json", self.state)
+        drafts: list[tuple[dict, list[str]]] = []
+        try:
+            proc = await start_llama_server(exe, gguf, BENCH_PORT, context=8192)
+            try:
+                async with httpx.AsyncClient(timeout=360) as client:
+                    for item in pool:
+                        kind = item["category"] if item["category"] in ("python", "rust") else "html"
+                        sources: list[str] = []
+                        for k in range(tries):
+                            payload = {
+                                "model": "shared-canvas", "messages": item["messages"],
+                                # Qwen's coding settings, a little warmer so the tries differ.
+                                "temperature": 0.8, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "repeat_penalty": 1.0,
+                                "seed": 1000 + k, "max_tokens": 4096, "chat_template_kwargs": {"enable_thinking": False},
+                            }
+                            try:
+                                resp = await client.post(f"http://127.0.0.1:{BENCH_PORT}/v1/chat/completions", json=payload)
+                                resp.raise_for_status()
+                                choice = (resp.json().get("choices") or [{}])[0]
+                                reply = str((choice.get("message") or {}).get("content") or "")
+                                sources.append(source_from_reply(reply, kind, str(choice.get("finish_reason") or "")))
+                            except (ValueError, httpx.HTTPError):
+                                sources.append("")
+                        drafts.append((item, sources))
+            finally:
+                await stop_llama_server(proc)
+            result = await asyncio.to_thread(self._check_self_samples, drafts, gguf.name)
+            self._log("self_samples", model=gguf.name, **{k: v for k, v in result.items() if k != "by_cat"}, by_cat=result["by_cat"])
+            return result
+        finally:
+            self.state["running_phase"] = None
+            self._save_json("state.json", self.state)
+
     # -- Batch builder -----------------------------------------------------------------------------
     @staticmethod
     def code_richness_score(cat: str, ask: str, code: str) -> int:
@@ -1044,14 +1157,36 @@ class ImprovementLoop:
             return 2 if 2500 <= n <= 6000 else (-4 if n > 7500 else 0)
         return 0
 
+    def _eval_near_keys(self) -> set[str]:
+        out: set[str] = set()
+        for p in sorted((self.dir / "eval").glob("*.jsonl")):
+            for ln in p.read_text("utf-8").splitlines():
+                try:
+                    out.add(near_dup_key(json.loads(ln)))
+                except ValueError:
+                    continue
+        return out
+
     def build_batch(self, out_path: Path, max_rows: int, replay: float = 0.2, seed: int = 7) -> dict:
-        """Build a category-balanced batch of newest untrained rows + replay of trained rows."""
+        """Build a category-balanced batch of newest untrained rows + replay of trained rows. Near-copies (same task
+        and code apart from spacing, comments and case) are counted once, and never a near-copy of a held-out row,
+        which would leak the test into training."""
         untrained = self.untrained_verified_rows()
         if not untrained:
             return {"untrained": 0, "replay": 0, "total": 0}
+        held_out = self._eval_near_keys()
+        seen_keys: set[str] = set()
+        dup_hashes: list[str] = []
         by_cat: dict[str, list[dict]] = {}
         for r in untrained:
+            key = near_dup_key(r)
+            if key in held_out or key in seen_keys:
+                dup_hashes.append(r["_hash"])
+                continue
+            seen_keys.add(key)
             by_cat.setdefault(r.get("category") or "html-app", []).append(r)
+        if not by_cat:
+            return {"untrained": 0, "replay": 0, "total": 0, "near_copies": len(dup_hashes)}
         if "tools" in by_cat:
             by_cat["tools"] = by_cat["tools"][:max(20, int(max_rows * 0.12))]
         for cat in ("threejs", "threejs-asset", "game", "together", "python", "rust"):
@@ -1101,7 +1236,7 @@ class ImprovementLoop:
                     except ValueError:
                         continue
                     h = row_hash(row)
-                    if h in trained_hashes and h not in eval_hashes:
+                    if h in trained_hashes and h not in eval_hashes and near_dup_key(row) not in held_out:
                         replay_pool.append(row)
 
         rng = random.Random(seed)
@@ -1119,7 +1254,9 @@ class ImprovementLoop:
         rng.shuffle(clean_rows)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in clean_rows) + "\n", encoding="utf-8")
-        return {"untrained": len(selected), "replay": len(replay_rows), "total": len(clean_rows), "hashes": new_hashes}
+        # Near-copies count as covered once their twin is trained, so they don't wait in the queue for ever.
+        return {"untrained": len(selected), "replay": len(replay_rows), "total": len(clean_rows),
+                "hashes": new_hashes + dup_hashes, "near_copies": len(dup_hashes)}
 
     # -- GPU Cycle ---------------------------------------------------------------------------------
     def _active_cycle_lock(self) -> int | None:
@@ -1186,12 +1323,17 @@ class ImprovementLoop:
     def _eval_files(self) -> list[Path]:
         return [p for p in sorted((self.dir / "eval").glob("*.jsonl")) if p.stat().st_size > 0]
 
-    async def _eval_losses(self, worker: list[str], adapter: Path | None) -> dict[str, float]:
+    def lora_shape(self) -> tuple[int, str]:
+        rank = int(self.settings.get("lora_rank") or 16)
+        targets = str(self.settings.get("lora_targets") or "attention")
+        return rank, targets if targets in TARGET_SETS else "attention"
+
+    async def _eval_losses(self, worker: list[str], adapter: Path | str | None, base: Path | None = None) -> dict[str, float]:
         files = self._eval_files()
         if not files:
             return {}
         found: dict[str, float] = {}
-        cmd = [*worker, "--base", str(self.base_model_dir), "--evaluate", "--eval-all",
+        cmd = [*worker, "--base", str(base or self.base_model_dir), "--evaluate", "--eval-all",
                "--data", ",".join(str(p) for p in files), "--limit", "30",
                *(["--adapter-in", str(adapter)] if adapter else [])]
         await self.trainer._work(
@@ -1200,23 +1342,31 @@ class ImprovementLoop:
         )
         return found
 
-    async def _bench_gguf(self, gguf_path: Path, out_dir: Path, bench_limit: int = 0) -> dict:
+    async def _bench_gguf(
+        self,
+        gguf_path: Path,
+        out_dir: Path,
+        bench_limit: int = 0,
+        resume: bool = False,
+        *,
+        use_affect: bool = True,
+        bench_ids: set[str] | None = None,
+    ) -> dict:
         out_dir.mkdir(parents=True, exist_ok=True)
         prompts = json.loads(BENCH_FILE.read_text("utf-8"))
+        if bench_ids is not None:
+            prompts = [p for p in prompts if p["id"] in bench_ids]
         if bench_limit > 0:
             prompts = prompts[:bench_limit]
         runtime_dir = self.trainer.runtime_dir()
         exe = (runtime_dir / "llama-server.exe") if runtime_dir else None
         if not exe or not exe.exists():
             raise RuntimeError("llama-server.exe not found in runtime_dir")
-        cmd = [str(exe), "--host", "127.0.0.1", "--port", str(BENCH_PORT), "-m", str(gguf_path),
-               "--no-webui", *localai.load_flags({}, 8192)]
-        proc = subprocess.Popen(
-            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=NO_WINDOW,
-        )
+        mmproj = find_mmproj(gguf_path)
+        judge_gguf = find_judge_gguf(self.trainer.models_dir, gguf_path)
         results: list[dict] = []
         generated: list[tuple[dict, str]] = []
-        repaired_candidates: list[tuple[dict, str, dict]] = []
+        repaired_candidates: list[tuple[dict, str, dict, bool]] = []
 
         def _verify_all(items: list[tuple[dict, str]], suffix: str = "") -> list[dict]:
             checked: list[dict] = []
@@ -1235,158 +1385,343 @@ class ImprovementLoop:
                         v = verifier_ctx.verify_asset_js(
                             src, slug=str(item.get("slug") or "asset"),
                             save_to=out_dir / f"{item['id']}{suffix}.png",
+                            ask=str(item.get("ask") or ""),
                         )
                     else:
                         vkind = "threejs" if cat == "threejs" else "html"
-                        v = verifier_ctx.verify_html(src, vkind, save_to=out_dir / f"{item['id']}{suffix}.png")
+                        v = verifier_ctx.verify_html(
+                            src,
+                            vkind,
+                            save_to=out_dir / f"{item['id']}{suffix}.png",
+                            ask=str(item.get("ask") or ""),
+                            category=cat,
+                            strict=True,
+                        )
                     checked.append({"id": item["id"], "category": cat, **v})
             finally:
                 if verifier_ctx is not None:
                     verifier_ctx.__exit__(None, None, None)
             return checked
 
-        try:
-            async with httpx.AsyncClient(timeout=360) as client:
-                deadline = time.monotonic() + 90
-                while time.monotonic() < deadline:
-                    try:
-                        r = await client.get(f"http://127.0.0.1:{BENCH_PORT}/health")
-                        if r.status_code == 200:
-                            break
-                    except Exception:
-                        pass
-                    await asyncio.sleep(0.5)
-                else:
-                    raise RuntimeError("benchmark llama-server failed to start")
+        # Pass 1: Generate initial candidates deterministically on cand_gguf, then free VRAM
+        def _ext_for(cat: str) -> str:
+            return "js" if cat == "threejs-asset" else "py" if cat == "python" else "rs" if cat == "rust" else "html"
 
-                # Pass 1: Generate initial candidates deterministically (seed + non-greedy sampling)
-                for item in prompts:
-                    cat = item["category"]
-                    if cat == "threejs-asset":
-                        sys_prompt = build_asset_prompt(str(item.get("slug") or "asset"), str(item.get("kind") or "prop"), "3d")
-                    elif cat in ("python", "rust"):
-                        sys_prompt = build_prompt(cat, item["ask"])
-                    else:
-                        sys_prompt = build_prompt("html")
-                    payload = {
-                        "model": "shared-canvas",
-                        "messages": [
-                            {"role": "system", "content": sys_prompt},
-                            {"role": "user", "content": f"{item['ask']}\n\nCurrent source:\n"},
-                        ],
-                        "temperature": 0.2,
-                        "top_p": 0.8,
-                        "repeat_penalty": 1.03,
-                        "repeat_last_n": 64,
-                        "seed": 42,
-                        "max_tokens": 4096,
-                        "chat_template_kwargs": {"enable_thinking": False},
-                    }
+        to_generate: list[dict] = []
+        if resume:
+            for item in prompts:
+                saved = out_dir / f"{item['id']}.{_ext_for(item['category'])}"
+                if saved.is_file() and saved.stat().st_size > 0:
+                    generated.append((item, saved.read_text("utf-8")))
+                else:
+                    to_generate.append(item)
+        else:
+            to_generate = list(prompts)
+
+        async def _post_with_retry(client: httpx.AsyncClient, payload: dict, active_proc, srv_kwargs: dict):
+            last_exc: Exception | None = None
+            for attempt in (1, 2):
+                try:
                     resp = await client.post(f"http://127.0.0.1:{BENCH_PORT}/v1/chat/completions", json=payload)
                     resp.raise_for_status()
-                    choice = (resp.json().get("choices") or [{}])[0]
-                    msg = choice.get("message") or {}
-                    reply = str(msg.get("content") or "")
-                    finish = str(choice.get("finish_reason") or "")
-                    try:
+                    return resp.json(), active_proc
+                except httpx.HTTPError as exc:
+                    last_exc = exc
+                    if attempt == 2:
+                        break
+                    await asyncio.sleep(1.5)
+                    if (
+                        active_proc is None
+                        or active_proc.poll() is not None
+                        or isinstance(exc, (httpx.ConnectError, httpx.RemoteProtocolError))
+                    ):
+                        if active_proc is not None:
+                            await stop_llama_server(active_proc)
+                        active_proc = await start_llama_server(exe, gguf_path, BENCH_PORT, **srv_kwargs)
+            assert last_exc is not None
+            raise last_exc
+
+        if to_generate:
+            proc = await start_llama_server(exe, gguf_path, BENCH_PORT, context=32768)
+            try:
+                async with httpx.AsyncClient(timeout=360) as client:
+                    for item in to_generate:
+                        cat = item["category"]
+                        affect = select_affect_for_task(cat, item["ask"], pass_idx=1) if use_affect else None
                         if cat == "threejs-asset":
-                            src = asset_source_from_reply(reply, str(item.get("slug") or "asset"), finish)
+                            sys_prompt = build_asset_prompt(str(item.get("slug") or "asset"), str(item.get("kind") or "prop"), "3d", affect=affect)
                         elif cat in ("python", "rust"):
-                            src = source_from_reply(reply, cat, finish)
+                            sys_prompt = build_prompt(cat, item["ask"], affect=affect)
                         else:
-                            src = source_from_reply(reply, "html", finish)
-                    except ValueError as exc:
-                        (out_dir / f"{item['id']}.raw.txt").write_text(reply, encoding="utf-8")
-                        results.append({
-                            "id": item["id"], "category": cat,
-                            "ok": False, "first_shot_ok": False, "repaired": False,
-                            "reasons": [str(exc)], "errors": [],
-                            "blank": True, "animated": False, "finish_reason": finish,
-                        })
-                        continue
-                    ext = "js" if cat == "threejs-asset" else "py" if cat == "python" else "rs" if cat == "rust" else "html"
-                    (out_dir / f"{item['id']}.{ext}").write_text(src, encoding="utf-8")
-                    generated.append((item, src))
+                            sys_prompt = build_prompt("html", item["ask"], affect=affect)
+                        payload = {
+                            "model": "shared-canvas",
+                            "messages": [
+                                {"role": "system", "content": sys_prompt},
+                                {"role": "user", "content": f"{item['ask']}\n\nCurrent source:\n"},
+                            ],
+                            "temperature": 0.2,
+                            "top_p": 0.8,
+                            "repeat_penalty": 1.03,
+                            "repeat_last_n": 64,
+                            "seed": 42,
+                            "max_tokens": 4096,
+                            "chat_template_kwargs": {"enable_thinking": False},
+                        }
+                        try:
+                            data, proc = await _post_with_retry(client, payload, proc, {"context": 32768})
+                        except httpx.HTTPError as exc:
+                            results.append({
+                                "id": item["id"], "category": cat,
+                                "ok": False, "first_shot_ok": False, "repaired": False,
+                                "reasons": [f"request_error ({type(exc).__name__})"], "errors": [str(exc)],
+                                "blank": True, "animated": False, "finish_reason": "error",
+                            })
+                            continue
+                        choice = (data.get("choices") or [{}])[0]
+                        msg = choice.get("message") or {}
+                        reply = str(msg.get("content") or "")
+                        finish = str(choice.get("finish_reason") or "")
+                        try:
+                            if cat == "threejs-asset":
+                                src = asset_source_from_reply(reply, str(item.get("slug") or "asset"), finish)
+                            elif cat in ("python", "rust"):
+                                src = source_from_reply(reply, cat, finish)
+                            else:
+                                src = source_from_reply(reply, "html", finish)
+                        except ValueError as exc:
+                            (out_dir / f"{item['id']}.raw.txt").write_text(reply, encoding="utf-8")
+                            results.append({
+                                "id": item["id"], "category": cat,
+                                "ok": False, "first_shot_ok": False, "repaired": False,
+                                "reasons": [str(exc)], "errors": [],
+                                "blank": True, "animated": False, "finish_reason": finish,
+                            })
+                            continue
+                        (out_dir / f"{item['id']}.{_ext_for(cat)}").write_text(src, encoding="utf-8")
+                        generated.append((item, src))
+            finally:
+                await stop_llama_server(proc)
 
-                # Pass 1: Verify generated apps in headless Edge
-                pass1_checked = await asyncio.to_thread(_verify_all, generated, "")
+        # Pass 1 Layer 1: Deterministic headless Edge + WebGL verification
+        pass1_checked = await asyncio.to_thread(_verify_all, generated, "")
 
-                # Pass 2: Give failed generated apps 1 round of Shared Canvas's REPAIR_PROMPT
-                for (item, src), v1 in zip(generated, pass1_checked):
-                    if v1["ok"]:
-                        results.append({**v1, "first_shot_ok": True, "repaired": False})
-                        continue
-                    src_lines = src.splitlines()
-                    hints: list[str] = []
-                    seen_idents: set[str] = set()
-                    for err in v1["errors"][:12]:
-                        dm = re.search(r"Identifier ['\"]([$A-Za-z_][$\w]*)['\"] has already been declared", err)
-                        if dm and dm.group(1) not in seen_idents:
-                            ident = dm.group(1)
-                            seen_idents.add(ident)
-                            decl_lines = [
-                                i for i, ln in enumerate(src_lines, 1)
-                                if re.search(rf"\b(?:const|let|var|class|function)\s+{re.escape(ident)}\b", ln)
-                            ]
-                            if decl_lines:
-                                hints.append(
-                                    f"Hint: '{ident}' is declared on lines {', '.join(map(str, decl_lines))}. "
-                                    "Rename or remove the duplicate declaration."
-                                )
-                    if item["category"] == "threejs" and any("THREE" in e for e in v1["errors"]) and "three.min.js" not in src:
-                        hints.append(
-                            'Hint: load three.js with <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script> '
-                            "before the inline <script>."
-                        )
-                    err_block = "\n".join(v1["errors"][:12]) or "(no console/pageerror output)"
-                    hint_block = ("\n" + "\n".join(hints)) if hints else ""
-                    user_msg = (
-                        f"Fix the errors reported when running this HTML file.\n"
-                        f"Reasons: {', '.join(v1['reasons'])}\n"
-                        f"Errors:\n{err_block}{hint_block}\n\n"
-                        f"Current source:\n{numbered(src_lines, width=4000)}"
-                    )
-                    repair_payload = {
-                        "model": "shared-canvas",
-                        "messages": [
-                            {"role": "system", "content": REPAIR_PROMPT},
-                            {"role": "user", "content": user_msg},
-                        ],
-                        "temperature": 0.2,
-                        "top_p": 0.8,
-                        "repeat_penalty": 1.03,
-                        "repeat_last_n": 64,
-                        "seed": 42,
-                        "max_tokens": 1200,
-                        "chat_template_kwargs": {"enable_thinking": False},
-                    }
-                    try:
-                        resp = await client.post(f"http://127.0.0.1:{BENCH_PORT}/v1/chat/completions", json=repair_payload)
-                        resp.raise_for_status()
-                        choice = (resp.json().get("choices") or [{}])[0]
-                        repair_reply = str((choice.get("message") or {}).get("content") or "")
-                        fixed_src, _ = apply_repair(src, repair_reply)
-                    except (ValueError, httpx.HTTPError) as exc:
-                        results.append({**v1, "first_shot_ok": False, "repaired": False, "repair_error": str(exc)})
-                        continue
-                    ext = "js" if item["category"] == "threejs-asset" else "py" if item["category"] == "python" else "rs" if item["category"] == "rust" else "html"
-                    (out_dir / f"{item['id']}.repaired.{ext}").write_text(fixed_src, encoding="utf-8")
-                    repaired_candidates.append((item, fixed_src, v1))
-        finally:
-            if proc.poll() is None:
-                proc.terminate()
+        # Pass 1 Layer 2: Vision Judge inspects rendered non-blank, non-crash screenshots
+        if mmproj is not None and generated:
+            vision_entries = [
+                {
+                    "id": item["id"],
+                    "ask": str(item.get("ask") or ""),
+                    "category": item["category"],
+                    "png_path": out_dir / f"{item['id']}.png",
+                    "layer1": v1,
+                }
+                for (item, _src), v1 in zip(generated, pass1_checked)
+                if item["category"] not in ("python", "rust")
+                and not v1.get("blank")
+                and not any(r.startswith("runtime_errors") for r in (v1.get("reasons") or []))
+                and (out_dir / f"{item['id']}.png").is_file()
+            ]
+            if vision_entries:
+                v1_verdicts = await judge_screenshots_with_server(
+                    exe, judge_gguf, mmproj, BENCH_PORT, vision_entries,
+                )
+                pass1_checked = [
+                    merge_vision_verdict(v1, v1_verdicts[item["id"]]) if item["id"] in v1_verdicts else v1
+                    for (item, _src), v1 in zip(generated, pass1_checked)
+                ]
+
+        first_shot_scores: dict[str, float] = {}
+        for metric in ("placement", "texturing", "layout", "playability", "overall"):
+            vals = [
+                float(v1["scores"][metric])
+                for _pair, v1 in zip(generated, pass1_checked)
+                if isinstance(v1.get("scores"), dict) and v1["scores"].get(metric) is not None
+            ]
+            if vals:
+                first_shot_scores[metric] = round(sum(vals) / len(vals), 1)
+
+        failed_pass1 = [
+            (item, src, v1)
+            for (item, src), v1 in zip(generated, pass1_checked)
+            if not v1["ok"]
+        ]
+        for (item, _src), v1 in zip(generated, pass1_checked):
+            if v1["ok"]:
+                results.append({**v1, "first_shot_ok": True, "repaired": False})
+
+        # Pass 2+: Up to MAX_REPAIR_ROUNDS = 2 iterative Vision-Guided Emergency Repair OR Craft Polish Passes
+        pending = list(failed_pass1)
+        prev_suffix = ""
+        for round_idx in (1, 2):
+            if not pending:
+                break
+            r_suffix = ".r1" if round_idx == 1 else ".repaired"
+            repair_has_vision = mmproj is not None
+            if repair_has_vision:
                 try:
-                    await asyncio.to_thread(proc.wait, 10)
-                except Exception:
-                    proc.kill()
+                    proc = await start_llama_server(
+                        exe, gguf_path, BENCH_PORT, context=16384, mmproj=mmproj, image_max_tokens=512,
+                    )
+                except RuntimeError:
+                    repair_has_vision = False
+                    proc = await start_llama_server(exe, gguf_path, BENCH_PORT, context=32768)
+            else:
+                proc = await start_llama_server(exe, gguf_path, BENCH_PORT, context=32768)
 
-        # Pass 2: Verify repaired candidates after llama-server is closed
-        if repaired_candidates:
-            pass2_checked = await asyncio.to_thread(
-                _verify_all, [(item, fixed_src) for item, fixed_src, _ in repaired_candidates], ".repaired"
+            round_candidates: list[tuple[dict, str, dict, bool]] = []
+            try:
+                async with httpx.AsyncClient(timeout=360) as client:
+                    for item, src, v_prev in pending:
+                        src_lines = src.splitlines()
+                        hints = syntax_symbol_hints(src, v_prev["errors"])
+                        if item["category"] == "threejs" and any("THREE" in e for e in v_prev["errors"]) and "three.min.js" not in src:
+                            hints.append(
+                                'Hint: load three.js with <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script> '
+                                "before the inline <script>."
+                            )
+                        err_block = "\n".join(v_prev["errors"][:12]) or "(no console/pageerror output)"
+                        hint_block = ("\n" + "\n".join(hints)) if hints else ""
+                        prev_reasons = [str(r or "") for r in (v_prev.get("reasons") or [])]
+                        is_emergency = any(
+                            r.startswith(("runtime_errors", "blank_render", "missing_game_board", "rust_compile_error", "missing_large_canvas"))
+                            for r in prev_reasons
+                        )
+                        is_polish = not is_emergency
+                        step_affect = select_affect_for_task(
+                            item["category"], item["ask"], pass_idx=round_idx + 1, prev_reasons=prev_reasons,
+                        ) if use_affect else None
+                        sys_edit_prompt = POLISH_PROMPT if is_polish else REPAIR_PROMPT
+                        if step_affect is not None:
+                            sys_edit_prompt = sys_edit_prompt + format_affect_directive(step_affect)
+                        action_intro = (
+                            "Polish Pass: elevate visual/craft quality of this working build."
+                            if is_polish
+                            else "Fix the errors reported when running this source."
+                        )
+                        user_msg = (
+                            f"Task: {item['ask']}\n{action_intro}\n"
+                            f"Reasons: {', '.join(prev_reasons)}\n"
+                            f"Errors:\n{err_block}{hint_block}\n\n"
+                            f"Current source:\n{numbered(src_lines, width=4000)}"
+                        )
+                        png_prev = out_dir / f"{item['id']}{prev_suffix}.png"
+                        shot_url = (
+                            encode_screenshot_data_url(png_prev)
+                            if (repair_has_vision and item["category"] not in ("python", "rust") and png_prev.is_file())
+                            else None
+                        )
+                        stagnated = any("repair_no_visual_change" in r for r in prev_reasons)
+                        user_content = build_vision_repair_user_content(
+                            user_msg, shot_url, v_prev.get("vision"), stagnated=stagnated, polish_mode=is_polish,
+                        )
+                        repair_payload = {
+                            "model": "shared-canvas",
+                            "messages": [
+                                {"role": "system", "content": sys_edit_prompt},
+                                {"role": "user", "content": user_content},
+                            ],
+                            "temperature": 0.25 if stagnated else 0.2,
+                            "top_p": 0.8,
+                            "repeat_penalty": 1.03,
+                            "repeat_last_n": 64,
+                            "seed": 42 + round_idx,
+                            "max_tokens": 1200,
+                            "chat_template_kwargs": {"enable_thinking": False},
+                        }
+                        try:
+                            srv_kw = {"context": 16384, "mmproj": mmproj, "image_max_tokens": 512} if repair_has_vision else {"context": 32768}
+                            data, proc = await _post_with_retry(client, repair_payload, proc, srv_kw)
+                            choice = (data.get("choices") or [{}])[0]
+                            repair_reply = str((choice.get("message") or {}).get("content") or "")
+                            fixed_src, _ = apply_repair(src, repair_reply)
+                        except (ValueError, httpx.HTTPError) as exc:
+                            results.append({
+                                **v_prev, "first_shot_ok": False, "repaired": (round_idx > 1),
+                                "repair_rounds": round_idx - 1, "repair_error": str(exc),
+                            })
+                            continue
+                        ext = "js" if item["category"] == "threejs-asset" else "py" if item["category"] == "python" else "rs" if item["category"] == "rust" else "html"
+                        (out_dir / f"{item['id']}{r_suffix}.{ext}").write_text(fixed_src, encoding="utf-8")
+                        round_candidates.append((item, fixed_src, v_prev, bool(shot_url)))
+            finally:
+                await stop_llama_server(proc)
+
+            if not round_candidates:
+                break
+
+            checked_round = await asyncio.to_thread(
+                _verify_all, [(item, fixed_src) for item, fixed_src, _, _ in round_candidates], r_suffix,
             )
-            for (_item, _fixed_src, v1), v2 in zip(repaired_candidates, pass2_checked):
-                results.append({**v2, "first_shot_ok": False, "repaired": True, "first_shot_reasons": v1["reasons"]})
+
+            # Check pixel stagnation vs previous pass for rendered non-crash web items
+            diffs_by_id: dict[str, float] = {}
+            for (item, _fixed_src, v_prev, _used), vr in zip(round_candidates, checked_round):
+                if item["category"] in ("python", "rust"):
+                    continue
+                p_old = out_dir / f"{item['id']}{prev_suffix}.png"
+                p_new = out_dir / f"{item['id']}{r_suffix}.png"
+                d = compute_visual_diff(p_old, p_new)
+                if d >= 0.0:
+                    diffs_by_id[item["id"]] = d
+                    prev_had_runtime = any(r.startswith("runtime_errors") for r in (v_prev.get("reasons") or []))
+                    if (not prev_had_runtime) and (not vr.get("blank")) and d < 1.2:
+                        vr["ok"] = False
+                        if "repair_no_visual_change" not in vr["reasons"]:
+                            vr["reasons"].append(f"repair_no_visual_change (diff={d:.2f})")
+                        vr["errors"].append(
+                            f"The repair produced an almost identical screenshot (pixel diff={d:.2f}); apply a visible structural/material/camera fix."
+                        )
+
+            if mmproj is not None:
+                v_entries = [
+                    {
+                        "id": item["id"],
+                        "ask": str(item.get("ask") or ""),
+                        "category": item["category"],
+                        "png_path": out_dir / f"{item['id']}{r_suffix}.png",
+                        "layer1": vr,
+                        "prev_diff": diffs_by_id.get(item["id"]),
+                    }
+                    for (item, _fixed_src, _vp, _used), vr in zip(round_candidates, checked_round)
+                    if item["category"] not in ("python", "rust")
+                    and not vr.get("blank")
+                    and not any(r.startswith("runtime_errors") for r in (vr.get("reasons") or []))
+                    and (out_dir / f"{item['id']}{r_suffix}.png").is_file()
+                ]
+                if v_entries:
+                    vj_map = await judge_screenshots_with_server(
+                        exe, judge_gguf, mmproj, BENCH_PORT, v_entries,
+                    )
+                    checked_round = [
+                        merge_vision_verdict(vr, vj_map[item["id"]]) if item["id"] in vj_map else vr
+                        for (item, _fixed_src, _vp, _used), vr in zip(round_candidates, checked_round)
+                    ]
+
+            next_pending: list[tuple[dict, str, dict]] = []
+            for (item, fixed_src, v_prev, used_vision), vr in zip(round_candidates, checked_round):
+                ext = "js" if item["category"] == "threejs-asset" else "py" if item["category"] == "python" else "rs" if item["category"] == "rust" else "html"
+                if vr["ok"] or round_idx == 2:
+                    if round_idx == 1:
+                        # Mirror Round 1 winner to .repaired.* so First Pass vs Final Pass PNG pairs stay uniform
+                        shutil.copyfile(out_dir / f"{item['id']}.r1.{ext}", out_dir / f"{item['id']}.repaired.{ext}")
+                        png_r1 = out_dir / f"{item['id']}.r1.png"
+                        if png_r1.is_file():
+                            shutil.copyfile(png_r1, out_dir / f"{item['id']}.repaired.png")
+                    results.append({
+                        **vr,
+                        "first_shot_ok": False,
+                        "repaired": True,
+                        "repair_rounds": round_idx,
+                        "vision_repair_used": used_vision,
+                        "first_shot_reasons": v_prev.get("first_shot_reasons") or v_prev["reasons"],
+                    })
+                else:
+                    vr_next = {**vr, "first_shot_reasons": v_prev.get("first_shot_reasons") or v_prev["reasons"]}
+                    next_pending.append((item, fixed_src, vr_next))
+
+            pending = next_pending
+            prev_suffix = r_suffix
 
         by_cat: dict[str, int] = {c: 0 for c in CATEGORIES}
         passed = 0
@@ -1403,10 +1738,23 @@ class ImprovementLoop:
 
         crashes = sum(1 for r in results if _is_bench_crash(r))
         bench_score = passed - crashes
+        score_avgs: dict[str, float] = {}
+        for metric in ("placement", "texturing", "layout", "playability", "overall"):
+            vals = [
+                float(r["scores"][metric])
+                for r in results
+                if isinstance(r.get("scores"), dict) and r["scores"].get(metric) is not None
+            ]
+            if vals:
+                score_avgs[metric] = round(sum(vals) / len(vals), 1)
         summary = {
             "bench_pass": passed,
             "bench_crashes": crashes,
             "bench_score": bench_score,
+            "bench_scores": score_avgs,
+            "first_shot_scores": first_shot_scores,
+            "vision_judge_enabled": bool(mmproj),
+            "use_affect": use_affect,
             "bench_first_shot_pass": first_shot_pass,
             "bench_repaired_pass": repaired_pass,
             "bench_total": len(prompts),
@@ -1492,12 +1840,29 @@ class ImprovementLoop:
 
             # Recompute active eval losses if eval set changed
             if active_rec.get("eval_sha1") != eval_sha1 and bench_limit == 0:
-                act_adapter = Path(active_rec["adapter"]) if active_rec.get("adapter") else None
-                active_rec["eval_losses"] = await self._eval_losses(worker, act_adapter)
+                act_stack = adapter_stack(active_rec)
+                active_rec["eval_losses"] = await self._eval_losses(worker, ",".join(act_stack) if act_stack else None)
                 active_rec["eval_sha1"] = eval_sha1
                 if active_id in versions:
                     versions[active_id] = active_rec
                     self._save_json("versions.json", versions)
+
+            # 1b. Tested answers in the model's own words (rejection sampling), when switched on
+            if int(self.settings.get("self_samples") or 0) > 0 and not smoke:
+                active_gguf = self.trainer.models_dir / str(active_info.get("gguf") or v000_gguf.name)
+                if active_gguf.exists():
+                    await self.trainer._set(note="Writing practice answers and testing them")
+                    await self.run_self_samples(int(self.settings["self_samples"]), gguf=active_gguf)
+
+            # 1c. The adapter stack. Same LoRA shape: keep training the active version's top adapter. A new shape:
+            # freeze the active stack and start a fresh adapter on top of it. Adapters add up, so nothing learned is
+            # lost and no extra copy of the model is written (a merged copy needs ~9 GB the laptop doesn't have).
+            rank, targets = self.lora_shape()
+            stack = adapter_stack(active_rec)
+            stacked = bool(stack) and adapter_shape(stack[-1]) != (rank, targets)
+            new_stack = [*(stack if stacked else stack[:-1]), str(cand_adapter)]
+            train_base = self.base_model_dir
+            shape_flags = ["--rank", str(rank), "--targets", targets]
 
             # 2. Batch budget & build
             max_batch = int(self.settings.get("max_batch") or 1500)
@@ -1513,8 +1878,8 @@ class ImprovementLoop:
                         shutil.rmtree(probe_out, ignore_errors=True)
                         t0 = time.time()
                         await self.trainer._work([
-                            *worker, "--base", str(self.base_model_dir), "--data", str(probe_batch),
-                            "--adapter-out", str(probe_out), "--check", "20",
+                            *worker, "--base", str(train_base), "--data", str(probe_batch),
+                            "--adapter-out", str(probe_out), "--check", "20", *shape_flags,
                         ])
                         spe = max(0.2, (time.time() - t0) / min(20, probe_info["total"]))
                         shutil.rmtree(probe_out, ignore_errors=True)
@@ -1535,9 +1900,9 @@ class ImprovementLoop:
             # 3. QLoRA Train
             shutil.rmtree(cand_adapter, ignore_errors=True)
             train_cmd = [
-                *worker, "--base", str(self.base_model_dir), "--data", str(batch_path),
+                *worker, "--base", str(train_base), "--data", str(batch_path),
                 "--adapter-out", str(cand_adapter), "--rate", str(self.settings.get("rate") or 3e-5), "--weight-decay", "0.01", "--accumulate", "8", "--max-length", "2048",
-                *(["--adapter-in", str(active_rec["adapter"])] if active_rec.get("adapter") and Path(active_rec["adapter"]).exists() else []),
+                *(["--adapter-in", ",".join(stack)] if stack else []), *shape_flags,
                 *(["--limit", str(limit)] if limit > 0 else []),
             ]
             spe_seen: list[float] = []
@@ -1550,7 +1915,8 @@ class ImprovementLoop:
                 self._save_json("state.json", self.state)
 
             # 4. Held-out eval
-            new_losses = await self._eval_losses(worker, cand_adapter)
+            new_losses = await self._eval_losses(worker, ",".join(new_stack), train_base)
+            lineage = {"adapter": ",".join(new_stack), "lora": {"rank": rank, "targets": targets}}
 
             # 5. Early loss gate (skipped in smoke mode so merge + convert + bench always run)
             if not smoke:
@@ -1559,7 +1925,7 @@ class ImprovementLoop:
                     if al is not None and nl > al * 1.03:
                         reason = f"eval loss regression on {name} ({nl:.4f} > {al * 1.03:.4f})"
                         versions[vname] = {
-                            "version": vname, "adapter": str(cand_adapter), "eval_sha1": eval_sha1,
+                            "version": vname, "eval_sha1": eval_sha1, **lineage,
                             "eval_losses": new_losses, "status": "rejected", "reason": reason, "created_at": time.time(),
                         }
                         self._save_json("versions.json", versions)
@@ -1574,8 +1940,8 @@ class ImprovementLoop:
             shutil.rmtree(merged_dir, ignore_errors=True)
             try:
                 await self.trainer._work([
-                    *worker, "--base", str(self.base_model_dir), "--merge",
-                    "--adapter-in", str(cand_adapter), "--out", str(merged_dir),
+                    *worker, "--base", str(train_base), "--merge",
+                    "--adapter-in", ",".join(new_stack), "--out", str(merged_dir),
                 ])
                 await self.trainer._convert(merged_dir, f"SC-Coder-{vname}", quant)
             finally:
@@ -1610,7 +1976,7 @@ class ImprovementLoop:
             ver_rec = {
                 "version": vname,
                 "gguf": cand_gguf.name if accepted else None,
-                "adapter": str(cand_adapter),
+                **lineage,
                 "eval_sha1": eval_sha1,
                 "eval_losses": new_losses,
                 "bench_pass": bench_res["bench_pass"],
@@ -1726,9 +2092,12 @@ class ImprovementLoop:
             if p.name not in keep_ggufs:
                 p.unlink(missing_ok=True)
         adapters_dir = self.dir / "adapters"
+        # every adapter a kept version stands on stays, not only its own
+        keep_dirs = keep_ids | {Path(p).name for v in keep_ids if v in versions
+                                for p in str(versions[v].get("adapter") or "").split(",") if p}
         if adapters_dir.exists():
             for p in adapters_dir.iterdir():
-                if p.is_dir() and p.name not in keep_ids and p.name != "_probe":
+                if p.is_dir() and p.name not in keep_dirs and p.name != "_probe":
                     shutil.rmtree(p, ignore_errors=True)
 
     async def _watch_deploy(self, model_id: str) -> None:
@@ -1853,9 +2222,23 @@ class ImprovementLoop:
     def update_settings(self, patch: dict) -> dict:
         allowed = {"enabled", "window", "idle_minutes", "min_new_rows", "max_batch", "replay",
                    "rate", "daily_synthetic", "quant", "discovery_hours", "target_agent", "claude_account", "queries"}
+        checked = {  # new options, checked so a typo can't break a night's training
+            "lora_rank": lambda v: int(v) if 4 <= int(v) <= 128 else None,
+            "lora_targets": lambda v: v if v in TARGET_SETS else None,
+            "self_samples": lambda v: int(v) if 0 <= int(v) <= 500 else None,
+            "self_sample_tries": lambda v: int(v) if 1 <= int(v) <= 16 else None,
+        }
         for k, v in patch.items():
             if k in allowed:
                 self.settings[k] = v
+            elif k in checked:
+                try:
+                    good = checked[k](v)
+                except (TypeError, ValueError):
+                    good = None
+                if good is None:
+                    raise ValueError(f"{k}: {v!r} isn't allowed")
+                self.settings[k] = good
         self._save_json("settings.json", self.settings)
         return self.settings
 
@@ -1882,6 +2265,11 @@ class ImprovementLoop:
                 coro = self.run_synthetic(want_override=limit)
             self._cpu_task = asyncio.create_task(self._guard(phase, coro))
             return {"started": phase}
+        if phase == "self":
+            if (self._gpu_task and not self._gpu_task.done()) or (self.trainer.task and not self.trainer.task.done()):
+                raise ValueError("The graphics card is busy with another training job")
+            self._gpu_task = asyncio.create_task(self._guard("self", self.run_self_samples(limit or 10)))
+            return {"started": "self"}
         if phase == "cycle":
             if self._gpu_task and not self._gpu_task.done():
                 raise ValueError("A GPU cycle is already running")

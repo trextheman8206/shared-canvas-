@@ -71,7 +71,7 @@ def test_user_files_are_private_and_never_run_in_the_browser(stack):
     assert alice.get(url).status_code == 404
 
 
-def test_mcp_servers_are_per_user_and_host_controls_who_can_add(stack):
+def test_guests_cannot_install_programs_on_the_host(stack):
     control, base, _ = stack
     from app.main import settings
     host = host_client(base)
@@ -82,13 +82,12 @@ def test_mcp_servers_are_per_user_and_host_controls_who_can_add(stack):
     settings.update({"users_can_add_mcp": False})
     assert alice.post("/api/me/mcp", json=body).status_code == 403
     settings.update({"users_can_add_mcp": True})
-    added = alice.post("/api/me/mcp", json=body)
-    assert added.status_code == 200, added.text
-    assert any(i["ref"] == "fakeA" and i["mine"] for i in added.json()["items"])
-    assert not [i for i in bob.get("/api/me/collective").json()["items"] if i["ref"] == "fakeA"]
-    assert [i for i in host.get("/api/me/collective").json()["items"] if i["ref"] == "fakeA" and i.get("owner")]
-    assert alice.delete("/api/me/mcp/fakeA").status_code == 200
-    settings.data.pop("users_can_add_mcp", None)
+    try:
+        assert alice.post("/api/me/mcp", json=body).status_code == 403
+        assert not [i for i in bob.get("/api/me/collective").json()["items"] if i["ref"] == "fakeA"]
+        assert not [i for i in host.get("/api/me/collective").json()["items"] if i["ref"] == "fakeA"]
+    finally:
+        settings.data.pop("users_can_add_mcp", None)
 
 
 def test_guest_mcp_never_gets_the_hosts_secrets(monkeypatch):
@@ -264,3 +263,24 @@ def test_phone_page_has_what_the_hub_script_needs(stack):
     missing = [name for name in set(re.findall(r'\$\("([\w-]+)"\)', script)) if f'id="{name}"' not in html]
     assert not missing, missing
     time.sleep(0)
+
+
+def test_regular_phone_user_cannot_operate_windows_apps(stack):
+    control, base, ws_base = stack
+    guest, _ = user_client(control, base, "guestsafe")
+    assert guest.post("/api/stop", json={}).status_code == 403
+    assert guest.post("/api/ws-ticket", json={"role": "mobile", "device_id": "guest-fixture"}).status_code == 403
+    assert guest.get("/api/me/tools/sample-blender/html").status_code == 404
+    assert guest.get("/api/me/tools/sample-code/html").status_code == 200
+
+    async def chat():
+        ws = await open_ws(guest, ws_base, "canvas", "/ws/canvas")
+        try:
+            await ws.recv()
+            await ws.send(json.dumps({"type":"chat","text":"Use computer use to open YouTube on the laptop."}))
+            reply = await asyncio.wait_for(next_where(ws, lambda m: m.get("type") == "chat" and m.get("role") == "assistant"), 10)
+            assert "can't use the host's screen, apps or files" in reply["text"]
+        finally:
+            await ws.close()
+    asyncio.run(chat())
+

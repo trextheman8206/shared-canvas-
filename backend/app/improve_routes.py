@@ -14,7 +14,7 @@ PAGE = Path(__file__).with_name("improve_page.html")
 
 
 class RunBody(BaseModel):
-    phase: Literal["seed", "discover", "youtube", "synthetic", "cycle"]
+    phase: Literal["seed", "discover", "youtube", "synthetic", "cycle", "self"]
     force: bool = False
     limit: int = Field(default=0, ge=0, le=100000)
     deploy: bool = True
@@ -60,7 +60,10 @@ def build_router(get_loop) -> APIRouter:
     @api.post("/settings")
     async def update_settings(body: dict):
         loop = get_loop()
-        loop.update_settings(body)
+        try:
+            loop.update_settings(body)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc))
         return _ok(loop.status())
 
     @api.post("/youtube/{idx}")

@@ -40,7 +40,8 @@ BUTTON_KEYS = {"left": 1, "right": 2, "middle": 4}
 HOLD_IDLE_SECONDS = 30
 HOLD_RELEASE_SECONDS = 0.04
 GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW, WS_EX_NOACTIVATE = -20, 0x80, 0x40000, 0x8000000
-SWP_NOZORDER, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNA, SW_RESTORE = 0x4, 0x10, 0x1, 0, 8, 9
+SWP_NOZORDER, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE = 0x4, 0x10, 0x1, 0, 4
+SM_XVIRTUALSCREEN = 76
 LARGE_AREA = 1_000_000  # a main window, sized to fit; a smaller one, like a dialog or a game, keeps its size
 MIN_SHOWN_AREA = 60_000
 # Keys that aren't typed characters, by the name a browser gives them.
@@ -82,14 +83,14 @@ class _Bitmap(ctypes.Structure):
                 ("image", wt.DWORD), ("x", wt.LONG), ("y", wt.LONG), ("used", wt.DWORD), ("important", wt.DWORD)]
 
 
-def windows_of(pids: set[int]) -> list[int]:
+def windows_of(pids: set[int], *, include_unshown: bool = False) -> list[int]:
     found: list[tuple[int, int]] = []
 
     @ctypes.WINFUNCTYPE(ctypes.c_bool, wt.HWND, wt.LPARAM)
     def each(hwnd, _):
         pid = wt.DWORD()
         user.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if pid.value in pids and user.IsWindowVisible(hwnd) and not user.GetAncestor(hwnd, 3) != hwnd:
+        if pid.value in pids and (include_unshown or user.IsWindowVisible(hwnd)) and user.GetAncestor(hwnd, 3) == hwnd:
             box = wt.RECT()
             user.GetWindowRect(hwnd, ctypes.byref(box))
             area = (box.right - box.left) * (box.bottom - box.top)
@@ -118,6 +119,11 @@ def family_of(names: set[str], pid: int | None = None) -> set[int]:
         if (process.info["name"] or "").lower() in names:
             pids.add(process.pid)
     return pids
+
+
+def _parking_x() -> int:
+    """Place the preview to the left of every monitor, not just the primary display."""
+    return min(OFF_SCREEN_X, user.GetSystemMetrics(SM_XVIRTUALSCREEN) - FRAME_WIDTH - 256) if WINDOWS else OFF_SCREEN_X
 
 
 def _point_param(x: int, y: int) -> int:
@@ -161,11 +167,17 @@ class HiddenApp:
     def all_windows(self) -> list[int]:
         return windows_of(self.family())
 
+    def _candidate_windows(self) -> list[int]:
+        return self.all_windows()
+
+    def _launch_options(self) -> tuple[list[str], dict]:
+        return self.command, {}
+
     @staticmethod
     def _is_off_screen(hwnd: int) -> bool:
         box = wt.RECT()
         user.GetWindowRect(hwnd, ctypes.byref(box))
-        return box.left <= OFF_SCREEN_X / 2
+        return box.right <= min(0, user.GetSystemMetrics(SM_XVIRTUALSCREEN)) - 24
 
     def recover(self) -> bool:
         """After a restart of Shared Canvas: a hidden window it left behind is still its own."""
@@ -185,8 +197,9 @@ class HiddenApp:
         if self.recover():
             return
         flags = standalone_editor_flags() if self.keep_open_after_canvas else 0
-        self.process = subprocess.Popen(self.command, cwd=str(Path(self.command[0]).parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                        env={**os.environ, **self.env} if self.env else None, creationflags=flags)
+        command, options = self._launch_options()
+        self.process = subprocess.Popen(command, cwd=str(Path(command[0]).parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                        env={**os.environ, **self.env} if self.env else None, creationflags=flags, **options)
         self.pid = self.process.pid
 
     def find_window(self, seconds: float = 60) -> bool:
@@ -209,7 +222,7 @@ class HiddenApp:
         """An app opens more windows as it goes: Godot's editor after its project list, a game it runs, a settings page
         in Blender. Each one is hidden as it appears, and what's shown is the newest, back to the one before when it closes."""
         _true_pixels()
-        found = self.all_windows()
+        found = self._candidate_windows()
         newest = None
         for hwnd in found:
             if hwnd not in self.hidden:
@@ -218,6 +231,8 @@ class HiddenApp:
                 self._hide_window(hwnd, self.hidden[hwnd], big)
                 if self._area(hwnd) >= MIN_SHOWN_AREA:
                     newest = hwnd
+            elif not self._is_off_screen(hwnd):
+                self._hide_window(hwnd, self.hidden[hwnd], self._area(hwnd) >= LARGE_AREA)
         if newest:
             self.hwnd, self.style = newest, self.hidden[newest]
             self._activate()
@@ -261,12 +276,14 @@ class HiddenApp:
 
     @staticmethod
     def _hide_window(hwnd: int, style: int, resize: bool = True) -> None:
-        user.ShowWindow(hwnd, SW_RESTORE)
+        # SW_RESTORE would activate this window immediately, before it is moved.
         user.ShowWindow(hwnd, SW_HIDE)
         user.SetWindowLongPtrW(hwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW)
         flags = SWP_NOZORDER | SWP_NOACTIVATE | (0 if resize else SWP_NOSIZE)
-        user.SetWindowPos(hwnd, 0, OFF_SCREEN_X, 80, FRAME_WIDTH, FRAME_HEIGHT, flags)
-        user.ShowWindow(hwnd, SW_SHOWNA)
+        user.SetWindowPos(hwnd, 0, _parking_x(), 80, FRAME_WIDTH, FRAME_HEIGHT, flags)
+        user.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+        # Some editors apply their remembered placement when shown; keep the no-activate style and re-park.
+        user.SetWindowPos(hwnd, 0, _parking_x(), 80, FRAME_WIDTH, FRAME_HEIGHT, flags)
 
     def show_on_screen(self) -> None:
         """Back to being ordinary windows, like when Shared Canvas closes with something unsaved in here."""
@@ -299,7 +316,7 @@ class HiddenApp:
         """The shape of the screen it's being watched on."""
         _true_pixels()
         if self.running():
-            user.SetWindowPos(self.hwnd, 0, OFF_SCREEN_X, 80, width, height, SWP_NOZORDER | SWP_NOACTIVATE)
+            user.SetWindowPos(self.hwnd, 0, _parking_x(), 80, width, height, SWP_NOZORDER | SWP_NOACTIVATE)
             self.cached.clear()
 
     # -- the picture ---------------------------------------------------------------------------
@@ -446,6 +463,21 @@ class BlenderApp(HiddenApp):
     """Blender reads the real mouse for clicks, so messages can't click its menus. It has its own way to take events,
     switched on with --enable-event-simulate, and this uses that through its MCP add-on. It also means it ignores your
     real mouse and keyboard entirely while it's hidden."""
+
+    def _launch_options(self) -> tuple[list[str], dict]:
+        if not WINDOWS:
+            return super()._launch_options()
+        startup = subprocess.STARTUPINFO()
+        startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+        startup.wShowWindow = SW_HIDE
+        # Also provide Blender's initial geometry, before a first window can appear.
+        command = [self.command[0], "--window-geometry", str(_parking_x()), "80",
+                   str(FRAME_WIDTH), str(FRAME_HEIGHT), *self.command[1:]]
+        return command, {"startupinfo": startup}
+
+    def _candidate_windows(self) -> list[int]:
+        # A hidden startup won't be visible to the default enumerator until we position and show it.
+        return windows_of(self.family(), include_unshown=not self.running())
 
     BUTTON_NAMES = {"left": "LEFTMOUSE", "right": "RIGHTMOUSE", "middle": "MIDDLEMOUSE"}
     KEY_NAMES = {"Enter": "RET", "Escape": "ESC", "Tab": "TAB", "Backspace": "BACK_SPACE", "Delete": "DEL", " ": "SPACE", "ArrowLeft": "LEFT_ARROW", "ArrowRight": "RIGHT_ARROW",

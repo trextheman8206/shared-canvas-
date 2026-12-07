@@ -25,10 +25,10 @@ def test_search_term_and_continue_steps():
     assert search_term("put in “Arcane” and play the first episode") == "Arcane"
     assert search_term("go to the search bar") is None
     req = "open Netflix, go to my account, then look up Cyberpunk and play episode 1"
-    assert _continue_steps(['click Button "Jamie" in "Netflix"', 'click Button "Search" in "Netflix"'], req) == [
+    assert _continue_steps(['click Button "Sam" in "Netflix"', 'click Button "Search" in "Netflix"'], req) == [
         {"action": "type", "text": "Cyberpunk"}, {"action": "key", "keys": "enter"}]
     assert _continue_steps(['click Edit "Titles, people, genres" in "Netflix"'], req)[0]["text"] == "Cyberpunk"
-    assert _continue_steps(['click Button "Jamie" in "Netflix"'], req) == []      # not a search box
+    assert _continue_steps(['click Button "Sam" in "Netflix"'], req) == []      # not a search box
     assert _continue_steps(['type "Cyberpunk"'], req) == []                          # already typed it
     print("search term + continue steps: ok")
 

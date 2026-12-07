@@ -1,4 +1,4 @@
-"""Hold Ctrl+V to talk to the AI, Ctrl+C to type with your voice, and Ctrl+N for notes. A quick tap still pastes, copies and opens.
+"""Hold Ctrl+C to type with your voice. Hold Ctrl+N (or your notes shortcut) for notes. Quick taps still do the normal copy or new.
 Or tap Ctrl+C twice to talk without holding anything, and press it once more when you're done.
 
 The keys and the voice box live in a small program of their own (voice_helper.py). This side records, works out what
@@ -181,8 +181,8 @@ class VoiceKeys:
         chosen = self.setting("shortcuts")
         chosen = shortcuts.clean(chosen) if isinstance(chosen, dict) else dict(shortcuts.DEFAULTS)
         items = []
-        for kind in ("talk", "type", "notes"):
-            mods, vk = shortcuts.parse(chosen[kind])
+        for kind, binding in (("notes", chosen["notes"]), ("type", "ctrl+c")):
+            mods, vk = shortcuts.parse(binding)
             items.append({"kind": kind, "vk": vk, "mods": mods})
         self._send(do="keys", items=items)
 
@@ -190,7 +190,7 @@ class VoiceKeys:
         self._send(do="pause_keys", on=on)
 
     def apply_style(self) -> None:
-        self._send(do="style", color=str(self.setting("voice_color") or BLUE), pill=self.setting("voice_pill") is not False, position=self.setting("voice_box_at") or None)
+        self._send(do="style", color=str(self.setting("voice_color") or BLUE), pill=False, position=self.setting("voice_box_at") or None)
         self._send_buttons()
 
     def _send_buttons(self) -> None:

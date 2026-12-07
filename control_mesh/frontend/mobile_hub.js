@@ -382,9 +382,16 @@
   }
 
   // -- scanning a code --------------------------------------------------------------------------
-  let scanStream = null, scanTimer = null;
+  let scanStream = null, scanTimer = null, scanEpoch = 0;
   function scanNote(text) { $("scan-note").hidden = !text; $("scan-note").textContent = text || ""; }
-  function stopScan() { clearInterval(scanTimer); scanStream && scanStream.getTracks().forEach((t) => t.stop()); scanStream = null; $("scan-live").hidden = true; }
+  function stopScan() {
+    ++scanEpoch;
+    clearInterval(scanTimer);
+    scanStream?.getTracks().forEach(track => track.stop());
+    scanStream = null;
+    $("scan-video").srcObject = null;
+    $("scan-live").hidden = true;
+  }
   function readCode(source, width, height) {
     const canvas = Object.assign(document.createElement("canvas"), { width, height }), g = canvas.getContext("2d", { willReadFrequently: true });
     g.drawImage(source, 0, 0, width, height);
@@ -392,32 +399,95 @@
     return found ? found.data : "";
   }
   function useCode(text) {
-    // Only our own kinds of link: a code from anywhere else could send you to someone's fake sign-in page.
+    if (typeof text !== "string" || text.length > 4096) return scanNote("That isn't one of Shared Canvas's codes.");
     let url; try { url = new URL(text); } catch { return scanNote("That isn't one of Shared Canvas's codes."); }
-    const ours = /^https?:$/.test(url.protocol) && ((url.pathname === "/mobile" && url.searchParams.get("signin")) || url.pathname === "/device/join");
+    const ours = /^https?:$/.test(url.protocol) && !url.username && !url.password &&
+      ((url.pathname === "/mobile" && url.searchParams.get("signin")) || url.pathname === "/device/join");
     if (!ours) return scanNote("That isn't one of Shared Canvas's codes.");
-    if (url.host !== location.host && !confirm(`Connect to ${url.host}?`)) return;
+    if (url.origin !== location.origin && !confirm(`Connect to ${url.origin}?`)) return;
     location.href = url.href;
   }
   window.scanQrImage = (image, width, height) => { const text = readCode(image, width, height); if (text) useCode(text); return text; };
+  $("scan-import").onclick = () => { stopScan(); scanNote(""); $("scan-photo").click(); };
   $("scan-photo").onchange = async (e) => {
     const file = e.target.files[0]; e.target.value = "";
     if (!file) return;
-    const bitmap = await createImageBitmap(file), scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
-    if (!window.scanQrImage(bitmap, Math.round(bitmap.width * scale), Math.round(bitmap.height * scale))) scanNote("Couldn't find a code in that photo. Try again, closer and straight on.");
-  };
-  $("scan-open").onclick = async () => {
-    scanNote("");
-    // Browsers only give a live camera over https. Otherwise the phone's own camera takes a photo of the code.
-    if (!window.isSecureContext || !navigator.mediaDevices) return $("scan-photo").click();
     try {
-      scanStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-      const video = $("scan-video"); video.srcObject = scanStream; await video.play();
-      $("scan-live").hidden = false;
+      const bitmap = await createImageBitmap(file), scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      try {
+        if (!window.scanQrImage(bitmap, Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)))) scanNote("No QR code found in that image. Try again, closer and straight on.");
+      } finally { bitmap.close(); }
+    } catch { scanNote("Couldn't read that image."); }
+  };
+  let awaitingNativeQr = false, scannerHandoffTimer = null;
+  function stopScannerHandoffNotice() {
+    clearTimeout(scannerHandoffTimer);
+    scannerHandoffTimer = null;
+  }
+  window.addEventListener("pagehide", stopScannerHandoffNotice);
+  window.addEventListener("blur", stopScannerHandoffNotice);
+  const nativeQr = /SharedCanvasNativeQr\/1(?:\s|$)/.test(navigator.userAgent);
+  const androidBrowser = /Android/i.test(navigator.userAgent) && !nativeQr && !window.SharedCanvasPhone;
+  const inBrowserCamera = () => window.isSecureContext && Boolean(navigator.mediaDevices?.getUserMedia);
+  const scanButton = $("scan-open");
+  if (androidBrowser && !inBrowserCamera()) {
+    // This is an explicit Android app handoff, not a download and not browser-camera access.
+    const inChrome = /\bChrome\//i.test(navigator.userAgent);
+    const fallback = encodeURIComponent(location.origin + "/mobile#scan-card");
+    scanButton.href = inChrome
+      ? "intent://scan#Intent;scheme=sharedcanvas;package=dev.sharedcanvas.phone;S.browser_fallback_url=" + fallback + ";end"
+      : "sharedcanvas://scan";
+    scanButton.querySelector("span").textContent = "Open Android scanner";
+    if (location.hash === "#scan-card") scanNote("Open the installed Shared Canvas app and use Scan QR at the top. If it isn't installed or updated yet, use Choose a QR image.");
+  }
+  function takeNativeQr(result) {
+    if (!nativeQr || !result || (!awaitingNativeQr && result.source !== "native-toolbar")) return;
+    if ($("app").hidden) return;
+    awaitingNativeQr = false;
+    delete window.__sharedCanvasNativeQrResult;
+    if (result.value) useCode(result.value);
+    else if (result.error) scanNote(String(result.error).slice(0, 300));
+    else scanNote("");
+  }
+  document.addEventListener("sharedcanvas-native-qr-scan", event => takeNativeQr(event.detail));
+  document.addEventListener("screen-change", () => takeNativeQr(window.__sharedCanvasNativeQrResult));
+  takeNativeQr(window.__sharedCanvasNativeQrResult);
+  scanButton.onclick = async (event) => {
+    stopScan(); scanNote("");
+    if (nativeQr) { awaitingNativeQr = true; return; }
+    if (androidBrowser && !inBrowserCamera()) {
+      stopScannerHandoffNotice();
+      scannerHandoffTimer = setTimeout(() => {
+        scannerHandoffTimer = null;
+        if (!document.hidden && document.hasFocus()) {
+          scanNote("Android didn’t open the scanner. Open Shared Canvas from Android’s app list and tap Scan QR at the top. If that button is missing, check the installed version in Android Settings → Apps → Shared Canvas.");
+        }
+      }, 1800);
+      return;
+    }
+    event.preventDefault();
+    if (!inBrowserCamera()) {
+      scanNote("This browser page can't open the camera. Open the installed Android app, or use Choose a QR image.");
+      return;
+    }
+    const epoch = scanEpoch;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+      if (scanEpoch !== epoch || document.hidden) { stream.getTracks().forEach(track => track.stop()); return; }
+      scanStream = stream;
+      const video = $("scan-video"); video.srcObject = stream;
+      $("scan-live").hidden = false; await video.play();
+      if (scanEpoch !== epoch) return;
       scanTimer = setInterval(() => { if (video.videoWidth) { const text = readCode(video, video.videoWidth, video.videoHeight); if (text) { stopScan(); useCode(text); } } }, 300);
-    } catch { stopScan(); $("scan-photo").click(); }
+    } catch { if (scanEpoch === epoch) { stopScan(); scanNote("Couldn't open the camera. Check camera permission, or choose a QR image."); } }
   };
   $("scan-stop").onclick = stopScan;
+  document.addEventListener("screen-change", event => {
+    if (event.detail?.name !== "home") { stopScan(); awaitingNativeQr = false; }
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) { stopScan(); stopScannerHandoffNotice(); }
+  });
 
   // -- the codes to scan -------------------------------------------------------------------------
   async function loadPhoneLinks() {
@@ -529,6 +599,42 @@
     } catch (error) { fail(error); }
     finally { hub.exporting = false; }
   }
+  let codeExportBusy = false;
+  async function exportCodeFromPhone(frameWindow, data) {
+    const report = (args) => frameWindow.postMessage({ __cw: 1, type: "action", name: "code_export_status", args }, "*");
+    if (!data || !["zip", "exe", "apk"].includes(data.target)) return;
+    if (codeExportBusy) return report({ error: "An export is already running." });
+    codeExportBusy = true;
+    try {
+      const response = await fetch("/api/canvas/code/export", {
+        method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(data),
+      });
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(typeof problem?.detail === "string" ? problem.detail : "Couldn't build the file.");
+      }
+      const disposition = response.headers.get("Content-Disposition") || "";
+      if (!disposition.startsWith("attachment;")) throw new Error("Sign in to Shared Canvas and try again.");
+      const name = disposition.match(/filename="([A-Za-z0-9 _.-]+)"/)?.[1] || ("Shared Canvas App." + data.target);
+      const blob = await response.blob();
+      if (frame()?.contentWindow !== frameWindow) return;
+      if (/SharedCanvasAndroid\//.test(navigator.userAgent)) {
+        // Android WebView cannot download Blob URLs. Save in the signed-in user's Files, then download over HTTP.
+        const file = await upload(new File([blob], name, { type: blob.type }));
+        const link = Object.assign(el("a"), { href: file.url, download: file.name });
+        document.body.append(link); link.click(); link.remove();
+        report({ notice: "Saved to Files. Download requested." });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const link = Object.assign(el("a"), { href: url, download: name });
+        document.body.append(link); link.click(); link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        report({ notice: "Download requested." });
+      }
+    } catch (error) { report({ error: error.message || "Export failed." }); }
+    finally { codeExportBusy = false; }
+  }
   function previewNotebookFile(asset) {
     if (!asset || typeof asset.id !== "string" || !/^[a-f0-9]{12}$/.test(asset.id)) return;
     const dialog = el("dialog", "notebook-file-dialog");
@@ -578,7 +684,8 @@
   window.addEventListener("message", (e) => {
     const f = frame(), m = e.data;
     if (!f || e.source !== f.contentWindow || !hub.tool || f.dataset.toolId !== hub.tool.id || !m || m.__cw !== 1 || typeof m !== "object") return;
-    if (m.type === "download") exportFromTool(m.blob, m.name);
+    if (m.type === "event" && f.dataset.toolId === "sample-code" && m.name === "code_export") exportCodeFromPhone(e.source, m.data?.input);
+    else if (m.type === "download") exportFromTool(m.blob, m.name);
     else if (m.type === "ready") window.canvasSend({ type: "tool_ready", tool_id: hub.tool.id, manifest: m.manifest, state: m.state });
     else if (m.type === "patch" && m.patch && typeof m.patch === "object") window.canvasSend({
       type: m.source === "action" ? "action_patch" : "human_patch",
@@ -708,7 +815,7 @@
   // -- talk mode: speak, hear the reply, keep going ---------------------------------------------
   let talking = false, quietRounds = 0;
   window.talkOn = () => talking;
-  const liveMic = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+  const liveMic = () => !window.canvasNativeTalk && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
   function setTalking(on) {
     talking = on; quietRounds = 0;
     $("talk").setAttribute("aria-pressed", String(on));
@@ -724,7 +831,7 @@
   function listenAgain() {
     if (!talking) return;
     if (liveMic()) window.voice();
-    else $("voice-status").textContent = "Tap Voice to answer";  // a phone's recorder must be opened by a tap
+    else if (!window.canvasNativeTalk) $("voice-status").textContent = "Tap Voice to answer";  // a phone's recorder must be opened by a tap
   }
   $("talk").onclick = () => setTalking(!talking);
   document.addEventListener("reply-spoken", listenAgain);
@@ -958,6 +1065,13 @@
       const card = el("article", "tool-card");
       card.append(el("strong", "", d.name), el("small", "", `${d.owner}${d.online ? " · connected" : " · offline"}${d.runner && d.runner.model ? ` · running ${d.runner.model}` : ""}`));
       const s = d.stats || {};
+      const hardware = s.hardware || {};
+      const form = { desktop: "Desktop PC", laptop: "Laptop", tablet: "Tablet" }[d.form_factor || hardware.form_factor];
+      const cpu = hardware.cpu_model;
+      const gpuNames = Array.isArray(hardware.gpu_names) ? hardware.gpu_names : [];
+      if (form || hardware.os) card.append(el("small", "", [form, hardware.os].filter(Boolean).join(" · ")));
+      if (cpu) card.append(el("small", "", cpu + (hardware.cpu_cores ? " · " + hardware.cpu_cores + " cores" : "")));
+      if (gpuNames.length && !(s.gpus || []).some((g) => g.name)) card.append(el("small", "", gpuNames.join(" · ")));
       if (d.online && s.ram && s.ram.total_mb) {
         card.append(meter("Device RAM", s.ram.usage, `${gb(s.ram.used_mb)} of ${gb(s.ram.total_mb)}`));
         if (Number.isFinite(s.app?.pss_mb)) card.append(el("small", "", `App process: ${Math.round(s.app.pss_mb)} MB RAM${Number.isFinite(s.app.cpu_percent) ? ` · ${s.app.cpu_percent.toFixed(1)}% of one CPU core` : ""} (WebView separate)`));
@@ -981,13 +1095,13 @@
       root.append(card);
     }
     // Users choose where their own chats run. The host picks with the model list in Controls.
-    const select = $("compute-select"), options = [["", "The host's laptop"]];
+    const select = $("compute-select"), options = [["", "The host's computer"]];
     for (const d of data.devices) if (d.online && !d.laptop) for (const m of d.models || []) options.push([`${d.id}::${m.id}`, `${d.name}: ${m.name}`]);
     $("compute-row").hidden = data.host || options.length < 2;
     select.replaceChildren(...options.map(([value, text]) => Object.assign(el("option", "", text), { value })));
     select.value = (hub.prefs && hub.prefs.compute) || "";
   }
-  $("compute-select").onchange = (e) => api("prefs", { method: "POST", body: { compute: e.target.value } }).then((p) => { hub.prefs = p; toast(e.target.value ? "Your chats now run on that computer." : "Your chats run on the host's laptop."); }).catch(fail);
+  $("compute-select").onchange = (e) => api("prefs", { method: "POST", body: { compute: e.target.value } }).then((p) => { hub.prefs = p; toast(e.target.value ? "Your chats now run on that computer." : "Your chats run on the host's computer."); }).catch(fail);
   $("device-add").onclick = async () => {
     try {
       const data = await deviceCall("/api/devices/code", { method: "POST" });

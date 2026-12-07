@@ -45,7 +45,7 @@ def _sdk() -> str:
 from .chats import PHONE_HOST  # noqa: E402
 
 HOST_ONLY_TOOLS = {"sample-blender", "sample-godot", "sample-obsidian", "sample-pen"}  # they reach the host's own computer and notes: only with the host's say-so
-NEVER_SHARED = {"sample-voice_notes", "sample-media_studio"}  # what people said to the host stays the host's, and the laptop's media models are the host's
+NEVER_SHARED = {"sample-voice_notes", "sample-media_studio", "sample-terminal"}  # what people said to the host stays the host's, and the laptop's media models are the host's
 APP_VIEW_PATH = Path(__file__).resolve().parent.parent / "sample_tools" / "app_view.js"
 
 
@@ -88,7 +88,7 @@ class ToolRegistry:
         team = self.team_shared(actor) if self.team_shared and actor and actor != PHONE_HOST else set()
         return [{k: v for k, v in t.items() if k != "file"} | ({"from_team": True} if t["id"] in team and t.get("owner") != actor else {})
                 for t in self.tools.values()
-                if t.get("owner") == actor or (actor and not t.get("owner") and t.get("shared", True) and (actor == PHONE_HOST or t["id"] not in NEVER_SHARED and (t["id"] not in HOST_ONLY_TOOLS or t["id"] in self.granted)))
+                if t.get("owner") == actor or (actor and not t.get("owner") and t.get("shared", True) and (actor == PHONE_HOST or t["id"] not in NEVER_SHARED and t["id"] not in HOST_ONLY_TOOLS))
                 or (t["id"] in team and t.get("owner"))]  # a teammate's own tool, shared with their team on purpose
 
     def source(self, tool_id: str) -> str | None:

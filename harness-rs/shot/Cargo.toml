@@ -1,0 +1,20 @@
+[package]
+name = "sc-shot"
+version = "0.1.0"
+edition = "2021"
+description = "Renders a page in a hidden WebView2 window and saves how it looks (PNG), with its runtime errors and layout problems, for Shared Canvas's strict reviewers."
+license = "Apache-2.0"
+
+# The same window engine and versions as SharedCanvas.exe (app-rs), so it builds offline from the same crates.
+[dependencies]
+wry = "0.58"
+tao = "0.38"
+webview2-com = "0.39"
+windows = "0.62"
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

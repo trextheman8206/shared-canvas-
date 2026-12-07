@@ -26,24 +26,42 @@ from .gateway.local import LocalProvider
 from .desktop import desktop_facts
 from .files import ACTIONS as FILE_ACTIONS, ALWAYS_ASK, READ_ONLY, FileError, Files
 from . import jsontools
+from . import dataset_tool
+from . import file_download, file_maker, github_tool
+import httpx  # noqa: E402
+MAKE_FILE_WORDS = re.compile(r"\b(pdfs?|docx|word (?:doc|document|file)|excel|spreadsheets?|xlsx|powerpoint|slides?|pptx|presentation|"
+                             r"mcaddon|mcpack|add-?ons?|minecraft|mods?|datapacks?|resource ?packs?|texture ?packs?|zip|files?|documents?|"
+                             r"make (?:me )?an? \w+ file|save (?:it|that|this) as|export|download(?:able)?|csv|json|svg|html)\b", re.I)
+DOWNLOAD_WORDS = re.compile(r"https?://|\b(download|save (?:it|that|this) from|grab (?:the|that) file|get (?:the|that) file)\b", re.I)
+GITHUB_WORDS = re.compile(r"\b(github|git hub|repos?|repositor(?:y|ies)|pull requests?|\bprs?\b|commits?|branch(?:es)?|forks?|issues?|gists?|clone|"
+                          r"push (?:it|that|this|my)|releases?)\b", re.I)
 from .coding_tools import CODING_TOOL_NAMES, CODING_TOOLS, execute_coding_tool
 from .gate import ModelGate
 from .gateway import ModelGateway, ProviderError, ToolCall
 from .gateway.base import ReplyLimitReached, ReplyStream, estimate_tokens, model_override, reply_stream, request_actor, turn_identity
 from .gateway.cli import chat_account
+from .gateway.context_usage import tool_history_trim
+from .code_routing import is_web_3d_work
+from .guest_access import guest_tool_denied, is_guest
 from .teamwork import AI_APP_TOOL, AI_APP_WORDS, TEAM_TOOL, TEAM_WORDS, acting_as, ask_ai_app, teamwork_note
 from .teamwork import run_tool as team_run
 from .gateway.device import device_act, list_devices
 from .localai import PARALLEL_SLOTS
-from .gateway.router import planned_thinking, thinking_for_turn
+from .gateway.router import plain_chat_only, planned_thinking, thinking_for_turn
 from .code_workflow import (
     ASSET_KINDS, BUILD_SCENE_TOOL, CodeDraftStream, LANGUAGES, MAX_ASSETS, MAX_CODE_BYTES, MAX_HEAL_ROUNDS, REPAIR_CODE_TOOL, REPAIR_PROMPT,
     WRITE_ASSET_TOOL, WRITE_CODE_TOOL, apply_repair, append_continuation, asset_filename, asset_source_from_reply,
     build_asset_prompt, continuation_prefix, draft_source, known_fix, numbered, one_line_reply, repair_context,
     slugify_asset, source_from_reply, duplicate_edit, renderer_canvas_edit, preserve_checks, diagnostic_context,
     LINE_EDIT_SCHEMA, EDIT_PROMPT, LOCK_NOTES, edit_scope, lock_guard, PLAY_TEST_PROMPT, _reply_object, build_prompt,
-    looks_like_source, basic_calculator, CALCULATOR_FUNCTION, CALCULATOR_HEAD, calculator_draft,
+    looks_like_source, basic_calculator, CALCULATOR_FUNCTION, CALCULATOR_HEAD, calculator_draft, syntax_symbol_hints,
 )
+from .ternary_emotions import step_state as step_affect_state
+from .three_tools import R128_NOTE, THREE_TOOL_NAMES, THREE_TOOLS
+from . import three_tools, tool_switches
+
+# 3D work: the 3D tools are offered, and three.js code gets the r128 check and a measured render.
+THREE_WORDS = re.compile(r"\b(?:3d|three[.\s-]*js|webgl|low[- ]poly|voxel|orbit(?:ing)? camera|first[- ]person|third[- ]person)\b", re.I)
 from .hub import Hub
 from .liveview import LiveView
 from .notebook_studio import NOTEBOOK_STUDIO_TOOL, STUDIO as NOTEBOOK_OUTPUTS, duration_seconds
@@ -489,6 +507,18 @@ def open_app_request(text: str, loose: bool = False) -> str | None:
     return name if name and len(name) <= 40 and not not_an_app.search(name) else None
 
 
+def phone_open_request(text: str) -> str | None:
+    """A native app request, not a web-link request or an instruction for Windows."""
+    if LAPTOP_WORDS.search(text) or re.search(r"\b(?:website|web site|browser|online)\b", text, re.I):
+        return None
+    return open_app_request(ON_DEVICE.sub("", text).strip(" ,.!?"), loose=True)
+
+
+def owned_android_devices(devices: list[dict]) -> list[dict]:
+    return [d for d in devices if d.get("mine") and d.get("online")
+            and ((d.get("info") or {}).get("os") or "").casefold() == "android"]
+
+
 def _slim_tools(tools: list[dict]) -> list[dict]:
     """The same tools with fewer words: the first sentence of each, and no notes on the arguments."""
     slim = []
@@ -515,6 +545,10 @@ def tool_group(name: str) -> str:
         return "apps"
     if name.startswith("api__"):
         return "apis"
+    if name in THREE_TOOL_NAMES:
+        return "3d"
+    if name in CODING_TOOL_NAMES or name == "get_snippet":
+        return "code"
     if name in ("web_search", "read_page", "web_fetch", "search_web", "fetch_page"):
         return "web"
     if name in ("make_image", "make_video", "make_speech", "edit_media", "make_picture", "make_app"):
@@ -676,6 +710,36 @@ MODULAR_PROJECT_ASK = re.compile(
     r"one file (?:for|per) (?:each )?(?:asset|object|thing|character|tree|building)|focus on each asset)\b",
     re.I,
 )
+BROAD_MODULAR_GAME_ASK = re.compile(
+    r"\b(?:3d\s+(?:war|battle|shooter|fps|rpg|survival|adventure|open[- ]world|combat|action|racing|space|medieval)\s+game"
+    r"|(?:war|battlefield|shooter|fps|rpg|survival|open[- ]world)\s+game)\b",
+    re.I,
+)
+SIMPLE_2D_APP_EXCLUDE = re.compile(
+    r"\b(?:calculator|snake|pong|tetris|whack|memory|match|brick|breaker|todo|kanban|habit|note|clicker|2d)\b",
+    re.I,
+)
+MULTI_ENTITY_NOUNS = re.compile(
+    r"\b(player|soldier|character|hero|knight|gun|rifle|weapon|tree|pine|rock|boulder|building|house|cottage|tank|enemy|car|spaceship)\b",
+    re.I,
+)
+
+
+def should_build_modular(text: str, *, resume: bool = False, edit_ask: bool = False, has_assets: bool = False) -> bool:
+    """Return True when a request explicitly asks for modular assets or describes a broad multi-asset 3D game."""
+    if resume:
+        return False
+    if MODULAR_PROJECT_ASK.search(text or ""):
+        return True
+    if edit_ask or has_assets or SIMPLE_2D_APP_EXCLUDE.search(text or ""):
+        return False
+    if BROAD_MODULAR_GAME_ASK.search(text or ""):
+        return True
+    words = (text or "").split()
+    if len(words) >= 18 and re.search(r"\bgame\b", text or "", re.I):
+        entities = {m.group(1).lower() for m in MULTI_ENTITY_NOUNS.finditer(text or "")}
+        return len(entities) >= 2
+    return False
 SINGLE_ASSET_ASK = re.compile(
     r"\b(?:make|build|create|write|generate|polish|refine|improve|upgrade|edit|fix)\b.{0,80}\b(?:asset|assets/[a-z0-9_]+\.js|[a-z0-9_]+\.js)\b"
     r"|\b(?:polish|refine)\s+(?:the\s+)?[a-z0-9_ -]{2,32}\b",
@@ -750,6 +814,8 @@ def code_edit_ask(text: str, workspace: Workspace | None) -> bool:
 
 
 def code_canvas_target(text: str, selection: str, tools: list[dict], workspace: Workspace | None) -> dict | None:
+    if not selection and is_web_3d_work(text):
+        return next((t for t in tools if t["id"] == CODE_ID), None)
     target = requested_canvas_tool(text, selection, tools)
     if not target and not selection and code_edit_ask(text, workspace):
         # "make the store a button next to Click me": about the code in the editor, even though it says "click"
@@ -761,7 +827,8 @@ def code_canvas_target(text: str, selection: str, tools: list[dict], workspace: 
     in_code = workspace and (workspace.tool or {}).get("id") == CODE_ID
     if needs_website_brief(text) or (in_code and (
         CODE_BUILD.search(text) or CODE_RUN.search(text) or CODE_REPAIR.search(text)
-        or MODULAR_PROJECT_ASK.search(text) or SINGLE_ASSET_ASK.search(text) or BUILD_SCENE_ASK.search(text)
+        or should_build_modular(text, has_assets=bool((workspace.state or {}).get("assets") if workspace else False))
+        or SINGLE_ASSET_ASK.search(text) or BUILD_SCENE_ASK.search(text)
     )):
         return next((t for t in tools if t["id"] == CODE_ID), None)
     return None
@@ -979,7 +1046,7 @@ USER_PROMPT = """You are chatting with someone through the phone app. They can u
 canvas tools they open, APIs and MCP servers listed in your functions, and their own files. You can't see or
 use the host's computer, screen, apps, private files or memories, so never claim to change anything there.
 When they ask you to open or do something on their device: use my_device if you have it, for a computer or Android phone they connected.
-Otherwise use open_on_phone to give them a link to tap, and say plainly what you can't do from here (you can't press things inside apps on a phone).
+If they ask for an installed Android app, use the paired Android device or explain how to enable phone control. Use open_on_phone only when they asked for a website or link; never silently substitute one.
 Keep replies short and describe what you did."""
 SAVE_COMMAND_TOOL = {
     "name": "save_command",
@@ -1268,6 +1335,10 @@ class Agent:
         task = self.user_tasks.get(actor_id)
         return bool(task and not task.done())
 
+    def _chat_only(self, actor_id: str | None) -> bool:
+        people = getattr(getattr(self, "team", None), "people", None)
+        return bool(is_guest(actor_id) and people and people.rule(actor_id).get("chat_only"))
+
     def submit(self, text: str, actor_id: str | None = None, opts: dict | None = None) -> bool:
         """Start a turn. People don't block each other: each has their own turn at the same time, and a
         new message from the same person replaces their running one. (See gate.py for local models.)"""
@@ -1275,7 +1346,8 @@ class Agent:
         history = self.history_for(actor_id)
         chat_id = self._active_chat(actor_id)
         stored = text
-        attached = self._attached_files(actor_id, opts.get("attachments"))
+        restricted = self._chat_only(actor_id)
+        attached = [] if restricted else self._attached_files(actor_id, opts.get("attachments"))
         if attached:
             stored += "".join(f"\n[Attached file: {a['name']} (id {a['id']}, {a['kind']})]" for a in attached)
         entry = {"role": "user", "content": stored, "ts": time.time()}
@@ -1297,16 +1369,16 @@ class Agent:
         history.append(entry)
         self.save_chat(actor_id, chat_id)
         thinking = self._thinking_for(actor_id, opts)
-        previous = self._resumable_plan(actor_id, chat_id, opts.get("resume_plan_id"))
+        previous = None if restricted else self._resumable_plan(actor_id, chat_id, opts.get("resume_plan_id"))
         resuming = previous is not None
         if resuming and previous.get("thinking") in THINKING_GUIDANCE:
             thinking = previous["thinking"]
         turn = {"chat_id": chat_id, "history": history, "thinking": [], "attachments": [], "opts": opts,
                 "attached": attached, "tool_note": "", "thinking_level": thinking}
-        talk_to_claude = bool(opts.get("claude"))
+        talk_to_claude = not restricted and bool(opts.get("claude"))
         tokens = (self._actor_context.set(actor_id), self._turn_context.set(turn),
                   thinking_for_turn.set(thinking),
-                  planned_thinking.set(self._plan_wanted(actor_id, opts) or resuming),
+                  planned_thinking.set(not restricted and (self._plan_wanted(actor_id, opts) or resuming)),
                   turn_identity.set(f"{actor_id or 'host'}|{chat_id}|{entry['turn_ts']}"))
         try:
             if actor_id:
@@ -1351,6 +1423,8 @@ class Agent:
         return plan if plan and plan["id"] == plan_id and plan.get("approved") and self.tasks.next_step(plan) else None
 
     def resume_plan(self, plan_id: str, actor_id: str | None = None, opts: dict | None = None, *, text: str = "Continue plan selected") -> bool:
+        if self._chat_only(actor_id):
+            return False
         if (self.user_busy(actor_id) if actor_id else self.busy):
             return False
         if not self._resumable_plan(actor_id, self._active_chat(actor_id), plan_id):
@@ -1837,14 +1911,32 @@ class Agent:
     def _canvas_scope(tools: list[dict], turn: dict | None) -> list[dict]:
         if not (turn or {}).get("canvas_target"):
             return tools
-        names = {"invoke_action", "update_element", "delete_element", "write_code", "write_asset", "build_scene", "repair_code", "plan_steps", "get_snippet", "ask_user", "notebook_studio", "search_notes", *CODING_TOOL_NAMES}
+        names = {"invoke_action", "update_element", "delete_element", "write_code", "write_asset", "build_scene", "repair_code", "plan_steps", "get_snippet", "ask_user", "notebook_studio", "search_notes", *CODING_TOOL_NAMES, *THREE_TOOL_NAMES}
         if turn.get("plan_active"):
             names.add("open_canvas_tool")  # an approved step may explicitly move to a second canvas tool
         return [t for t in tools if t["name"] in names]
 
+    @staticmethod
+    def _blender_allowed(turn: dict) -> bool:
+        return ((turn.get("canvas_target") or {}).get("id") == "sample-blender"
+                or "blender" in (turn.get("about_apps") or [])
+                or "blender" in (turn.get("app_slugs") or []))
+
+    def _code_scope_refusal(self, name: str, args: dict) -> str | None:
+        turn = self._turn_context.get() or {}
+        code = (turn.get("canvas_target") or {}).get("id") == CODE_ID
+        if code and not self._canvas_scope([{"name": name}], turn):
+            return "That tool is outside this coding task. Stay in the Code canvas and use its editor and preview."
+        blender = (name.lower().startswith("mcp__blender__") or name == "blender_code"
+                   or (name == "app_hands" and str(args.get("app", "")).lower() == "blender")
+                   or (name == "open_canvas_tool" and re.search(r"\bblender\b", str(args.get("tool") or ""), re.I)))
+        if blender and (code or (turn and not self._blender_allowed(turn))):
+            return "Blender was not requested for this task. Use Code for browser 3D work."
+        return None
+
     async def _canvas_action(self, name: str, args: dict, actor_id: str | None) -> dict:
         # Internal one-way UI notifications are never callable by a model.
-        if name in ("code_draft", "code_checked"):
+        if name in ("code_draft", "code_checked", "code_history_status", "code_export_status"):
             return {"ok": False, "error": "That action is internal to Code."}
         try:
             result = await (self.invoke_for(actor_id, name, args) if actor_id else self.invoke_action(name, args))
@@ -1981,7 +2073,14 @@ class Agent:
                     if unusable:
                         request += f"\n\nYour last answer couldn't be applied: {unusable} Answer again with JSON line edits."
                 else:
-                    instructions = build_asset_prompt(slug, kind=kind, mode=mode, existing=old, polish=polish)
+                    affect_vec = None
+                    if workspace.state.get("affect_enabled"):
+                        cur = workspace.state.get("affect_vector") or (0, 0, 1, 0, 1, 0)
+                        em = step_affect_state(cur, "ambitious_prompt")
+                        workspace.state["affect_vector"] = list(em.vector)
+                        workspace.state["affect_name"] = em.name
+                        affect_vec = em
+                    instructions = build_asset_prompt(slug, kind=kind, mode=mode, existing=old, polish=polish, affect=affect_vec)
                     instructions += f" Write only the JavaScript for assets/{slug}.js now. Do not output HTML."
                     request = f"Asset: {slug} ({kind}, {mode.upper()})\nGoal: {task or slug}"
                     if polish and old.strip():
@@ -2136,8 +2235,10 @@ class Agent:
         mode = "2d" if re.search(r"\b2d\b", task, re.I) and not re.search(r"\b3d\b", task, re.I) else "3d"
         plan_msgs = [
             {"role": "system", "content": (
-                "Plan 2 to 4 standalone modular asset files for this scene/game. Reply with ONLY a JSON array: "
-                '[{"name":"hero","kind":"character","mode":"3d","task":"short visual spec"}]. '
+                "Plan 3 to 5 standalone modular asset files for this scene/game in strict build order: "
+                "(1) player/character model first, (2) guns/weapons/gear, (3) environment props (trees, rocks, buildings). "
+                "Reply with ONLY a JSON array: "
+                '[{"name":"player","kind":"character","mode":"3d","task":"short visual spec"}]. '
                 f"Kinds: {', '.join(ASSET_KINDS)}."
             )},
             {"role": "user", "content": task[:2000]},
@@ -2147,7 +2248,7 @@ class Agent:
             ans = await self._short_code_answer(plan_msgs, "checks")
             obj = _reply_object(ans.content or "")
             items = obj if isinstance(obj, list) else (obj or {}).get("assets") or (obj or {}).get("changes") or []
-            for item in items[:4]:
+            for item in items[:5]:
                 if isinstance(item, dict) and item.get("name"):
                     planned.append({
                         "name": slugify_asset(str(item["name"])),
@@ -2159,17 +2260,16 @@ class Agent:
             planned = []
 
         if not planned:
-            # Regex fallback extracts explicit noun phrases (e.g. character, tree, building, prop).
+            # Regex fallback extracts explicit noun phrases in character -> weapon -> environment order.
             candidates = []
-            for kw, kind in (("hero", "character"), ("knight", "character"), ("player", "character"),
-                             ("pine_tree", "tree"), ("tree", "tree"), ("cottage", "building"),
-                             ("building", "building"), ("house", "building"), ("enemy", "character"), ("coin", "prop")):
-                if re.search(rf"\b{kw.replace('_', ' ')}\b", task, re.I) and kw not in candidates:
+            for kw in ("player", "soldier", "hero", "knight", "gun", "rifle", "weapon",
+                       "pine_tree", "tree", "rock", "boulder", "cottage", "building", "tank", "enemy", "spaceship"):
+                if re.search(rf"\b{kw.replace('_', ' ')}s?\b", task, re.I) and kw not in candidates:
                     candidates.append(kw)
             if not candidates:
-                candidates = ["hero", "pine_tree", "cottage"]
+                candidates = ["player", "pine_tree", "rock", "cottage"]
             planned = [{"name": n, "kind": self._guess_asset_kind(n, task), "mode": mode,
-                        "task": f"Detailed {mode.upper()} {n.replace('_', ' ')} for: {task[:300]}"} for n in candidates[:4]]
+                        "task": f"Detailed {mode.upper()} {n.replace('_', ' ')} for: {task[:300]}"} for n in candidates[:5]]
 
         built_assets = []
         for item in planned:
@@ -2180,7 +2280,8 @@ class Agent:
         return {**scene, "modular_assets": built_assets}
 
     async def _write_code(self, workspace: Workspace | None, args: dict, actor_id: str | None, *,
-                          repair: bool = False, diagnostics: dict | None = None, heal_round: int = 1, played: bool = False) -> dict:
+                          repair: bool = False, diagnostics: dict | None = None, heal_round: int = 1, played: bool = False,
+                          inspected3d: bool = False) -> dict:
         """Stream only a draft; commit once, then run the real Code preview. Self-healing: errors after a run are
         repaired at their lines, and the code runs again, up to MAX_HEAL_ROUNDS times."""
         notify = getattr(self, "code_draft", None)
@@ -2281,7 +2382,19 @@ class Agent:
         await notify(actor_id, {"id": draft_id, "phase": "repair_start" if repair else "start"})
         locations = []
         try:
-            prompt = REPAIR_PROMPT if repair else build_prompt(language, task, assets=assets_map)
+            affect_vec = None
+            if not repair and workspace.state.get("affect_enabled"):
+                cur = workspace.state.get("affect_vector") or (0, 0, 1, 0, 1, 0)
+                em = step_affect_state(cur, "ambitious_prompt" if len(task.split()) >= 18 else "pass_first_shot")
+                workspace.state["affect_vector"] = list(em.vector)
+                workspace.state["affect_name"] = em.name
+                affect_vec = em
+            prompt = REPAIR_PROMPT if repair else build_prompt(language, task, assets=assets_map, affect=affect_vec)
+            if (not repair and language == "html" and "3d" not in tool_switches.switches.off()
+                    and (THREE_WORDS.search(task) or is_web_3d_work(task) or "THREE." in old)):
+                prompt += "\n\n" + R128_NOTE  # the live app only: training examples and the benchmark keep build_prompt as it is
+                if not old.strip() and not assets_map:
+                    prompt += "\n\n" + three_tools.scaffold_note()  # a new 3D page starts from a tested, working one
             evidence = ""
             source = old[:8000]
             guard = None
@@ -2293,6 +2406,9 @@ class Agent:
             elif repair:
                 relevant = {key: (diagnostics or {}).get(key) for key in ("errors", "message", "syntax_checked")}
                 evidence = "\n\nLatest run diagnostics:\n" + json.dumps(relevant, ensure_ascii=False)[:4500]
+                s_hints = syntax_symbol_hints(old, relevant["errors"] or [])
+                if s_hints:
+                    evidence += "\n\nSymbol & syntax hints:\n" + "\n".join(s_hints)
                 source = diagnostic_context(old, relevant["errors"] or [])
             unusable = ""  # why the last repair answer couldn't be applied: told to the AI so its next try fits
             errors = (diagnostics or {}).get("errors") or []
@@ -2438,6 +2554,16 @@ class Agent:
         await self._set_status("acting", "Running Python check" if language == "python" else "Checking Rust with rustc" if language == "rust" else "Running the Code preview")
         run = await self._canvas_action("run_code", {}, actor_id)
         original_errors = run.get("result") or {}
+        three_page = language == "html" and "THREE." in code and "3d" not in tool_switches.switches.off()
+        if three_page:
+            # Mistakes the r128 checker is certain of (names r128 doesn't have, files that can't load here) join the run's
+            # own errors at their lines, so the self-healing below fixes them too.
+            sure = [e for e in three_tools.check_code(code)["errors"] if e.get("kind") in ("api", "load")]
+            seen = {str(e.get("message")) for e in original_errors.get("errors") or []}
+            extra = [{"message": f"three.js r128: {e['message']}", "line": e["line"]} for e in sure
+                     if f"three.js r128: {e['message']}" not in seen]
+            if extra:
+                original_errors = {**original_errors, "errors": [*(original_errors.get("errors") or []), *extra]}
         if repair and errors and not editing and original_errors.get("errors"):
             before = [str(e.get("message") or "") for e in errors]
             after = [str(e.get("message") or "") for e in original_errors["errors"]]
@@ -2461,10 +2587,29 @@ class Agent:
             await self._telemetry("action", f"Code still has {len(original_errors['errors'])} error(s): repairing (round {heal_round + 1 if repair else 1})")
             turn["code_healed"] = True
             fixed = await self._write_code(workspace, {"task": task}, actor_id, repair=True, diagnostics=original_errors,
-                                           heal_round=heal_round + 1 if repair else 1, played=played)
+                                           heal_round=heal_round + 1 if repair else 1, played=played, inspected3d=inspected3d)
             if not fixed.get("saved"):
                 return {**fixed, "saved": True, "language": language}
             return {**fixed, **({"edited_lines": sorted({*locations, *fixed.get("edited_lines", [])})} if locations else {})}
+        if three_page and run.get("ok") and not inspected3d and not original_errors.get("errors"):
+            # The page runs: now look at it. A hidden render measures the scene; what's visibly wrong (camera inside
+            # the model, nothing in view, black, blank, frozen) goes back for one repair, with exact numbers to use.
+            await self._set_status("acting", "Rendering the 3D scene to check how it looks")
+            seen3d = await asyncio.to_thread(three_tools.inspect_code, code, task)
+            problems = list(seen3d["fixes"])
+            if seen3d["checker"].get("blank"):
+                problems.append("The page renders blank: nothing visible is drawn. Check the camera, the lights and that "
+                                "the renderer's canvas is on the page.")
+            if problems:
+                await self._telemetry("action", f"3D check: {len(problems)} problem(s), repairing")
+                turn["code_healed"] = True
+                cam = next((i for i, ln in enumerate(code.splitlines(), 1) if "camera.position" in ln), None)
+                found = [{"message": p, **({"line": cam} if cam and "camera.position.set(" in p else {})} for p in problems]
+                fixed = await self._write_code(workspace, {"task": task}, actor_id, repair=True, played=played, inspected3d=True,
+                                               diagnostics={"errors": found},
+                                               heal_round=min(heal_round, MAX_HEAL_ROUNDS - 1) if repair else 1)
+                if fixed.get("saved"):
+                    return {**fixed, "inspected_3d": {"problems": problems, "framing": (seen3d.get("framing") or {}).get("code")}}
         if run.get("ok") and language not in ("python", "rust"):
             check = await self._canvas_action("test_preview", {"selector": "body"}, actor_id)
             if not check.get("ok"):
@@ -2654,12 +2799,15 @@ class Agent:
         edit_ask = code_edit_ask(text, workspace)
         assets_map = (workspace.state.get("assets") if workspace and isinstance(workspace.state.get("assets"), dict) else {}) or {}
         active_file = str(workspace.state.get("active_file") or "main") if workspace else "main"
-        is_modular = bool(not resume and MODULAR_PROJECT_ASK.search(text))
+        is_modular = should_build_modular(
+            text, resume=resume, edit_ask=bool(edit_ask), has_assets=bool(assets_map),
+        )
         is_scene = bool(not resume and assets_map and BUILD_SCENE_ASK.search(text))
         is_asset = bool(not resume and not is_modular and not is_scene and SINGLE_ASSET_ASK.search(text))
         if (turn.get("plan_active") or turn.get("attached") or not (resume or website or is_modular or is_scene or is_asset or CODE_BUILD.search(text) or CODE_REPAIR.search(text) or edit_ask)
                 or (turn.get("canvas_target") or {}).get("id") != CODE_ID
-                or (not actor_id and "canvas" in ((self.profile or {}).get("blocked_tools") or []))):
+                or (not actor_id and "canvas" in ((self.profile or {}).get("blocked_tools") or []))
+                or "canvas" in tool_switches.switches.off()):
             return False
         # Let the user specify Python, Rust or JavaScript; games and tools default to HTML.
         language = "html" if website else next((lang for lang in ("python", "rust", "javascript", "html")
@@ -2752,10 +2900,49 @@ class Agent:
         return {"ok": True, "file": {k: made[k] for k in ("id", "name", "kind", "size")},
                 "note": "The person gets a download link in the chat automatically."}
 
+    async def _file_made(self, made: dict, actor_id: str | None, what: str) -> dict:
+        """A new file in the person's files: a download link in the chat, like save_file."""
+        turn = self._turn_context.get()
+        if turn:
+            turn["attachments"].append(made)
+        await self._telemetry("action", f"{what}: {made['name']}")
+        if self.on_files_changed:
+            await self.on_files_changed(actor_id)
+        return {"ok": True, "file": {k: made[k] for k in ("id", "name", "kind", "size")}, "note": "The person gets a download link in the chat automatically."}
+
+    async def _make_file(self, args: dict, actor_id: str | None) -> dict:
+        if not self.assets:
+            return {"ok": False, "error": "files aren't available"}
+        await self._set_status("acting", f"making {str(args.get('name') or 'a file')[:60]}")
+        try:
+            name, data = await asyncio.to_thread(file_maker.make, str(args.get("name", "")), args)
+            made = await asyncio.to_thread(self.assets.save_bytes, actor_id, name, data)
+        except (file_maker.MakeError, AssetError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        except Exception as e:  # a library refusing odd input: said plainly so the AI can fix it and try again
+            return {"ok": False, "error": f"Couldn't make that file: {type(e).__name__}: {str(e)[:200]}"}
+        return await self._file_made(made, actor_id, "make_file")
+
+    async def _download_file(self, args: dict, actor_id: str | None) -> dict:
+        if not self.assets:
+            return {"ok": False, "error": "files aren't available"}
+        await self._set_status("acting", "downloading a file")
+
+        async def approve(label: str) -> bool:
+            return await self.request_approval("download_file", {"url": str(args.get("url", ""))[:500]}, None, label=label, danger=True)
+        try:
+            made = await file_download.download(str(args.get("url", "")), str(args.get("name") or ""),
+                                                lambda name, path: self.assets.save_path(actor_id, name, path), self.assets.room_for(actor_id), approve)
+        except (file_download.DownloadError, AssetError, OSError) as e:
+            return {"ok": False, "error": str(e)}
+        except httpx.HTTPError as e:
+            return {"ok": False, "error": f"The download failed ({type(e).__name__})."}
+        return await self._file_made(made, actor_id, "download_file")
+
     async def _execute_api(self, name: str, args: dict, actor_id: str | None) -> dict:
         api = self.apis.for_tool(name, actor_id) if self.apis else None
-        if not api:
-            return {"ok": False, "error": f"unknown API {name}"}
+        if not api or (is_guest(actor_id) and not api.get("owner")):
+            return {"ok": False, "error": f"API {name} is not available in this chat"}
         method = str(args.get("method", "POST" if api["kind"] == "graphql" else "GET")).upper()
         label = f"call the API {api['name']}: {method} {str(args.get('path', ''))[:80]}"
         if not actor_id and method != "GET" and self.mode == "look":
@@ -2772,6 +2959,8 @@ class Agent:
 
     # -- a phone user's turn -------------------------------------------------------------------
     def _user_tools(self, actor_id: str, workspace: Workspace | None, text: str, turn: dict, mcp_specs: list) -> list[dict]:
+        if self._chat_only(actor_id):
+            return []
         in_code = bool(workspace and (workspace.tool or {}).get("id") == CODE_ID)
         tools = list(TOOLS_BASE) if workspace and workspace.tool and not in_code else []
         if self.open_tool_for:
@@ -2822,7 +3011,10 @@ class Agent:
         if (self._may_have_helpers(actor_id) and not self.gateway.selection.get("untrusted")
                 and (TEAM_WORDS.search(text) or (self.prefs and (self.prefs.get(actor_id).get("helpers") or self.prefs.get(actor_id).get("roles"))))):
             tools.append(TEAM_TOOL)  # the host's helpers work from their phone too; users get as many as the host allows
-        return self._canvas_scope(tools + mcp_specs, turn)
+        visible = tools + mcp_specs
+        if is_guest(actor_id):
+            visible = [tool for tool in visible if not guest_tool_denied(tool["name"])]
+        return self._canvas_scope(visible, turn)
 
     def _may_have_helpers(self, actor_id: str | None) -> bool:
         team = getattr(self, "team", None)
@@ -2836,6 +3028,34 @@ class Agent:
     @staticmethod
     def _is_coding(workspace, text: str) -> bool:
         return bool((workspace and (workspace.tool or {}).get("id") == "sample-code") or CODE_WORDS.search(text or ""))
+
+    def _three_context(self) -> bool:
+        """3D work: asked for in words, or three.js already in the Code editor."""
+        text = self.current_request or ""
+        code = str(((self.ws.state if self.ws else None) or {}).get("code") or "")
+        return bool(THREE_WORDS.search(text) or is_web_3d_work(text) or "THREE." in code)
+
+    async def _three_tool(self, name: str, args: dict) -> dict:
+        """check_3d / inspect_3d / get_3d_block / three_lookup. Code left out means the Code editor's file."""
+        if name == "get_3d_block":
+            return three_tools.get_block(str(args.get("name") or ""))
+        if name == "three_lookup":
+            return three_tools.lookup(str(args.get("name") or "").removeprefix("THREE."))
+        code = str(args.get("code") or ((self.ws.state if self.ws else None) or {}).get("code") or "")
+        if not code.strip():
+            return {"ok": False, "error": "There's no code to look at: pass `code`, or write it in Code first."}
+        if name == "check_3d":
+            return three_tools.check_code(code)
+        await self._set_status("acting", "Rendering the 3D scene to measure it")
+        res = await asyncio.to_thread(three_tools.inspect_code, code, str(args.get("ask") or self.current_request or ""))
+        scene = res.get("scene") or {}
+        return {  # what a model can act on, without the raw dump
+            "ok": res["ok"], "fixes": res["fixes"], "framing": (res.get("framing") or {}).get("code"),
+            "checker": {k: res["checker"].get(k) for k in ("reasons", "errors", "blank", "animated")},
+            "static_errors": res["static"]["errors"][:10], "static_warnings": res["static"]["warnings"][:6],
+            "scene": {k: scene.get(k) for k in ("meshes", "triangles", "lights", "screen_share", "camera_inside", "background", "frames")} if scene else None,
+            "brightness": res["brightness"],
+        }
 
     def _coding_note(self, actor_id: str | None, workspace, turn: dict | None) -> str:
         text = (turn or {}).get("asked_text") or self.current_request or ""
@@ -2876,6 +3096,12 @@ class Agent:
         """A user's tools only ever touch that user's own canvas, files, APIs and MCP servers, plus what
         the host shared. Anything else a model writes is refused here, whatever the tool list said."""
         args, name = call.arguments, call.name
+        if self._chat_only(actor_id):
+            return {"ok": False, "error": "Chat Only does not allow tools."}
+        if is_guest(actor_id) and guest_tool_denied(name):
+            return {"ok": False, "error": "This action can run programs or control the Windows host. Only its owner can use it."}
+        if reason := self._code_scope_refusal(name, args):
+            return {"ok": False, "error": reason}
         workspace = self.canvas_for(actor_id) if self.canvas_for else None
         if name in ("write_code", "repair_code"):
             return await self._write_code(workspace, args, actor_id, repair=name == "repair_code")
@@ -2903,6 +3129,20 @@ class Agent:
             return await self._save_command(args)
         if name == jsontools.TOOL["name"]:
             return await asyncio.to_thread(jsontools.run, args)
+        if name == dataset_tool.TOOL["name"]:
+            if actor_id != PHONE_HOST:
+                return {"ok": False, "error": "Only the host can work with this computer's datasets."}
+            return await dataset_tool.run(args)
+        if name == file_maker.TOOL["name"]:
+            return await self._make_file(args, actor_id)  # into that person's own files
+        if name == file_download.TOOL["name"]:
+            if actor_id != PHONE_HOST:
+                return {"ok": False, "error": "Only the host can download files onto this computer."}
+            return await self._download_file(args, actor_id)
+        if name == github_tool.TOOL["name"]:
+            if actor_id != PHONE_HOST or not getattr(self, "github", None):
+                return {"ok": False, "error": "Only the host can use GitHub here."}
+            return await self.github.run(args)
         if name in web.TOOL_NAMES:
             if refused := await self._check_web_from_uploaded_tool(name, args):
                 return refused
@@ -2930,9 +3170,14 @@ class Agent:
         if name == "my_device":
             devices = self._turn_context.get()["my_devices"]
             if not devices:
-                return {"ok": False, "error": "They have no device connected."}
-            named = [d for d in devices if str(args.get("device", "")).lower() in d["name"].lower()] if args.get("device") else []
-            devices = named or devices
+                return {"ok": False, "error": "No device is connected for this request."}
+            if args.get("device"):
+                named = [d for d in devices if str(args["device"]).casefold() in d["name"].casefold()]
+                if not named:
+                    return {"ok": False, "error": "That device is not available for this request. Ask which device to use."}
+                devices = named
+            if len(devices) != 1:
+                return {"ok": False, "error": "More than one device is available. Ask which one to use."}
             await self._set_status("acting", f"{args.get('action')} on {devices[0]['name']}")
             await self._telemetry("action", f"{args.get('action')} on {devices[0]['name']}")
             outcome = await device_act(devices[0]["id"], actor_id, args)
@@ -3149,7 +3394,7 @@ class Agent:
         if not (items or generate):
             return False
         if actor_id is None:
-            if tool_group("invoke_action") in set((self.profile or {}).get("blocked_tools") or []):
+            if tool_group("invoke_action") in set((self.profile or {}).get("blocked_tools") or []) | tool_switches.switches.off():
                 return False
             tools, open_board, workspace = self.list_tools(), self.open_tool, self.ws
         else:
@@ -3224,14 +3469,12 @@ class Agent:
 
     async def _run_user(self, text: str, history: list[dict], turn: dict) -> None:
         bound = self._account_of_chat(PHONE_HOST) if self._actor_context.get() == PHONE_HOST else None
-        if not bound and self.ensure_agent_model and self._actor_context.get() == PHONE_HOST:
-            # the host on their phone talks to the same agent, on its own model for this job
-            await self.ensure_agent_model(self._purpose(text, self.canvas_for(PHONE_HOST) if self.canvas_for else None, turn))
         actor_id = self._actor_context.get()
         transcript: list[dict] = []
         request_actor.set(actor_id)
         limit = turn["opts"].get("reply_limit")
-        compute = self.prefs.get(actor_id).get("compute") if self.prefs else ""
+        restricted = self._chat_only(actor_id)
+        compute = self.prefs.get(actor_id).get("compute") if self.prefs and not restricted else ""
         chosen = self.prefs.get(actor_id).get("model") if self.prefs else None
         if chosen and actor_id != PHONE_HOST:  # a user may pick one of the host's AI accounts, as far as the host allows
             picked = self.gateway.providers.get(chosen.get("provider", ""))
@@ -3241,14 +3484,28 @@ class Agent:
             model_override.set(("devices", compute))
             limit = None
         elif bound:  # one of the host's AI-account chats, on their phone
-            if bound.get("helper"):
-                text = await self._helped(bound, text, history)
             self._use_account(bound)
         elif chosen and chosen.get("provider") in self.gateway.providers:  # the host's phone picks its own model, whatever the laptop's using
             model_override.set((chosen["provider"], chosen["model"]))
         stream = self._start_stream(turn, limit)
-        turn["my_devices"] = [d for d in await list_devices(actor_id) if d["mine"] and d["online"]]
         try:
+            if restricted:
+                turn["asked_text"] = text
+                await self._set_status("thinking", "Answering in Chat Only mode")
+                messages = [{"role": "system", "content": "Answer as a text-only chat assistant. No tools or browsing are available. Do not claim to act outside this chat."},
+                            *self._context(history)]
+                token = plain_chat_only.set(True)
+                try:
+                    result = await self._model(self.gateway.classify(text), messages, [])
+                finally:
+                    plain_chat_only.reset(token)
+                if result.tool_calls:
+                    raise ProviderError("Chat Only does not allow tool calls")
+                reply = result.content.strip() or "I didn't get a text reply. Please try again."
+                history.append({"role": "assistant", "content": reply})
+                await self._broadcast_chat("assistant", reply, meta=self._meta(result.provider, result.model))
+                return
+            turn["my_devices"] = [d for d in await list_devices(actor_id) if d["mine"] and d["online"]]
             selection = str(turn["opts"].get("tool") or "")
             canvas_tools = self.list_tools_for(actor_id)
             workspace = self.canvas_for(actor_id) if self.canvas_for else None
@@ -3269,20 +3526,34 @@ class Agent:
             # From the phone, "open Netflix" means on this phone, unless they said the laptop. That part needs no model.
             seeded, handed_on = [], None
             first, rest = split_first_step(text)
-            phone = next((d for d in turn["my_devices"] if "android" in str(d).lower() or "phone" in str(d).lower()), None)
-            app_name = open_app_request(ON_DEVICE.sub("", first).strip(" ,.!?"))
-            if (phone and actor_id == PHONE_HOST and app_name and not target and not turn.get("plan_active") and not LAPTOP_WORDS.search(first)
+            phones = owned_android_devices(turn["my_devices"])
+            app_name = phone_open_request(first)
+            if (app_name and not target and not selection and not turn.get("plan_active")
                     and not match_canvas_tool(app_name, canvas_tools)):
-                await self._set_status("acting", f"Opening {app_name} on {phone['name']}")
-                outcome = await device_act(phone["id"], actor_id, {"action": "open_app", "name": app_name})
+                if len(phones) == 1:
+                    phone = phones[0]
+                    await self._set_status("acting", f"Opening {app_name} on {phone['name']}")
+                    outcome = await device_act(phone["id"], actor_id, {"action": "open_app", "name": app_name, "observe": False})
+                else:
+                    problem = ("more than one Android phone is connected; tell me which one to use." if phones
+                               else "no Android phone with control is connected. Pair this phone in Shared Canvas and enable Shared Canvas in Android Accessibility settings.")
+                    outcome = {"ok": False, "error": problem}
                 if not outcome.get("ok") or not rest:
-                    reply = f"Opened {app_name}." if outcome.get("ok") else f"Couldn't open {app_name}: {outcome.get('error', 'the phone did not answer')}"
+                    reply = f"Opened {app_name} on your phone." if outcome.get("ok") else f"Couldn't open {app_name}: {outcome.get('error', 'the phone did not answer')}"
                     history.append({"role": "assistant", "content": reply})
                     await self._broadcast_chat("assistant", reply, meta=self._meta("app", "your phone"))
                     return
+                turn["my_devices"] = phones
                 seeded = ["open_app"]
                 handed_on = (f"I opened {app_name} on this phone.",
                              f"{app_name} is open on the phone now. Do the rest there with my_device, one step at a time, starting with a screenshot: {rest}")
+            elif not target and (phones or ON_DEVICE.search(text)) and not self._laptop_from_phone(actor_id, text):
+                turn["my_devices"] = phones
+            # A plain app launch never pays for or waits for an AI model or prompt helper.
+            if not bound and self.ensure_agent_model and actor_id == PHONE_HOST:
+                await self.ensure_agent_model(self._purpose(text, workspace, turn))
+            elif bound and bound.get("helper") and not handed_on:
+                text = await self._helped(bound, text, history)
             tier = self.gateway.classify(text)
             await self._set_status("thinking", f"Routing {tier} request")
             transcript = self._context(history)
@@ -3320,10 +3591,10 @@ class Agent:
                 await self._set_status("thinking", f"Connecting to your {', '.join(a.title() for a in turn['app_slugs'])}")
                 turn["release_editors"] = self.host_apps.hold_editors(self.host_apps.owner_of(actor_id), turn["app_slugs"])
                 turn["app_note"] = await self.host_apps.prepare_person(actor_id, turn["app_slugs"])
-            own_mcp = await self.user_mcp.manager(actor_id) if self.user_mcp and not target else None
+            own_mcp = await self.user_mcp.manager(actor_id) if self.user_mcp and not target and not is_guest(actor_id) else None
             app_mcp = self.host_apps.person_mcp.get(actor_id) if self.host_apps and turn["app_slugs"] else None
             mcp_specs = (own_mcp.tool_specs() if own_mcp else []) + (app_mcp.tool_specs() if app_mcp else []) + (
-                self.mcp.tool_specs(self._shared_mcp() - APP_SERVER_NAMES) if self.mcp and not target else [])
+                self.mcp.tool_specs(self._shared_mcp() - APP_SERVER_NAMES) if self.mcp and not target and not is_guest(actor_id) else [])
             failures: dict[str, int] = {}
             work: dict = {"device_actions": seeded} if seeded else {}
             pushes = 0
@@ -3335,8 +3606,10 @@ class Agent:
             turn_start = len(history)
             for step in range(max_steps):
                 await self._set_status("thinking", "Thinking" if step == 0 else "Reviewing results")
-                messages = [{"role": "system", "content": self._user_prompt(actor_id, workspace, turn) + self._work_note(turn)}, *_prune_images(transcript)]
-                result = await self._model(tier, messages, self._user_tools(actor_id, workspace, text, turn, mcp_specs))
+                compress = not self.prefs or self.prefs.get(actor_id).get("compress_chat") is not False
+                with _measured_history(transcript, compress=compress) as history_for_model:
+                    messages = [{"role": "system", "content": self._user_prompt(actor_id, workspace, turn) + self._work_note(turn)}, *history_for_model]
+                    result = await self._model(tier, messages, self._user_tools(actor_id, workspace, text, turn, mcp_specs))
                 await self._note_thinking(result)
                 if limit is not None:
                     # Tool calls are the AI's writing too, so they count against what's left.
@@ -3411,7 +3684,8 @@ class Agent:
         except Exception as e:  # keep the server alive whatever a provider or tool does
             logging.getLogger("agent").exception("the turn failed"); await self._broadcast_chat("system", f"Agent error: {e!r}")
         finally:
-            await self._pause_active_plan(turn)
+            if not restricted:
+                await self._pause_active_plan(turn)
             transcript.clear()
             if release := turn.pop("release_editors", None):
                 release()
@@ -3848,9 +4122,10 @@ class Agent:
                                            "content": json.dumps(outcome), "images": images})
                 if LocalProvider.runner:
                     LocalProvider.runner.task = self.current_request or ""
-                messages = [{"role": "system", "content": self._system_prompt()}, *_prune_images(transcript)]
-                _shorten_results.set(not self.prefs or self.prefs.get(None).get("compress_chat") is not False)
-                result = await self.gateway.complete(tier, messages, _slim_tools(self._tools()) if self._slim(None) else self._tools(), self._telemetry)
+                compress = not self.prefs or self.prefs.get(None).get("compress_chat") is not False
+                with _measured_history(transcript, compress=compress) as history_for_model:
+                    messages = [{"role": "system", "content": self._system_prompt()}, *history_for_model]
+                    result = await self.gateway.complete(tier, messages, _slim_tools(self._tools()) if self._slim(None) else self._tools(), self._telemetry)
                 await self._note_thinking(result)
 
                 if not result.tool_calls:
@@ -4027,15 +4302,22 @@ class Agent:
                 await self.on_files_changed(None, chats_only=True)
 
     async def _execute(self, call: ToolCall) -> tuple[dict, list[dict] | None]:
+        if tool_group(call.name) in tool_switches.switches.off():  # the person's own switches: every agent, every model
+            return {"ok": False, "error": "That kind of tool is switched off in Settings → AI tools. Only the person can switch it back on."}, None
         if not self._actor_context.get() and tool_group(call.name) in set((self.profile or {}).get("blocked_tools") or []):
             return {"ok": False, "error": f"{(self.profile or {}).get('name', 'This agent')} isn't allowed to use that tool"}, None
         args = call.arguments
+        if reason := self._code_scope_refusal(call.name, args):
+            return {"ok": False, "error": reason}, None
         if call.name in ("write_code", "repair_code"):
             return await self._write_code(self.ws, args, None, repair=call.name == "repair_code"), None
         if call.name == "write_asset":
             return await self._write_asset(self.ws, args, None), None
         if call.name == "build_scene":
             return await self._write_code(self.ws, {**args, "language": "html", "target": "main"}, None), None
+        if call.name in THREE_TOOL_NAMES:
+            await self._telemetry("action", f"{call.name}")
+            return await self._three_tool(call.name, args), None
         if call.name in CODING_TOOL_NAMES:
             return await execute_coding_tool(
                 call.name, args, self.ws,
@@ -4163,6 +4445,21 @@ class Agent:
         if call.name == jsontools.TOOL["name"]:
             return await asyncio.to_thread(jsontools.run, args), None
 
+        if call.name == dataset_tool.TOOL["name"] and not self.gateway.selection.get("untrusted"):
+            await self._set_status("acting", f"datasets: {str(args.get('action') or '')[:40]}")
+            return await dataset_tool.run(args), None
+
+        if call.name == file_maker.TOOL["name"]:
+            return await self._make_file(args, None), None
+
+        if call.name == file_download.TOOL["name"] and not self.gateway.selection.get("untrusted"):
+            return await self._download_file(args, None), None
+
+        if call.name == github_tool.TOOL["name"] and getattr(self, "github", None) and not self.gateway.selection.get("untrusted"):
+            await self._set_status("acting", f"GitHub: {str(args.get('action') or '').replace('_', ' ')}")
+            await self._telemetry("action", f"github {args.get('action')} {args.get('repo') or args.get('query') or ''}".strip())
+            return await self.github.run(args), None
+
         if self.media and call.name in self.media.TOOL_NAMES:
             return await self._execute_media(call.name, args, None), None
 
@@ -4232,6 +4529,8 @@ class Agent:
             return await self._execute_api(call.name, args, None), None
 
         if call.name.startswith("mcp__") and self.mcp:
+            from .coding_harness import scoped
+            args = scoped(call.name, args, self._actor_context.get())  # the host sets the harness's account, never the model
             label = f"use MCP tool {call.name.split('__', 2)[-1]} ({call.name.split('__')[1]})"
             looking = call.name.startswith(("mcp__Blender__", "mcp__Godot__", "mcp__Obsidian__")) and READ_ONLY_NAME.search(call.name.split("__", 2)[-1])  # only looks, so no card for it
             if self.mode == "look" and not looking:
@@ -4295,7 +4594,8 @@ class Agent:
     async def _maybe_notebook_output(self, text: str, turn: dict, history: list[dict], actor: str | None) -> bool:
         if (turn.get("plan_active") or (turn.get("canvas_target") or {}).get("id") != NOTEBOOK_ID
                 or re.match(r"\s*(?:how|what|why|which|can you explain)\b", text, re.I)
-                or (not actor and "canvas" in ((self.profile or {}).get("blocked_tools") or []))):
+                or (not actor and "canvas" in ((self.profile or {}).get("blocked_tools") or []))
+                or "canvas" in tool_switches.switches.off()):
             return False
         if match := NOTEBOOK_BUILD.search(text):
             kind = {"video": "video", "audio overview": "audio", "podcast": "audio", "slides": "slidedeck", "slide deck": "slidedeck"}[match[1].lower()]
@@ -4674,6 +4974,8 @@ class Agent:
         return safety.check_computer(action, args, window, aimed_at, secret)
 
     async def _execute_computer(self, args: dict, look: bool = True) -> tuple[dict, list[dict] | None]:
+        if reason := self._code_scope_refusal("computer", args):
+            return {"ok": False, "error": reason}, None
         if self.mode == "off":
             return {"ok": False, "error": "computer control is turned off by the human"}, None
         action = str(args.get("action", ""))
@@ -4684,6 +4986,9 @@ class Agent:
             wanted = str(args.get("name", "")).lower()
             for slug, spec in APP_SPECS.items():
                 if spec.name.lower() in wanted:
+                    turn = self._turn_context.get()
+                    if slug == "blender" and turn and not self._blender_allowed(turn):
+                        return {"ok": False, "error": "Blender was not requested for this task. Use Code for browser 3D work."}, None
                     if self.open_tool:
                         await self.open_tool(spec.tool_id)
                     if await self.host_apps.open(slug):
@@ -4808,6 +5113,7 @@ class Agent:
 
     def _tools(self) -> list[dict]:
         blocked = set((self.profile or {}).get("blocked_tools") or []) if not self._actor_context.get() else set()
+        blocked |= tool_switches.switches.off()  # the person's switches in Settings apply whoever the AI works for
         tools = self._canvas_scope(self._all_tools(), self._turn_context.get())
         return [t for t in tools if tool_group(t["name"]) not in blocked]
 
@@ -4851,6 +5157,8 @@ class Agent:
         if self._is_coding(self.ws, self.current_request or ""):
             tools.append(SNIPPET_TOOL)
             tools.extend(CODING_TOOLS)
+            if self._three_context():
+                tools.extend(THREE_TOOLS)
         if self.media and not self.gateway.selection.get("untrusted") and self.media.wanted(self.current_request or ""):
             own = (self._persona() or {}).get("media")
             tools += self.media.tools_for(own) if hasattr(self.media, "tools_for") else self.media.TOOLS
@@ -4901,6 +5209,18 @@ class Agent:
             tools.append(AI_APP_TOOL)  # the host only: the real ChatGPT, Claude or Gemini app, worked on their screen
         if JSON_WORDS.search(self.current_request or "") or (self.ws.tool or {}).get("id") == "sample-json":
             tools.append(jsontools.TOOL)  # works on text only, with no window: nothing to ask about
+        if (dataset_tool.trainer is not None and self._actor_context.get() in (None, PHONE_HOST) and not self.gateway.selection.get("untrusted")
+                and dataset_tool.WORDS.search(self.current_request or "")):
+            tools.append(dataset_tool.TOOL)  # the laptop's own datasets: the host's only
+        request = self.current_request or ""
+        host_turn = self._actor_context.get() in (None, PHONE_HOST) and not self.gateway.selection.get("untrusted")
+        if self.assets and (MAKE_FILE_WORDS.search(request) or (turn and turn.get("attached"))):
+            tools.append(file_maker.TOOL)  # into their own files, like save_file
+        if self.assets and host_turn and DOWNLOAD_WORDS.search(request):
+            tools.append(file_download.TOOL)
+        if getattr(self, "github", None) and host_turn and GITHUB_WORDS.search(request):
+            tools.append(github_tool.TOOL)
+        tools += self._intent_tools(tools)
         if getattr(self, "_turn_purpose", "") == "coding":
             # The coding brain gets its own tool list: the code tools and the open tool's actions (the Visual App
             # Builder's, Code's), never the screen, mouse, apps or files. Those stay with Pilot's vision brain.
@@ -4909,6 +5229,45 @@ class Agent:
                     jsontools.TOOL["name"], *CODING_TOOL_NAMES}
             tools = [t for t in tools if t["name"] in keep]
         return tools
+
+    def _intent_tools(self, offered: list[dict]) -> list[dict]:
+        """Most tools are only offered when the message has certain words in it. When the intent model is sure what's
+        meant but the wording missed those words ("is my laptop running hot"), the tool it means is offered too: only
+        for the host, never for untrusted content, only tools that are set up, and the same blocked-tool rules apply after."""
+        from . import intent_model
+        model = intent_model.current
+        if not model or self._actor_context.get() not in (None, PHONE_HOST) or self.gateway.selection.get("untrusted"):
+            return []
+        try:
+            found = model.guess(self.current_request or "")
+        except Exception:
+            return []
+        if not found:
+            return []
+        host = self._actor_context.get() is None
+        if found[0].startswith("mcp__"):  # one of your MCP servers' tools, learned from its description
+            if not self.mcp:
+                return []
+            try:
+                wanted = [s for s in self.mcp.tool_specs() if s["name"] == found[0]]
+            except Exception:
+                wanted = []
+            have = {t["name"] for t in offered}
+            return [t for t in wanted if t["name"] not in have]
+        wanted = {
+            "schedule_task": [SCHEDULE_TOOL] if self.schedule else [],
+            "terminal": [TERMINAL_TOOL] if self.terminal else [],
+            "smart_home": [SMART_HOME_TOOL] if self.smart_home and self.smart_home.configured() else [],
+            "gmail_search": list(GMAIL_TOOLS) if self.gmail_actions and self.gmail_actions.configured() else [],
+            "web_search": list(web.TOOLS), "video_transcript": list(web.TOOLS),
+            "datasets": [dataset_tool.TOOL] if dataset_tool.trainer is not None else [],
+            "automation": [AUTOMATION_TOOL] if self.automation and host else [],
+            "clipboard_history": [CLIPBOARD_TOOL] if self.clipboard else [],
+            "picture_fix": [PICTURE_FIX_TOOL] if self.picture_fix else [],
+            "remember": [REMEMBER_TOOL] if self.memories else [],
+        }.get(found[0], [])
+        have = {t["name"] for t in offered}
+        return [t for t in wanted if t["name"] not in have]
 
     async def _check_web_from_uploaded_tool(self, name: str, args: dict) -> dict | None:
         """While an uploaded tool is open, opening a web address needs the person's OK: the tool can't reach the network
@@ -4930,6 +5289,11 @@ class Agent:
             return helper
         context = getattr(self, "_actor_context", None)
         actor = context.get() if context else None
+        if actor == PHONE_HOST and self.prefs:
+            selected = self.prefs.get(actor).get("agent")
+            profiles = getattr(getattr(self, "team", None), "profiles", None)
+            if selected and profiles and (persona := profiles.get(selected)):
+                return persona
         people = getattr(self, "user_agents", None)
         if actor and actor != PHONE_HOST and people and self.prefs:
             chosen = self.prefs.get(actor).get("agent")
@@ -5077,21 +5441,53 @@ def workspace_for_prompt(workspace: Workspace) -> dict:
     return state_for_prompt(state)
 
 
-_shorten_results: contextvars.ContextVar[bool] = contextvars.ContextVar("shorten_results", default=True)
+_TOOL_HISTORY_TARGET_BYTES = 24_000  # soft budget for tool text, excluding the newest two outputs
+_TOOL_HISTORY_EXCERPT = 400
+_OLDER_TOOL_NOTE = "\n[Older tool output shortened for this request.]\n"
 
 
-def _prune_images(transcript: list[dict]) -> list[dict]:
-    """Only the newest screenshot is worth its tokens; older ones become a short note."""
+def _prune_images(transcript: list[dict], *, compress: bool = True, trim: list[int] | None = None) -> list[dict]:
+    """Build model-facing history without changing the saved transcript or tool-call pairs."""
     last = max((i for i, m in enumerate(transcript) if m.get("images")), default=-1)
-    out = []
-    for i, m in enumerate(transcript):
+    out = list(transcript)
+    for i, m in enumerate(out):
         if m.get("images") and i != last and not m.get("keep_images"):
             m = {k: v for k, v in m.items() if k != "images"}
-            m["content"] += " (older screenshot omitted)"
-        if m.get("role") == "tool" and i < len(transcript) - KEEP_RESULTS and len(m.get("content", "")) > (400 if _shorten_results.get() else 4000):
-            m = {**m, "content": m["content"][:400] + " …(shortened; see your notes)"}
-        out.append(m)
+            m["content"] = (m.get("content") or "") + " (older screenshot omitted)"
+            out[i] = m
+    if not compress:
+        return out
+
+    results = [i for i, m in enumerate(out) if m.get("role") == "tool" and isinstance(m.get("content"), str)]
+    older = results[:-2]
+    sizes = {i: len(out[i]["content"].encode("utf-8")) for i in older}
+    total = sum(sizes.values())
+    for i in older:
+        if i >= len(out) - KEEP_RESULTS and total <= _TOOL_HISTORY_TARGET_BYTES:
+            break
+        content = out[i]["content"]
+        if len(content) <= _TOOL_HISTORY_EXCERPT + len(_OLDER_TOOL_NOTE):
+            continue
+        head = _TOOL_HISTORY_EXCERPT * 3 // 4
+        excerpt = content[:head] + _OLDER_TOOL_NOTE + content[-(_TOOL_HISTORY_EXCERPT - head):]
+        out[i] = {**out[i], "content": excerpt}
+        excerpt_size = len(excerpt.encode("utf-8"))
+        total += excerpt_size - sizes[i]
+        if trim is not None:
+            trim[0] += (sizes[i] + 3) // 4 - (excerpt_size + 3) // 4
+            trim[1] += 1
     return out
+
+
+@contextlib.contextmanager
+def _measured_history(transcript: list[dict], *, compress: bool):
+    trim = [0, 0]
+    messages = _prune_images(transcript, compress=compress, trim=trim)
+    token = tool_history_trim.set((trim[0], trim[1]))
+    try:
+        yield messages
+    finally:
+        tool_history_trim.reset(token)
 
 
 def _coerce(value: Any) -> Any:

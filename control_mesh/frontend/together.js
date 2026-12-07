@@ -117,7 +117,7 @@
 
   // -- the host: one person's limits ------------------------------------------------------------------------
   window.addPersonLimits = (card, user) => {
-    const more = el("details", "person-limits"); more.append(el("summary", "", "Helpers, credits, teams and AI sign-ins"));
+    const more = el("details", "person-limits"); more.append(el("summary", "", "AI sign-in limits and permissions"));
     const body = el("div", "stack-form"); more.append(body);
     let loaded = false;
     more.ontoggle = async () => { if (more.open && !loaded) { loaded = true; await fill(); } };
@@ -132,6 +132,7 @@
       helpers.value = r.helpers; helpers.onchange = () => change({ helpers: Number(helpers.value) });
       const hl = el("label", "", "Helper AIs "); hl.append(helpers); body.append(hl);
       const toggle = (label, key, on) => { const l = el("label", "check-row"); const c = el("input"); c.type = "checkbox"; c.checked = on; c.onchange = () => change({ [key]: c.checked }); l.append(c, " " + label); return l; };
+      if (user.user_id !== "*") body.append(toggle("Chat Only (no AI tools, browsing, apps or devices)", "chat_only", r.chat_only));
       body.append(toggle("May give credits to others", "can_give", r.can_give));
       if (r.can_give) { const g = num(r.give_max, "Most credits a day"); body.append(el("small", "muted", "Most they can give a day (0: no cap)"), g, btn("Save", "button", () => change({ give_max: Number(g.value) }))); }
       body.append(toggle("May make and join teams", "can_team", r.can_team));
@@ -151,20 +152,30 @@
       if (r.own_agents) { const m = num(r.own_max, "Most agents of their own"); m.step = "1"; m.max = "50"; agents.append(el("small", "muted", "How many of their own"), m, btn("Save", "button", () => change({ own_max: Number(m.value) }))); }
       agents.append(el("small", "muted", "They get your agents' name, look, job and manner, not their standing instructions. What they make is theirs: you won't see it."));
       body.append(agents);
+      body.append(el('h3', '', 'AI sign-in token limits'));
+      if (!d.accounts.length) body.append(el('p', 'muted', 'No AI sign-ins are configured on the host. There is nothing to set a model limit for yet.'));
       for (const a of d.accounts) {
         const box = el("div", "team-box");
         box.append(toggle(`${a.label}${user.user_id !== "*" && !a.own ? " (same as Everyone)" : ""}`, "on", a.on));
         box.lastChild.querySelector("input").onchange = (e) => change({ account: a.account, on: e.target.checked });
         if (user.user_id !== "*" && a.own) box.append(btn("Same as Everyone", "text-button", () => change({ account: a.account, follow_everyone: true })));
-        if (a.on) {
-          const daily = num(a.daily, `Daily credits on ${a.label}`);
-          box.append(el("small", "muted", `Daily credits (0: no cap) · ${Number(a.used || 0).toLocaleString()} used today`), daily, btn("Save", "button", () => change({ account: a.account, daily: Number(daily.value) })));
-          for (const [id, name] of a.choices.length > 1 ? a.choices : []) {
-            const rule = (a.model_rules || {})[id] || { on: true };
-            const l = el("label", "check-row"); const c = el("input"); c.type = "checkbox"; c.checked = rule.on !== false;
-            c.onchange = () => change({ account: a.account, model: id, model_on: c.checked }); l.append(c, ` ${name}`); box.append(l);
-          }
+        if (!a.on) box.append(el('small', 'muted', 'Access is off. Saving a limit does not turn it on.'));
+        const daily = num(a.daily, 'Daily estimated token credits on ' + a.label);
+        daily.step = '1';
+        daily.max = '100000000';
+        box.append(el('small', 'muted', 'Estimated token credits. 0 means no cap. The account limit applies across all its models. These limits are separate from provider quotas, and the last reply can go over. Resets at midnight UTC.'), el('small', 'muted', 'All models: ' + Number(a.used || 0).toLocaleString() + ' used today'), daily, btn('Save account limit', 'button', () => { if (daily.value !== '' && daily.reportValidity()) return change({ account: a.account, daily: Number(daily.value) }); }));
+        const overrides = el('details', 'person-limits');
+        overrides.append(el('summary', '', 'Advanced model permissions and existing limits'));
+        for (const [id, name] of a.choices) {
+          const rule = (a.model_rules || {})[id] || { on: true };
+          const l = el('label', 'check-row'); const c = el('input'); c.type = 'checkbox'; c.checked = rule.on !== false;
+          c.onchange = () => change({ account: a.account, model: id, model_on: c.checked }); l.append(c, ' ' + name); overrides.append(l);
+          const limit = num(rule.daily || 0, 'Daily estimated token credits for ' + name);
+          limit.step = '1';
+          limit.max = '100000000';
+          overrides.append(el('small', 'muted', Number(a.used_models?.[id] || 0).toLocaleString() + ' used today'), limit, btn('Save ' + name + ' limit', 'button', () => { if (limit.value !== '' && limit.reportValidity()) return change({ account: a.account, model: id, model_daily: Number(limit.value) }); }));
         }
+        if (a.choices.length) box.append(overrides);
         body.append(box);
       }
     }

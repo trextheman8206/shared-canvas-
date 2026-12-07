@@ -6,6 +6,7 @@ private to its owner. Layout: <root>/<owner>/chats.json (the index) and <root>/<
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import uuid
@@ -408,11 +409,67 @@ class ChatStore:
         if self.root.exists():
             for folder in self.root.iterdir():
                 if folder.is_dir() and OWNER.fullmatch(folder.name):
-                    gone += self.book(None if folder.name == "host" else folder.name).forget_old_private()
+                    if folder.name == PHONE_HOST:
+                        if (folder / "chats.json").is_file():
+                            gone += ChatBook(folder).forget_old_private()
+                    else:
+                        gone += self.book(None if folder.name == "host" else folder.name).forget_old_private()
         return gone
 
     def book(self, actor: str | None) -> ChatBook:
-        owner = owner_key(actor)
+        owner = owner_key(None if actor == PHONE_HOST else actor)
         if owner not in self._books:
-            self._books[owner] = ChatBook(self.root / owner)
+            book = ChatBook(self.root / owner)
+            if owner == "host":
+                try:
+                    self._bring_phone_chats(book)
+                except (OSError, ValueError, TypeError, KeyError, AttributeError):
+                    logging.getLogger(__name__).warning("Could not import the old phone library; left its original files intact.")
+            self._books[owner] = book
         return self._books[owner]
+
+    def _bring_phone_chats(self, book: ChatBook) -> None:
+        """Copy old phone chats once. Keep the existing phone folder as a backup."""
+        legacy = self.root / PHONE_HOST
+        if book.index.get("phone_chat_sync_v1") or not (legacy / "chats.json").is_file():
+            return
+        index = json.loads((legacy / "chats.json").read_text("utf-8"))
+        folders = deepcopy(book.index["folders"])
+        known_folders = {f["id"] for f in folders}
+        folder_map = {}
+        for folder in index.get("folders", []):
+            old_id = folder.get("id")
+            if not isinstance(old_id, str) or not CHAT_ID.fullmatch(old_id):
+                continue
+            new_id = uuid.uuid4().hex[:12] if old_id in known_folders else old_id
+            known_folders.add(new_id)
+            folder_map[old_id] = new_id
+            folders.append({**folder, "id": new_id})
+        records = deepcopy(book.index["chats"])
+        known_chats = {c["id"] for c in records}
+        imports = {}
+        for chat in index.get("chats", []):
+            old_id = chat.get("id")
+            if not isinstance(old_id, str) or not CHAT_ID.fullmatch(old_id) or old_id in imports:
+                continue
+            path = legacy / f"{old_id}.json"
+            if not path.is_file() and chat.get("title") == "New chat":
+                continue
+            new_id = uuid.uuid4().hex[:12] if old_id in known_chats else old_id
+            known_chats.add(new_id)
+            imports[old_id] = (new_id, chat, path)
+        for new_id, chat, path in imports.values():
+            item = {**chat, "id": new_id, "folder": folder_map.get(chat.get("folder"))}
+            if "parent" in item:
+                parent = imports.get(chat["parent"])
+                if parent:
+                    item["parent"] = parent[0]
+                else:
+                    item.pop("parent")
+            if path.is_file():
+                messages = json.loads(path.read_text("utf-8"))
+                _write_json(book.folder / f"{new_id}.json", messages)
+            records.append(item)
+        updated = {**book.index, "folders": folders, "chats": records, "phone_chat_sync_v1": True}
+        _write_json(book.index_path, updated)
+        book.index = updated

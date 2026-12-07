@@ -7,8 +7,15 @@ import uuid
 
 from fastapi import WebSocket
 
+from .chats import PHONE_HOST
+
 SEND_TIMEOUT = 5.0
 MAX_PENDING_SENDS = 8
+
+
+def owner_chat_event(msg: dict) -> bool:
+    kind = msg.get("type")
+    return kind in ("chats", "agent_status") or (kind in ("chat", "chat_delta", "thinking", "context_usage") and bool(msg.get("chat_id")))
 
 
 class Hub:
@@ -41,7 +48,10 @@ class Hub:
     def _wants(self, cid: str, msg: dict) -> bool:
         """A user's connection only hears about that user, plus which model is in use."""
         actor = self._actors.get(cid)
-        return actor is None or msg.get("actor_id") == actor or msg.get("type") == "gateway"
+        source = msg.get("actor_id")
+        if actor == PHONE_HOST and source is None and owner_chat_event(msg):
+            return True
+        return actor is None or source == actor or msg.get("type") == "gateway"
 
     async def send(self, cid: str, msg: dict) -> None:
         await self._send_text(cid, json.dumps(msg, separators=(",", ":"), ensure_ascii=False))
@@ -69,7 +79,9 @@ class Hub:
         if not targets:
             return
         text = json.dumps(msg, separators=(",", ":"), ensure_ascii=False)  # once, however many are listening
-        await asyncio.gather(*(self._send_text(cid, text) for cid in targets))
+        same_owner = msg.get("actor_id") == PHONE_HOST and owner_chat_event(msg)
+        desktop_text = json.dumps({k: v for k, v in msg.items() if k != "actor_id"}, separators=(",", ":"), ensure_ascii=False) if same_owner else text
+        await asyncio.gather(*(self._send_text(cid, desktop_text if same_owner and cid not in self._actors else text) for cid in targets))
 
     async def to_one_of(self, actor: str, msg: dict) -> None:
         """Just one of a user's connections: for something that must only happen once."""
@@ -78,6 +90,9 @@ class Hub:
             await self.send(cid, {**msg, "actor_id": actor})
 
     async def to_actor(self, actor: str, msg: dict, exclude: str | None = None) -> None:
-        """Private to one user: their canvas and files never pass through anyone else's connection."""
+        """One account's devices see its chat events; all other events stay on the requesting device."""
+        if actor == PHONE_HOST and owner_chat_event(msg):
+            await self.broadcast({**msg, "actor_id": actor}, exclude=exclude)
+            return
         await asyncio.gather(*(self.send(cid, {**msg, "actor_id": actor}) for cid, who in list(self._actors.items())
                                if who == actor and cid != exclude))

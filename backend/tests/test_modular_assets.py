@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
-from app.agent import Agent
+from app.agent import Agent, should_build_modular
 from app.code_workflow import (
     asset_filename,
     asset_source_from_reply,
@@ -222,3 +222,15 @@ def test_richness_score_and_batch_priority(tmp_path: Path):
     selected = [json.loads(ln) for ln in out.read_text("utf-8").splitlines()]
     three_asks = [r["messages"][0]["content"] for r in selected if r["category"] == "threejs"]
     assert three_asks and "3D forest coin collector game" in three_asks
+
+
+def test_broad_game_modular_breakdown_and_character_anatomy():
+    assert should_build_modular("build a 3D war game with player, guns, trees, and rocks") is True
+    assert should_build_modular("create an open world rpg game with a hero, weapons, trees, boulders, and huts in the forest") is True
+    assert should_build_modular("make a snake game") is False
+    assert should_build_modular("build a calculator") is False
+    assert should_build_modular("build a 3D war game", has_assets=True) is False
+
+    char_prompt = build_asset_prompt("soldier", kind="character", mode="3d")
+    for zone in ("feet", "legs", "torso & stomach", "arms", "hands", "head/face"):
+        assert zone in char_prompt

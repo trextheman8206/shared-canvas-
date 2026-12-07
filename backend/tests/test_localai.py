@@ -51,13 +51,22 @@ def test_finds_models_from_every_app(home):
     assert found["me/Mine/Mine.gguf"]["source"] == "app" and found["acme/Tiny/Tiny.gguf"]["source"] == "Hugging Face"
 
 
-def test_only_our_own_downloads_can_be_deleted(home):
-    theirs = touch(home / ".lmstudio/models/org/X/X.gguf")
+def test_only_models_that_are_safe_to_delete_can_be(home):
+    """Ours and LM Studio's can be deleted (the person confirms in Models); Ollama's blobs are shared between models, so never."""
+    lmstudio = touch(home / ".lmstudio/models/org/X/X.gguf")
     ours = touch(home / "app/models/me/Y/Y.gguf")
+    blob = touch(home / ".ollama/models/blobs/sha256-bbb")
+    manifest = home / ".ollama/models/manifests/registry.ollama.ai/library/llama/1b"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"layers": [{"mediaType": "application/vnd.ollama.image.model", "digest": "sha256:bbb"}]}))
     library = localai.Library(home / "app")
     with pytest.raises(PermissionError):
-        library.delete("org/X/X.gguf")
-    assert theirs.exists()
+        library.delete("ollama/llama:1b")
+    assert blob.exists()
+    with pytest.raises(PermissionError):
+        library.delete("no/such/model.gguf")
+    library.delete("org/X/X.gguf")
+    assert not lmstudio.exists()
     library.delete("me/Y/Y.gguf")
     assert not ours.exists()
 
@@ -140,6 +149,29 @@ def test_mini_ai_choice(home, monkeypatch):
     assert localai.speed_flags(None, runner.speed_mode()) == ["--spec-type", "ngram-mod"]
     flags = localai.speed_flags(library.find("q/Qwen2.5-Coder-0.5B.gguf"), "on")
     assert "-md" in flags and "draft-simple" in flags
+
+
+def tiny_gguf(path, numbers: dict) -> None:
+    """Just a GGUF header with whole-number metadata: enough for the metadata reader."""
+    import struct
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = b"GGUF" + struct.pack("<IQQ", 3, 0, len(numbers))
+    for key, value in numbers.items():
+        out += struct.pack("<Q", len(key)) + key.encode() + struct.pack("<II", 4, value)
+    path.write_bytes(out)
+
+
+def test_models_with_their_own_guesser(tmp_path):
+    own, plain = tmp_path / "own.gguf", tmp_path / "plain.gguf"
+    tiny_gguf(own, {"qwen35.block_count": 33, "qwen35.nextn_predict_layers": 1, "qwen35.full_attention_interval": 4})
+    tiny_gguf(plain, {"qwen2.block_count": 28})
+    assert localai.has_built_in_guesser(str(own)) and not localai.has_built_in_guesser(str(plain))
+    assert localai.sampling_for(str(own))["top_k"] == 20 and localai.sampling_for(str(own))["repeat_penalty"] == 1.0
+    assert localai.sampling_for(str(plain)) == {}, "other families keep the runner's defaults"
+    assert localai.speed_flags(None, "on", True) == ["--spec-type", "draft-mtp"]
+    assert localai.speed_flags(None, "off", True) == [], "off stays off"
+    assert "draft-simple" in localai.speed_flags({"path": "mini.gguf"}, "on", True), "a chosen mini model still wins"
+    assert localai.speed_flags(None, "on") == ["--spec-type", "ngram-mod"], "other models keep the repeat guesser"
 
 
 def test_provider_says_when_there_is_no_model(home):

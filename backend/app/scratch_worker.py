@@ -32,12 +32,17 @@ def say(**fields):
     print(json.dumps(fields), flush=True)
 
 
+MAX_TOKENS = 150_000_000  # about 600 MB of memory while training; wikitext-103 is about 120 million
+
+
 def rows_of(path):
-    for line in Path(path).read_text("utf-8").splitlines():
-        try:
-            yield json.loads(line)
-        except json.JSONDecodeError:
-            continue
+    """One row at a time, so a dataset of millions of rows never has to fit in memory."""
+    with Path(path).open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
 
 
 def words_of(row):
@@ -52,8 +57,10 @@ def words_of(row):
 
 def text_of(row):
     """All the words of a row, whatever shape it comes in."""
-    if isinstance(row.get("messages"), list):
-        return "\n".join(str(m.get("content", "")) for m in row["messages"] if isinstance(m, dict))
+    if isinstance(row.get("messages"), list):  # tool calls written out as text, so a model made from scratch learns them too
+        return "\n".join(f"{m.get('role', 'user')}: {m.get('content') or ''}" + "".join(
+            f"\n<tool_call>{json.dumps({'name': (c.get('function') or c).get('name'), 'arguments': (c.get('function') or c).get('arguments')}, ensure_ascii=False)}</tool_call>"
+            for c in m.get("tool_calls") or [] if isinstance(c, dict)) for m in row["messages"] if isinstance(m, dict))
     if isinstance(row.get("conversations"), list):
         return "\n".join(str(m.get("value") or m.get("content") or "") for m in row["conversations"] if isinstance(m, dict))
     return "\n".join(str(v) for v in row.values() if isinstance(v, str))
@@ -76,24 +83,46 @@ def train_text(a):
     tokenizer = AutoTokenizer.from_pretrained(TOKENIZER)
     tokenizer.pad_token = tokenizer.eos_token
     say(stage="loading", text="Reading the dataset")
-    stream = []
+    from array import array
+    stream = array("H")  # the tokenizer's 50,257 words each fit in 2 bytes
+    texts, cut_short = [], False
+
+    def take(batch):
+        for ids in tokenizer(batch)["input_ids"]:
+            stream.extend(ids)
+            stream.append(tokenizer.eos_token_id)
+
     for row in rows_of(a.data):
-        stream += tokenizer(text_of(row))["input_ids"] + [tokenizer.eos_token_id]
-        if len(stream) > 4_000_000:
-            break
+        text = text_of(row)
+        if not text.strip():
+            continue  # blank rows (wikitext has thousands) teach nothing
+        texts.append(text)
+        if len(texts) == 2000:
+            take(texts)
+            texts = []
+            say(stage="loading", text=f"Reading the dataset: {len(stream):,} tokens so far")
+            if len(stream) >= MAX_TOKENS:
+                cut_short = True
+                break
+    if texts:
+        take(texts)
     if len(stream) < 200:
         raise SystemExit("There isn't enough text in that dataset to learn from.")
     context = 256
     model = GPT2LMHeadModel(GPT2Config(vocab_size=tokenizer.vocab_size, n_positions=context, n_ctx=context, bos_token_id=tokenizer.eos_token_id, eos_token_id=tokenizer.eos_token_id, **TEXT_SIZES[a.size])).to(device)
-    data = torch.tensor(stream, dtype=torch.long)
-    say(stage="training", text=f"{len(stream):,} tokens of text, a model of {sum(p.numel() for p in model.parameters()):,} numbers", total=a.steps, examples=len(stream))
+    import numpy as np
+    data = torch.from_numpy(np.frombuffer(stream, dtype=np.uint16).astype(np.int32))
+    seen = a.steps * 16 * context
+    say(stage="training", text=f"{len(stream):,} tokens of text{' (the most it reads)' if cut_short else ''}, a model of {sum(p.numel() for p in model.parameters()):,} numbers. "
+                               f"{a.steps:,} steps read about {seen:,} tokens: {'less than once through it' if seen < len(stream) else f'about {seen / len(stream):.1f} times through it'}.",
+        total=a.steps, examples=len(stream))
     optimiser = torch.optim.AdamW(model.parameters(), lr=a.rate)
     started, smooth = time.time(), None
     batch_size = 16
     model.train()
     for step in range(1, a.steps + 1):
         picks = torch.randint(0, max(1, len(data) - context - 1), (batch_size,))
-        batch = torch.stack([data[i:i + context] for i in picks]).to(device)
+        batch = torch.stack([data[i:i + context] for i in picks]).long().to(device)
         loss = model(input_ids=batch, labels=batch).loss
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

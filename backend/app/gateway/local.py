@@ -1,6 +1,9 @@
 """The built-in model: llama.cpp started by this app, so LM Studio and Ollama aren't needed."""
 from __future__ import annotations
 
+import asyncio
+
+from ..localai import sampling_for
 from .base import Completion, ProviderError
 from .openai_compat import OpenAICompatProvider
 
@@ -24,6 +27,7 @@ class LocalProvider(OpenAICompatProvider):
                 raise ProviderError(str(e)) from e
             self.base_url, self.vision = self.runner.base_url, bool(model.get("vision_file"))
             self.context_model = model["name"]
+            self.sampling = await asyncio.to_thread(sampling_for, model["path"]) if model.get("path") else {}
             self.context_limit = self.runner.context_limit
             result = await super().chat_completion(messages, tools, on_progress)
             if self.timings:

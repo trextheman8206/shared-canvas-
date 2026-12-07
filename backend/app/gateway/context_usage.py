@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 import time
 
 from .base import estimate_tokens, reply_stream
@@ -27,6 +28,9 @@ def token_count(value) -> int | None:
     return value if type(value) is int and value >= 0 else None
 
 
+tool_history_trim: ContextVar[tuple[int, int]] = ContextVar("tool_history_trim", default=(0, 0))
+
+
 model_listener = None  # set by main: told which model a request is going to (the token speed log keeps it)
 
 
@@ -40,6 +44,9 @@ async def begin_context(messages, tools, model, limit, vision):
     stream.last_request = (messages, tools)  # kept in memory only, for Context's details
     snapshot = {"model": (model or "").split("::", 1)[-1], "limit": token_count(limit) or None, "at": time.time(),
                 "counts": counts, "images": images, "input": None, "generated": None}
+    saved, shortened = tool_history_trim.get()
+    if saved > 0:
+        snapshot.update(tool_history_tokens_saved=saved, tool_history_outputs_shortened=shortened)
     await stream.on_context(snapshot)
     return snapshot
 

@@ -1,11 +1,14 @@
 import asyncio
 import json
+import sys
 import time
+from pathlib import Path
 
 import websockets
 
-from backend.notices import Notices
-from test_remote_users import host_client, user_client, next_where
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "control_mesh"))  # so it runs on its own, not only after test_remote_users
+from test_remote_users import host_client, user_client, next_where  # noqa: E402
+from backend.notices import Notices  # noqa: E402
 
 
 def test_notification_survives_restart_and_only_its_device_can_ack(tmp_path):

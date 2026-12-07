@@ -14,7 +14,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from .chats import owner_key
+from .chats import PHONE_HOST, owner_key
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 USER_QUOTA_BYTES = 2 * 1024 * 1024 * 1024
@@ -83,10 +83,12 @@ class AssetStore:
     def path(self, actor: str | None, asset_id: str) -> Path:
         if not ASSET_ID.fullmatch(str(asset_id)):
             raise KeyError(asset_id)
-        match = next(self.folder(actor).glob(f"{asset_id}__*"), None)
-        if not match or match.name.endswith(".part"):
-            raise KeyError(asset_id)
-        return match
+        owners = (actor, PHONE_HOST if actor is None else None) if actor in (None, PHONE_HOST) else (actor,)
+        for owner in owners:
+            match = next((p for p in self.folder(owner).glob(f"{asset_id}__*") if not p.name.endswith(".part")), None)
+            if match is not None:
+                return match
+        raise KeyError(asset_id)
 
     def get(self, actor: str | None, asset_id: str) -> dict:
         return self._describe(self.path(actor, asset_id))

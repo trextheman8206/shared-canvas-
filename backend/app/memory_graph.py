@@ -1,5 +1,5 @@
 """The memory graph (cognee's idea, built small): what the AI remembers, joined up. Each note or lesson is read once by
-the small model into facts like (Jamie) -[likes]-> (Cyberpunk: Edgerunners), and facts that share a name join up, so
+the small model into facts like (Sam) -[likes]-> (Cyberpunk: Edgerunners), and facts that share a name join up, so
 "what do you know about my brother?" follows the links instead of hoping one note has the right words.
 
 Cheap on purpose: a memory is read once (and again only if it changes), in the background, a few at a time, when the AI
@@ -16,7 +16,7 @@ from pathlib import Path
 BATCH = 6          # memories read per background pass
 MAX_FACTS = 12     # per memory
 TOOL = {"name": "memory_graph", "description": "What you remember about someone or something, joined up: facts from your notes and lessons "
-        "that mention it, and the things those are linked to. name: who or what (e.g. 'my brother', 'Netflix', 'Jamie').",
+        "that mention it, and the things those are linked to. name: who or what (e.g. 'my brother', 'Netflix', 'Sam').",
         "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}}
 WORDS = re.compile(r"\b(what do you (know|remember)|do you remember|who is|who's|tell me about (my|me)|about me|my (family|brother|sister|"
                    r"mom|mum|dad|wife|husband|girlfriend|boyfriend|friend|kids?|son|daughter|dog|cat|job|work))\b", re.I)

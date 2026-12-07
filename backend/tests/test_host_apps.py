@@ -98,7 +98,7 @@ def test_users_dont_get_the_hosts_apps_until_allowed(tmp_path):
     assert not HOST_ONLY_TOOLS & {t["id"] for t in registry.list("sam")}
     assert HOST_ONLY_TOOLS <= {t["id"] for t in registry.list()}
     registry.granted = {"sample-godot"}
-    assert {t["id"] for t in registry.list("sam")} & HOST_ONLY_TOOLS == {"sample-godot"}
+    assert not {t["id"] for t in registry.list("sam")} & HOST_ONLY_TOOLS  # a host setting cannot expose native apps to guests
 
 
 def test_the_apps_say_they_are_mcp_and_have_no_prompt_box(tmp_path):
@@ -219,13 +219,13 @@ def test_everyone_has_their_own_folder_and_the_ai_stays_in_it(tmp_path):
     assert apps.path_problem(one, {"directory": "C:/Windows"})
 
 
-def test_only_the_host_gets_every_app_until_a_user_is_let_in(tmp_path):
+def test_native_editors_are_exclusive_to_the_host_even_with_legacy_shares(tmp_path):
     from app.chats import PHONE_HOST
     apps = people(tmp_path)
     assert apps.allowed_for(None) == apps.allowed_for(PHONE_HOST) == {"blender", "godot", "obsidian", "pen"}
     assert apps.allowed_for("c" * 32) == set()
     apps.granted = lambda: {"sample-godot", "sample-pen"}
-    assert apps.allowed_for("c" * 32) == {"godot"}  # Pen is never shared, even if asked
+    assert apps.allowed_for("c" * 32) == set()  # Legacy shares cannot expose the Windows host.
 
 
 def test_the_window_takes_the_shape_of_the_screen():

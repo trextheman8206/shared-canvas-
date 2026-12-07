@@ -121,7 +121,7 @@ def test_catalog():
 
     board = manifest_of("whiteboard.html")
     assert names["sample-whiteboard"] == "Whiteboard"
-    assert set(board["actions"]) == {"add_sticky", "resize_sticky", "connect", "add_shape", "arrange_grid", "clear", "list"}
+    assert set(board["actions"]) == {"add_sticky", "resize_sticky", "connect", "add_shape", "arrange_grid", "clear", "list", "look", "flowchart"}
     ws = {"sticky:ideas": {"text": "Ideas", "x": 60, "y": 60, "color": "yellow"}}
     act = lambda n, **a: [("invoke_action", {"name": n, "args": a})]  # noqa: E731
     assert plan("add stickies: ideas, risks and next steps", ws, board) == act("add_sticky", items=["ideas", "risks", "next steps"])

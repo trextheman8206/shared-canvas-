@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.agent import gave_up, narrates_action, next_step_hints  # noqa: E402
 from app.computer import scroll_clicks  # noqa: E402
 
-REQUEST = ("Hey Nova, can you please open up Netflix for me? Click on my profile, which is Jamie, and then go find "
+REQUEST = ("Hey Nova, can you please open up Netflix for me? Click on my profile, which is Sam, and then go find "
            "the search button and then look up Cyberpunk. Find it, and then put on an episode of Cyberpunk.")
 TITLE_PAGE = ['[1] button "Back"', '[2] button "Search"', '[3] text "Cyberpunk: Edgerunners"', '[4] button "Play"',
               '[5] button "My List"', '[6] button "Episode 1 Let You Down"', '[7] button "Episode 2 Like A Boy"',
@@ -27,7 +27,7 @@ FINAL = [
     "Done — Cyberpunk: Edgerunners is now playing.",
     "I opened Netflix, searched for Cyberpunk and pressed play. All set!",
     "Netflix isn't installed, so I couldn't open it.",
-    "Which profile should I pick? I see Jamie and Kids.",
+    "Which profile should I pick? I see Sam and Kids.",
     "",
     "Finished searching — the show is playing.",
 ]
@@ -66,7 +66,7 @@ def test_needs_computer():
     """With computer control off, clear desktop tasks stop before the model (which would only refuse)."""
     from app.agent import needs_computer
     tools = [{"id": "sample-planner", "name": "Planner"}, {"id": "sample-kanban", "name": "Kanban board"}]
-    assert needs_computer("1. Use computer use to open up Netflix. 2. Click on my profile, which is Jamie.", tools)
+    assert needs_computer("1. Use computer use to open up Netflix. 2. Click on my profile, which is Sam.", tools)
     assert needs_computer(REQUEST, tools)                       # "open up Netflix for me? Click on ..."
     assert needs_computer("take a screenshot of my screen", tools)
     assert not needs_computer("open the planner", tools)        # a canvas tool, no computer needed

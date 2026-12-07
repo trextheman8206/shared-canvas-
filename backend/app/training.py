@@ -29,8 +29,8 @@ REPO = re.compile(r"[A-Za-z0-9][\w.-]*(?:/[\w.-]+)?")
 CONFIG = re.compile(r"[\w.\- ]{1,100}")
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 LLAMA_TAG = "b12081"
-PACKAGES = ["transformers", "peft", "accelerate", "safetensors", "sentencepiece", "protobuf", "gguf", "numpy", "tiktoken", "pillow", "diffusers"]
-EXTRAS = {"PIL": "pillow", "diffusers": "diffusers"}  # added since the first version, for setups from before
+PACKAGES = ["transformers", "peft", "accelerate", "safetensors", "sentencepiece", "protobuf", "gguf", "numpy", "tiktoken", "pillow", "diffusers", "pyarrow"]
+EXTRAS = {"PIL": "pillow", "diffusers": "diffusers", "pyarrow": "pyarrow"}  # added since the first version, for setups from before
 MAX_MEDIA_ROWS = 2000
 MEDIA_HOSTS = re.compile(r"(^|\.)(huggingface\.co|hf\.co)$")
 MEDIA_SUFFIX = re.compile(r"\.(jpe?g|png|webp|gif|bmp|wav|mp3|flac|ogg|m4a|mp4|webm|mov|avi|mkv)$", re.I)
@@ -108,7 +108,9 @@ class Trainer:
                 for d in reply.json() if not d.get("private") and not d.get("gated")]
 
     @staticmethod
-    async def preview(dataset: str) -> dict:
+    async def preview(dataset: str, config: str = "", split: str = "") -> dict:
+        """A few real rows (blank ones skipped, so a dataset that starts with an empty line still shows something),
+        and every part of the dataset with how many rows it has, so the whole of one can be chosen."""
         dataset = _clean_repo(dataset)
         async with httpx.AsyncClient(timeout=30, follow_redirects=True) as client:
             splits = await client.get(f"{ROWS}/splits", params={"dataset": dataset})
@@ -117,13 +119,19 @@ class Trainer:
             found = splits.json().get("splits") or []
             if not found:
                 raise TrainingError("This dataset has no rows to show.")
-            pick = next((s for s in found if s["split"] == "train"), found[0])
-            first = await client.get(f"{ROWS}/first-rows", params={"dataset": dataset, "config": pick["config"], "split": pick["split"]})
+            pick = next((s for s in found if s["config"] == config and s["split"] == split), None) or next((s for s in found if s["split"] == "train"), found[0])
+            first, sizes = await asyncio.gather(client.get(f"{ROWS}/first-rows", params={"dataset": dataset, "config": pick["config"], "split": pick["split"]}),
+                                                client.get(f"{ROWS}/size", params={"dataset": dataset}))
             if first.status_code != 200:
                 raise TrainingError("Hugging Face couldn't read this dataset's rows. Try another.")
         data = first.json()
-        rows = [_flatten(r["row"]) for r in data.get("rows", [])[:5]]
-        return {"dataset": dataset, "config": pick["config"], "split": pick["split"], "rows": rows,
+        every = [_flatten(r["row"]) for r in data.get("rows", [])]
+        rows = [r for r in every if _has_words(r)][:3] or every[:3]
+        counts = {(s.get("config"), s.get("split")): s for s in ((sizes.json().get("size") or {}).get("splits") or [])} if sizes.status_code == 200 else {}
+        parts = [{"config": s["config"], "split": s["split"], "rows": (counts.get((s["config"], s["split"])) or {}).get("num_rows"),
+                  "bytes": (counts.get((s["config"], s["split"])) or {}).get("num_bytes_parquet_files")} for s in found]
+        return {"dataset": dataset, "config": pick["config"], "split": pick["split"], "rows": rows, "parts": parts,
+                "blank_first": bool(every) and not _has_words(every[0]),
                 "columns": [f["name"] for f in data.get("features", [])], "usable": any(_usable(r) for r in rows)}
 
     def local_datasets(self) -> list[dict]:
@@ -215,6 +223,26 @@ class Trainer:
             raise TrainingError("Fill in both boxes.")
         return self._append(path, [{"instruction": ask[:20000], "output": answer[:20000]}])
 
+    def add_chat_rows(self, name: str, rows: list[dict]) -> int:
+        """Whole conversations, tool calls and all: {"messages": [...], "tools": [...]}, the shape tool-calling training reads."""
+        path, about = self._mine(name)
+        if about["kind"] != "text":
+            raise TrainingError("Conversations go in a text dataset.")
+        kept = []
+        for row in rows:
+            messages = row.get("messages") if isinstance(row, dict) else None
+            if not isinstance(messages, list) or not messages or not all(isinstance(m, dict) and m.get("role") in ("system", "user", "assistant", "tool") for m in messages):
+                continue
+            if messages[-1]["role"] != "assistant" or not any(m["role"] == "user" for m in messages):
+                continue
+            clean = {"messages": [{k: v for k, v in m.items() if k in ("role", "content", "tool_calls", "name", "tool_call_id")} for m in messages]}
+            if isinstance(row.get("tools"), list):
+                clean["tools"] = row["tools"]
+            kept.append(clean)
+        if not kept:
+            raise TrainingError("None of those were whole conversations: each needs messages from a user, ending with the assistant.")
+        return self._append(path, kept)
+
     def add_media_row(self, name: str, filename: str, data: bytes, words: str) -> int:
         path, about = self._mine(name)
         kind = about["kind"]
@@ -296,17 +324,122 @@ class Trainer:
             shutil.rmtree(path.with_name(path.stem + "_files"), ignore_errors=True)
 
     def start_dataset(self, dataset: str, config: str, split: str, limit: int) -> None:
+        """limit 0 means the whole of that part of the dataset."""
+        self.start_fetch(dataset, lambda: self.download(dataset, config, split, limit))
+
+    def start_fetch(self, label: str, job: Callable[[], Awaitable[dict]]) -> None:
+        """Any dataset download, from any site: one at a time, with its progress shown in Datasets."""
         if self.dataset_task and not self.dataset_task.done():
             raise TrainingError("A dataset is already downloading.")
 
         async def run() -> None:
             try:
-                await self.download(dataset, config, split, limit)
-                self.dataset_note = ""
+                done = await job()
+                self.dataset_note = f"Finished: {done.get('name', label)} has {int(done.get('rows') or 0):,} rows."
             except Exception as e:
-                self.dataset_note = f"Couldn't get {dataset}: {str(e)[:200]}"
-        self.dataset_note = f"Getting {dataset}…"
+                self.dataset_note = f"Couldn't get {label}: {str(e)[:300]}"
+        self.dataset_note = f"Getting {label}…"
         self.dataset_task = asyncio.create_task(run())
+
+    def cancel_fetch(self) -> bool:
+        if self.dataset_task and not self.dataset_task.done():
+            self.dataset_task.cancel()
+            self.dataset_note = "Download stopped."
+            return True
+        return False
+
+    async def _pyarrow(self) -> str | None:
+        """The training Python, with pyarrow for reading Parquet; None if training hasn't been set up yet."""
+        if not self.python.exists():
+            return None
+        if not (self.root / "env" / "Lib" / "site-packages" / "pyarrow").exists():
+            self.dataset_note = "Getting the tool that reads whole datasets (pyarrow, about 30 MB)"
+            done = await asyncio.to_thread(subprocess.run, [str(self.python), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "pyarrow"],
+                                           capture_output=True, text=True, errors="replace", creationflags=NO_WINDOW, timeout=1800)
+            if done.returncode:
+                return None
+        return str(self.python)
+
+    async def convert_files(self, inputs: list[Path], target: Path, label: str, append: bool = False) -> int:
+        """Downloaded files (Parquet, CSV, JSON, JSON lines, text or a zip of them) into one dataset file."""
+        parquet = any(p.suffix.lower() == ".parquet" for p in inputs) or any(p.suffix.lower() == ".zip" and _zip_has_parquet(p) for p in inputs)
+        python = await self._pyarrow() if parquet else sys.executable
+        if not python:
+            raise TrainingError("This dataset comes as Parquet files, which need the training tools. Set up training once (start any training run), then try again.")
+        files = target.with_name(target.stem + "_files")
+        command = [python, "-I", str(Path(__file__).with_name("dataset_worker.py")), "--out", str(target), "--files", str(files), *(["--append"] if append else []), *map(str, inputs)]
+        env = {k: v for k, v in os.environ.items() if not re.search(r"KEY|TOKEN|SECRET|PASSWORD", k, re.I)}
+        process = await asyncio.create_subprocess_exec(*command, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, creationflags=NO_WINDOW, env=env)
+        count, errors = 0, b""
+        try:
+            async def read_errors() -> None:
+                nonlocal errors
+                errors = await process.stderr.read()
+            reading = asyncio.create_task(read_errors())
+            async for line in process.stdout:
+                try:
+                    m = json.loads(line)
+                except ValueError:
+                    continue
+                count = int(m.get("done", m.get("rows", count)))
+                self.dataset_note = f"Getting {label}: {count:,} rows so far"
+            await process.wait()
+            await reading
+        except asyncio.CancelledError:
+            process.kill()
+            raise
+        if process.returncode:
+            raise TrainingError(errors.decode("utf-8", "replace").strip().splitlines()[-1][:300] if errors.strip() else "Couldn't read those files.")
+        return count
+
+    async def _stream_to(self, client: httpx.AsyncClient, url: str, target: Path, label: str, headers: dict | None = None, max_bytes: int = 60 * 1024 ** 3) -> int:
+        got = 0
+        async with client.stream("GET", url, headers=headers or {}) as reply:
+            if reply.status_code != 200:
+                raise TrainingError(f"The download was refused ({reply.status_code}).")
+            total = int(reply.headers.get("content-length") or 0)
+            with target.open("wb") as out:
+                async for chunk in reply.aiter_bytes(1 << 20):
+                    got += len(chunk)
+                    if got > max_bytes:
+                        raise TrainingError("That's too big to download here.")
+                    out.write(chunk)
+                    self.dataset_note = f"Getting {label}: {got / 1e6:,.0f} MB{f' of {total / 1e6:,.0f} MB' if total else ''}"
+        return got
+
+    async def _download_whole(self, dataset: str, config: str, split: str, target: Path) -> int:
+        """All of one part of a Hugging Face dataset, from the Parquet copy Hugging Face keeps of every public dataset."""
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60, read=600), follow_redirects=True) as client:
+            listing = await client.get(f"{ROWS}/parquet", params={"dataset": dataset, "config": config, "split": split})
+            files = [f for f in (listing.json().get("parquet_files") or []) if f.get("config") == config and f.get("split") == split] if listing.status_code == 200 else []
+            if not files or not self.python.exists():
+                return 0  # no Parquet copy, or no training tools yet: the caller goes row by row instead
+            partial = bool(listing.json().get("partial"))
+            temp = target.with_name(target.stem + ".parts")
+            shutil.rmtree(temp, ignore_errors=True)
+            temp.mkdir(parents=True)
+            try:
+                parts = []
+                for n, f in enumerate(files, 1):
+                    part = temp / f"{n:04d}.parquet"
+                    await self._stream_to(client, f["url"], part, f"{dataset} (file {n} of {len(files)})")
+                    parts.append(part)
+                rows = await self.convert_files(parts, target, dataset)
+            finally:
+                shutil.rmtree(temp, ignore_errors=True)
+        if partial:
+            self.dataset_note = f"{dataset} is very big, so Hugging Face only keeps its first 5 GB as ready files: that's what you got."
+        return rows
+
+    @staticmethod
+    async def _parts_count(dataset: str) -> int:
+        """How many versions (configs) a dataset has, so each gets its own file instead of one replacing another."""
+        try:
+            async with httpx.AsyncClient(timeout=20, follow_redirects=True) as client:
+                reply = await client.get(f"{ROWS}/splits", params={"dataset": dataset})
+            return len({s["config"] for s in reply.json().get("splits") or []}) if reply.status_code == 200 else 1
+        except (httpx.HTTPError, ValueError):
+            return 1
 
     async def _keep_media(self, client: httpx.AsyncClient, row: dict, folder: Path, number: int) -> dict:
         """A dataset's rows give links to its pictures and sound, which don't last. This keeps the files."""
@@ -336,16 +469,27 @@ class Trainer:
         dataset = _clean_repo(dataset)
         if not CONFIG.fullmatch(str(config)) or not CONFIG.fullmatch(str(split)):
             raise TrainingError("Unknown part of that dataset.")
-        limit = max(10, min(MAX_ROWS, int(limit)))
+        whole = int(limit) <= 0
+        limit = 10 ** 12 if whole else max(10, min(MAX_ROWS, int(limit)))
         folder = self.root / "datasets"
         folder.mkdir(parents=True, exist_ok=True)
-        target = folder / (re.sub(r"[^\w.-]+", "_", dataset) + ".jsonl")
+        many = await self._parts_count(dataset)
+        stem = re.sub(r"[^\w.-]+", "_", dataset) + (f"__{re.sub(r'[^\w.-]+', '_', config)}" if many > 1 and config not in ("default", "") else "")
+        target = folder / (stem + ".jsonl")
+        if whole:
+            rows = await self._download_whole(dataset, config, split, target)
+            if rows:
+                return {"name": target.stem, "path": target.name, "rows": rows}
         saved = 0
         files = target.with_name(target.stem + "_files")
         async with httpx.AsyncClient(timeout=60, follow_redirects=True) as client:
             with target.open("w", encoding="utf-8") as out:
                 while saved < limit:
-                    reply = await client.get(f"{ROWS}/rows", params={"dataset": dataset, "config": config, "split": split, "offset": saved, "length": min(PAGE, limit - saved)})
+                    for wait in (0, 2, 5, 15, 30, 60):  # a long download gets asked to slow down now and then
+                        await asyncio.sleep(wait)
+                        reply = await client.get(f"{ROWS}/rows", params={"dataset": dataset, "config": config, "split": split, "offset": saved, "length": min(PAGE, limit - saved)})
+                        if reply.status_code not in (429, 500, 502, 503, 504):
+                            break
                     if reply.status_code != 200:
                         break
                     rows = reply.json().get("rows") or []
@@ -396,7 +540,8 @@ class Trainer:
     def bases(self) -> list[dict]:
         """What can be retrained: the small ones this app knows, and any you've fetched with Train your own."""
         folder = self.root / "bases"
-        fetched = [{"id": f"local:{p.name}", "name": p.name.replace("__", "/"), "about": "you fetched this"} for p in sorted(folder.iterdir())
+        fetched = [{"id": f"local:{p.name}", "name": p.name.removeprefix("own__") if p.name.startswith("own__") else p.name.replace("__", "/"),
+                    "about": "you made this here" if p.name.startswith("own__") else "you fetched this"} for p in sorted(folder.iterdir())
                    if p.is_dir() and not p.name.endswith(".part")] if folder.exists() else []
         return [*fetched, *BASE_MODELS]
 
@@ -476,6 +621,9 @@ class Trainer:
             if model.get("mini"):
                 continue
             base = next((repo for pattern, repo in BASE_BY_NAME if pattern.search(model["name"])), None)
+            own = self.base_folder("own/" + re.sub(rf"[-_.]?(?:{'|'.join(QUANTS)}|f16)$", "", Path(str(model.get("path") or model["name"])).stem, flags=re.I)) if getattr(self, "root", None) else None
+            if own is not None and (own / "config.json").exists():  # made or trimmed here: its original files were kept
+                base = f"local:{own.name}"
             gb = model["size"] / 1073741824
             weights = re.search(r"(\d+(?:\.\d+)?)B\b", model["name"])  # its size before it was squeezed down, when the name says
             why = "" if base else ("Too big to retrain on this computer's graphics card. You can still make a copy with its own instructions." if gb > TRAINABLE_GB or (weights and float(weights.group(1)) > TRAINABLE_BILLIONS)
@@ -627,6 +775,70 @@ class Trainer:
         self.task = asyncio.create_task(run())
         return self.job
 
+    def start_prune(self, base: str, method: str, amount: float, dataset: str, name: str, quant: str = "Q4_K_M") -> dict:
+        """Trims a model you can retrain (its original files are here): its least useful weights, or whole layers.
+        The result is a new model; the original stays. It's also kept as a base, so it can be trained a little to win back quality."""
+        if self.task and not self.task.done():
+            raise TrainingError("Something's already running here.")
+        if method not in ("weights", "layers"):
+            raise TrainingError("Unknown way of trimming.")
+        if base.startswith("local:"):
+            folder = self.root / "bases" / Path(base[6:]).name
+            if not (folder / "config.json").exists():
+                raise TrainingError("That model hasn't finished downloading yet.")
+            source = str(folder)
+        elif base in BASE_IDS:
+            source = base
+        else:
+            raise TrainingError("Pick one of the listed models.")
+        data = ""
+        if dataset:
+            path = self.root / "datasets" / Path(str(dataset)).name
+            if not path.exists():
+                raise TrainingError("That dataset isn't here any more.")
+            data = str(path)
+        amount = float(amount)
+        if method == "weights" and not 1 <= amount <= 90:
+            raise TrainingError("Trim between 1% and 90% of the weights.")
+        if method == "layers" and not 1 <= amount <= 64:
+            raise TrainingError("Take out between 1 and 64 layers.")
+        name = re.sub(r"[^\w-]+", "-", str(name or "trimmed")).strip("-")[:40] or "trimmed"
+        self._new_job(name=name, base=source.split("\\")[-1].replace("__", "/"), dataset=Path(data).stem if data else "", note="Starting", trim=True)
+        self.task = asyncio.create_task(self._prune(source, method, amount, data, name, self._clean_quant(quant)))
+        return self.job
+
+    async def _prune(self, source: str, method: str, amount: float, data: str, name: str, quant: str) -> None:
+        try:
+            await self.ensure_ready()
+            await self._set(note="Moving the model out of the graphics card")
+            await self.free_memory()
+            out = self.root / "runs" / name
+            shutil.rmtree(out, ignore_errors=True)
+            report: dict = {}
+            await self._work([str(self.python), "-I", str(Path(__file__).with_name("prune_worker.py")), "--model", source, "--out", str(out),
+                              "--method", method, "--amount", str(amount), *(["--data", data] if data else [])],
+                             on_line=lambda m: report.update(m) if m.get("stage") == "checked" else None)
+            await self._convert(out, name, quant)
+            keep = self.base_folder(f"own/{name}")
+            shutil.rmtree(keep, ignore_errors=True)
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(out), str(keep))
+            b, f = report.get("before") or {}, report.get("after") or {}
+            change = ""
+            if b.get("perplexity") and f.get("perplexity"):
+                worse = f["perplexity"] / b["perplexity"] - 1
+                change = (f" Its score went from {b['perplexity']} to {f['perplexity']} (lower is better): "
+                          + ("about the same." if abs(worse) < 0.03 else f"{worse:.0%} worse. Training it a little (Retrain, pick {name}) wins much of that back." if worse > 0 else f"{-worse:.0%} better."))
+            await self._set(state="done", note=f"Finished: {name} is in your models list. {report.get('what', '')}.{change}", finished=time.time(), trim_report=report)
+            if self.models_changed:
+                await self.models_changed()
+        except asyncio.CancelledError:
+            if self.process and self.process.poll() is None:
+                self.process.kill()
+            await self._set(state="stopped", note="Stopped.")
+        except Exception as e:
+            await self._set(state="error", note=str(e)[-500:])
+
     def start_scratch(self, kind: str, dataset: str, name: str, steps: int, size: str = "small", quant: str = "Q4_K_M", drop_dataset: bool = False) -> dict:
         """A new AI from an empty transformer."""
         if self.task and not self.task.done():
@@ -655,7 +867,10 @@ class Trainer:
             await self._work([str(self.python), "-I", str(worker), "--kind", kind, "--data", str(data), "--out", str(out), "--steps", str(steps), "--size", size, "--ffmpeg", self.ffmpeg])
             if kind == "text":
                 await self._convert(out, name, quant)
-                shutil.rmtree(out, ignore_errors=True)
+                keep = self.base_folder(f"own/{name}")  # its original files, small, kept so it can be trained more or trimmed later
+                shutil.rmtree(keep, ignore_errors=True)
+                keep.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(out), str(keep))
             await self._finished(name, data, drop_dataset)
             if self.models_changed:
                 await self.models_changed()
@@ -988,6 +1203,19 @@ def _kinds_in(row: dict) -> set[str]:
         elif isinstance(value, str) and value.strip():
             kinds.add("text")
     return kinds or {"text"}
+
+
+def _has_words(row: dict) -> bool:
+    """A row with something in it to read (wikitext, for one, is full of blank lines)."""
+    return any((isinstance(v, str) and v.strip()) or (isinstance(v, (list, dict)) and v) or isinstance(v, (int, float)) for v in row.values())
+
+
+def _zip_has_parquet(path: Path) -> bool:
+    try:
+        with zipfile.ZipFile(path) as z:
+            return any(n.lower().endswith(".parquet") for n in z.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
 
 
 def _usable(row: dict) -> bool:

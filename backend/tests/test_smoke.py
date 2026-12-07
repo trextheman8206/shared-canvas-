@@ -63,7 +63,8 @@ def test_collaborative_loop():
         human, _ = until(ws, lambda m: m["type"] == "patch" and m["source"] == "human")
         assert human["origin"] == cid
         ws.send_json({"type": "chat", "text": "move OAuth to done"})
-        reply, seen = until(ws, is_reply)
+        # Its plan ("Planning 1 change…") is a message of its own now; the summary after the tool ran says what was skipped.
+        reply, seen = until(ws, lambda m: is_reply(m) and "Planning" not in m.get("text", ""))
         assert any(m["type"] == "telemetry" and m["stage"] == "blocked" for m in seen), f"AI should be blocked: {seen}"
         assert "editing" in reply["text"]
         print("Blocked reply:", reply["text"])

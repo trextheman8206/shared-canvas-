@@ -34,7 +34,7 @@ if sys.platform == "win32":
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect, Depends
 from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 import json
 
@@ -80,6 +80,7 @@ from .prefs import Prefs
 from .usage import Budget
 from .blender import BlenderLink
 from .chats import PHONE_HOST
+from .guest_access import GUEST_MESSAGE_TYPES, is_guest
 from .hostapps import SPECS as APP_SPECS, TOOL_IDS as APP_TOOLS, HostApps
 from .media import Media, MediaError
 from .notebooks import TOOL_ID as NOTEBOOK_TOOL, Notebooks, ToolStates
@@ -88,6 +89,7 @@ from .notebook_media import NotebookMedia
 from .remote import RemoteAccess
 from .tasks import Tasks, is_plan_continue
 from . import safety, signin, snippets, speech, studio
+from . import tool_switches
 from .app_server import AppServer, build_router as build_app_server
 from . import hologram as hologram_module
 from . import shortcuts as shortcut_keys
@@ -223,6 +225,7 @@ LocalProvider.runner = local_runner
 ready_clients: list[str] = []
 pending_actions: dict[str, asyncio.Future] = {}
 action_conflicts: dict[str, set[str]] = {}
+pending_action_clients: dict[str, str] = {}
 chat_receipts: OrderedDict[tuple, asyncio.Future] = OrderedDict()
 
 
@@ -241,6 +244,7 @@ def canvas_of(actor: str) -> UserCanvas:
     if actor not in user_canvases:
         user_canvases[actor] = UserCanvas()
         user_canvases[actor].workspace.states = tool_states
+        user_canvases[actor].workspace.code_history = code_history
         user_canvases[actor].workspace.owner = actor
     return user_canvases[actor]
 
@@ -255,6 +259,7 @@ async def invoke_action(name: str, args: dict, ready: list[str] | None = None, b
         call_id = uuid.uuid4().hex[:10]
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         pending_actions[call_id] = future
+        pending_action_clients[call_id] = client
         try:
             await hub.send(client, {"type": "invoke_action", "call_id": call_id, "name": name, "args": args, **({"bg": True} if bg else {})})
             return await asyncio.wait_for(future, timeout=10 if index == len(clients) - 1 else 4)
@@ -266,6 +271,7 @@ async def invoke_action(name: str, args: dict, ready: list[str] | None = None, b
                 ready.append(client)
         finally:
             pending_actions.pop(call_id, None)
+            pending_action_clients.pop(call_id, None)
             action_conflicts.pop(call_id, None)
 
 
@@ -400,8 +406,12 @@ def _count_tokens(count: int, bulk: bool = False) -> None:
 gateway_base.token_counter = _count_tokens
 tasks = Tasks(PEOPLE_DIR / "tasks.json")
 TOOL_SAVE_SECONDS = 2
+from .code_project import CodeHistory, compare_project, source_zip
+
 tool_states = ToolStates(PEOPLE_DIR / "tool_data")
 workspace.states = tool_states
+code_history = CodeHistory(PEOPLE_DIR / "code_history.sqlite3")
+workspace.code_history = code_history
 agent.tasks = tasks
 blender = BlenderLink(mcp)
 agent.blender = blender
@@ -467,6 +477,8 @@ media.room_for = _room_on_card
 local_runner.wait_for_card = media.wait_for_card
 trainer = Trainer(_big_data / "training", _big_data / "models", lambda: (local_runtime.exe.parent if local_runtime.exe else None),
                   _free_model_memory, _tell_host, _models_changed)
+from . import dataset_tool as _dataset_tool  # noqa: E402
+_dataset_tool.trainer = trainer  # the AI's datasets tool works on the same datasets as Models and training
 
 from . import improve_routes  # noqa: E402
 from .improve import ImprovementLoop  # noqa: E402
@@ -576,10 +588,8 @@ def public_address_set() -> bool:
 
 
 def users_can_add_mcp() -> bool:
-    """An MCP server is a program that runs on this laptop. Everyone who can sign up could do this, so
-    it's on for a home network, and off (until the host turns it on) once strangers could reach it."""
-    choice = settings.get("users_can_add_mcp")
-    return not public_address_set() if choice is None else bool(choice)
+    """A guest cannot install or execute MCP programs on the Windows host."""
+    return False
 
 
 async def on_ai_space_changed() -> None:
@@ -591,8 +601,39 @@ async def on_ai_space_changed() -> None:
 agent.on_ai_space_changed = on_ai_space_changed
 
 
+HARNESS_EXE = ROOT.parent / "tools" / "sc-harness" / "sc-harness.exe"  # Shared Canvas's own Rust harness (harness-rs/)
+HARNESS_WORKSPACE = Path.home() / "Documents" / "Shared Canvas Workspace"
+
+
+def _offer_rust_harness() -> None:
+    """Once: the Rust harness's tools (files, search, todo, notes, web) join the MCP servers, working only in their own
+    folder, with commands off. Removing it in Settings keeps it removed; turn on commands there with --allow-shell."""
+    if not HARNESS_EXE.exists() or settings.get("rust_harness_offered"):
+        return
+    HARNESS_WORKSPACE.mkdir(parents=True, exist_ok=True)
+    servers = [s for s in settings.get("mcp_servers") or [] if s.get("name") != "rust-tools"]
+    servers.append({"name": "rust-tools", "command": str(HARNESS_EXE), "args": ["mcp", "--root", str(HARNESS_WORKSPACE)], "enabled": True,
+                    "when": r"\b(files?|folders?|code|project|workspace|search|grep|find|todo|tasks?|remember|recall|notes?|fetch|read|write|edit|rust)\b"})
+    settings.update({"mcp_servers": servers, "rust_harness_offered": True})
+
+
+HARNESS_DATA = ROOT / "data" / "harness"  # the coding & memory harness's database and host policy (never in the workspace)
+
+
 @app.on_event("startup")
 async def _start_mcp() -> None:
+    try:
+        _offer_rust_harness()
+    except Exception as e:  # never stops the app starting
+        print(f"Rust harness not added: {e}", flush=True)
+    try:
+        from . import coding_harness
+        coding_harness.llm_source = lambda: ({"base": local_runner.base_url, **({"key": local_runner.isolated_key} if getattr(local_runner, "isolated", False) else {})}
+                                             if local_runner.alive() else None)
+        print(coding_harness.sync(settings, HARNESS_EXE, HARNESS_WORKSPACE, HARNESS_DATA, chats_root=PEOPLE_DIR / "chats",
+                                  model_dirs=[_local_root / "models"]), flush=True)
+    except Exception as e:  # never stops the app starting; the harness then runs as before (v1)
+        print(f"Coding harness settings not applied: {e}", flush=True)
     if settings.get("mcp_servers"):
         asyncio.create_task(mcp.configure(settings.get("mcp_servers")))
     improve_loop.start(initial_delay=120.0)
@@ -712,6 +753,7 @@ USING_TOOL_SECONDS = 60
 def _copy_workspace(src: Workspace) -> Workspace:
     copy = Workspace()
     copy.states, copy.owner, copy.tool = src.states, src.owner, src.tool
+    copy.code_history = src.code_history
     copy.manifest, copy.state, copy.version, copy.dirty = dict(src.manifest), dict(src.state), src.version, src.dirty
     return copy
 
@@ -1278,6 +1320,50 @@ def tool_html(tool_id: str):
     # sandboxed srcdoc iframe. The CSP sandbox is a second line of defence.
     return PlainTextResponse(html, headers={"X-Content-Type-Options": "nosniff",
                                             "Content-Security-Policy": "sandbox"})
+
+
+class CodeExportBody(BaseModel):
+    target: str
+    title: str = "Shared Canvas App"
+    main: str = ""
+    language: str = "html"
+    html: str = ""
+    assets: dict[str, str] = Field(default_factory=dict)
+
+
+_native_build_slot = asyncio.Semaphore(1)
+
+
+@app.post("/api/code/export")
+async def code_export(body: CodeExportBody):
+    target = body.target
+    if target not in ("zip", "exe", "apk"):
+        raise HTTPException(400, "Unknown export format.")
+    source_size = sum(len(part.encode("utf-8")) for part in (body.main, body.html, *body.assets.values()))
+    if source_size > 12 * 1024 * 1024 or len(body.assets) > 100:
+        raise HTTPException(413, "Project exceeds the export size limit.")
+    title = re.sub(r"[^A-Za-z0-9 _-]+", "", body.title[:80]).strip(" .") or "Shared Canvas App"
+    if target != "zip" and (body.language not in ("html", "javascript") or not body.html.strip()):
+        raise HTTPException(400, "Windows and Android builds require an HTML or JavaScript app.")
+    if target == "zip":
+        try:
+            payload = await asyncio.to_thread(source_zip, body.main, body.language, body.html, body.assets)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
+    else:
+        if _native_build_slot.locked():
+            raise HTTPException(409, "Another native export is already building.")
+        from .code_native_export import NativeExportError, build_native
+        try:
+            async with _native_build_slot:
+                payload = await asyncio.to_thread(build_native, body.html, title, target)
+        except NativeExportError as exc:
+            raise HTTPException(422, str(exc)) from exc
+    media_type = {"zip": "application/zip", "exe": "application/octet-stream", "apk": "application/vnd.android.package-archive"}[target]
+    return Response(payload, media_type=media_type, headers={
+        "Content-Disposition": f'attachment; filename="{title}.{target}"',
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",
+    })
 
 
 @app.get("/api/gateway")
@@ -2035,6 +2121,9 @@ async def _app_request(cid: str, slug: str, op: str, data: dict, actor: str | No
             await host_apps.open(owner, slug, choice if choice in allowed else "")
             await answer("app_status", await status())
         elif op == "show":
+            if actor is not None:
+                await answer("app_note", {"text": "Use Show on screen in Shared Canvas on Windows to bring the editor forward."})
+                return
             await asyncio.to_thread(host_apps.show_on_screen, owner, slug)
             await answer("app_status", await status())
         elif op == "close":
@@ -2224,8 +2313,11 @@ async def person_ai_change(user_id: str, body: dict):
             ai_cli.ALLOWANCES.forget_own(user_id, str(body["account"]))
         elif body.get("account"):
             ai_cli.ALLOWANCES.set_rule(user_id, str(body["account"]), body)
-        if any(k in body for k in ("helpers", "can_give", "give_max", "can_team", "agents", "own_agents", "own_max")):
-            together.set_rule(user_id, body)
+        if any(k in body for k in ("helpers", "can_give", "give_max", "can_team", "agents", "own_agents", "own_max", "chat_only")):
+            was_chat_only = together.rule(user_id).get("chat_only", False)
+            rules = together.set_rule(user_id, body)
+            if body.get("chat_only") is True and rules.get("chat_only") and not was_chat_only and user_id != "*":
+                agent.cancel(user_id)  # stop an already-running tool turn as soon as the host restricts it
     except (ValueError, TypeError) as e:
         raise HTTPException(400, str(e))
     return _person_view(user_id)
@@ -2523,7 +2615,8 @@ def retrain_stop():
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     actor_id = ws.query_params.get("actor_id")
-    if actor_id and not re.fullmatch(r"[a-f0-9]{32}", actor_id):
+    if actor_id and (not re.fullmatch(r"[a-f0-9]{32}", actor_id)
+                     or not signin.from_our_server(ws.headers.get("x-internal-token", ""))):
         await ws.close(code=4403, reason="Invalid agent session")
         return
     cid = await hub.connect(ws, actor_id)
@@ -2536,7 +2629,7 @@ async def ws_endpoint(ws: WebSocket):
             "client_id": cid,
             "history": me.visible_messages(agent.history_for(actor_id)),
             "agent": ({"status": "thinking", "detail": "Working on your request"} if agent.user_busy(actor_id)
-                      else {"status": "idle", "detail": ""}),
+                      else agent.status if actor_id == PHONE_HOST else {"status": "idle", "detail": ""}),
             "gateway": gateway.describe(),
             "settings": {"thinking": prefs.get(actor_id)["thinking"]},
             "prefs": prefs.get(actor_id),
@@ -2558,7 +2651,7 @@ async def ws_endpoint(ws: WebSocket):
         "plans": agent.plans_for(None),
         "questions": agent.questions_for(None),
         "task_plans": tasks.plans_of(None),
-        "agent": agent.status,
+        "agent": {"status": "thinking", "detail": "Working on your phone request"} if agent.user_busy(PHONE_HOST) else agent.status,
         "gateway": gateway.describe(),
         "tools": registry.list(),
         "computer": {"mode": agent.computer_mode},
@@ -2647,7 +2740,15 @@ async def handle_chat_text(text: str, actor_id: str | None = None, opts: dict | 
     text = text.strip()[:8000]
     if not text:
         return
-    if (human and not (opts or {}).get("plan_button") and not (opts or {}).get("attachments")
+    chat_only = is_guest(actor_id) and together.rule(actor_id).get("chat_only", False)
+    if chat_only:
+        if commands.is_command(text):
+            await tell(actor_id, {"type": "chat", "role": "notice", "text": "Your account is in Chat only mode. Type a regular chat message instead."})
+            return
+        if (opts or {}).get("attachments") or (opts or {}).get("plan_button"):
+            await tell(actor_id, {"type": "chat", "role": "notice", "text": "Chat only mode doesn't allow attachments or starting a tool plan."})
+            return
+    if (not chat_only and human and not (opts or {}).get("plan_button") and not (opts or {}).get("attachments")
             and not commands.is_command(text) and not _is_stop(text) and agent.answer_question(actor_id, text=text)):
         return
     user_message = {"type": "chat", "role": "user", "text": text, "chat_id": chats.book(actor_id).index["active"]}
@@ -2659,7 +2760,7 @@ async def handle_chat_text(text: str, actor_id: str | None = None, opts: dict | 
     if commands.is_command(text):
         await commands.run(text, actor_id)
         return
-    if human and is_plan_continue(text):
+    if not chat_only and human and is_plan_continue(text):
         chat = user_message["chat_id"]
         if any(plan["chat_id"] == chat for plan in agent.plans_for(actor_id)):
             await tell(actor_id, {"type": "chat", "role": "notice", "chat_id": chat,
@@ -3072,6 +3173,10 @@ agent.note_away = _note_away
 def _open_app_window() -> None:
     """A clean start: the servers' shared secret stays with the servers."""
     env = {k: v for k, v in os.environ.items() if k not in ("CW_INTERNAL_TOKEN", "CW_CONTROL_URL", "CW_PUBLIC_BASE")}
+    rust_app = ROOT.parent / "SharedCanvas.exe"  # the Rust desktop app (app-rs); the Python window is the fallback
+    if rust_app.exists():
+        subprocess.Popen([str(rust_app)], cwd=ROOT.parent, env=env)
+        return
     subprocess.Popen([str(ROOT / ".venv" / "Scripts" / "pythonw.exe"), str(ROOT.parent / "app_window.py")], cwd=ROOT.parent, env=env)
 
 
@@ -3319,7 +3424,7 @@ commands = Commands(SimpleNamespace(
     learn=_learn_from_video, friendly_video_error=videolearn.friendly_error,
     agent=agent, gateway=gateway, memories=memories, registry=registry, chats=chats, prefs=prefs, monitor=monitor, budget=budget,
     bugs=_bugs, hub=hub, settings=settings, set_computer_mode=_set_mode, choose_model=choose_model, discover=lambda: discover(gateway),
-    improve=improve_loop,
+    improve=improve_loop, workspace_of=lambda actor: canvas_of(actor).workspace if actor else workspace,
     tell=tell, submit=_loop_submit, profiles=profiles, activate_agent=activate_agent, runner=local_runner, voice_notes=note_store, apply_voice_keys=_apply_voice_keys, control_call=_control_call, sign_out_everywhere=_sign_out_everywhere))
 hub.on_actor_gone = commands.stop_loops_of
 agent.on_context_full = commands.auto_compact  # nearly-full chats compress themselves, leaving a handoff note
@@ -4107,7 +4212,90 @@ agent.housekeeping.embeddings = embeddings
 app.on_event("shutdown")(embeddings.stop)
 app.include_router(studio.build_router(SimpleNamespace(shop=_shop, trainer=trainer, downloads=local_downloads, library=local_library, media=media, TrainingError=TrainingError, setup_gb=SETUP_GB, embeddings=embeddings,
                                                       runner=local_runner, lend=lambda on: _lend(on), lending=lambda: _lending_status(), publisher=Publisher(), tool_names=lambda: sorted(t["name"] for t in registry.list()),
-                                                      write_text=lambda messages: _notebook_summary(None, messages))))
+                                                      write_text=lambda messages: _notebook_summary(None, messages), creds=lambda: improve_loop.load_creds())))
+from . import intent as _intent, intent_model as _intent_model, intent_onboard as _intent_onboard  # noqa: E402  suggestions, one-shot actions, the intent model, MCP onboarding
+_intent_model.current = _intent_model.IntentModel(trainer.root / "intent_model.npz")  # beside the datasets it learns from
+_intents = _intent.Intents(agent, lambda: [t["name"] for t in registry.list(None)], ROOT / "data" / "intent_habits.json",
+                           _intent_model.current, trainer.root / "datasets" / "shared-canvas-tool-calling.jsonl",
+                           _intent_onboard.MCPOnboarding(lambda: agent.mcp, trainer.root / "intent_mcp.json"))
+app.include_router(_intent.build_router(_intents))
+
+
+from . import github_tool as _github_tool  # noqa: E402  GitHub for the AI, with the token saved in Settings → GitHub
+
+
+def _github_token() -> str:
+    return str(improve_loop.load_creds().get("github_token") or os.environ.get("GITHUB_TOKEN") or "")
+
+
+async def _github_ok(action: str, args: dict, label: str, danger: bool) -> bool:
+    return await request_approval(f"github_{action}", {k: v for k, v in args.items() if k != "content"} | ({"content": f"({len(str(args['content']))} characters)"} if "content" in args else {}),
+                                  None, label=label, danger=danger)
+
+
+agent.github = _github_tool.GitHub(_github_token, _github_ok)
+
+
+@app.get("/api/github")
+async def github_status():
+    """Whether a token is saved, and whose account it is (the token itself is never sent back)."""
+    if not _github_token():
+        return {"token": False}
+    found = await agent.github.run({"action": "whoami"})
+    return {"token": True, "ok": found.get("ok", False), "login": found.get("login"), "error": found.get("error")}
+
+
+@app.post("/api/github/token")
+async def github_token(body: dict):
+    token = re.sub(r"\s+", "", str(body.get("token") or ""))
+    if token and not re.fullmatch(r"(ghp_|github_pat_|gho_|ghu_)[A-Za-z0-9_]{20,250}", token):
+        raise HTTPException(400, "That isn't a GitHub token: it starts with ghp_ or github_pat_.")
+    improve_loop.save_creds({"github_token": token})  # empty removes it
+    return await github_status()
+
+
+def _person_only(request: Request) -> None:
+    """The person at this computer, in the signed-in app window. Never the app's internal token (how the AI's helper
+    programs and the phone relay reach the app), never another program's key, never another website."""
+    if request.headers.get("x-internal-token") or request.headers.get("x-cli-bridge"):
+        raise HTTPException(403, "Only the person can change which tools the AI may use, in Settings → AI tools.")
+    if signin.REQUIRED and not signin.sessions.valid(request.cookies.get(signin.COOKIE, "")):
+        raise HTTPException(401, "Sign in to continue.")
+    if request.client is None or request.client.host not in {"127.0.0.1", "::1"}:
+        raise HTTPException(403, "Change the AI's tools in the app on this computer.")
+    origin = request.headers.get("origin")
+    if origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+        raise HTTPException(403, "Open Settings in the app to change the AI's tools.")
+
+
+@app.get("/api/tool-switches")
+async def get_tool_switches(request: Request):
+    _person_only(request)
+    return {"groups": tool_switches.switches.state()}
+
+
+@app.post("/api/tool-switches")
+async def set_tool_switch(request: Request, body: dict):
+    _person_only(request)
+    if request.headers.get("x-tool-switch-intent") != "1":
+        raise HTTPException(403, "Use the switches in Settings → AI tools.")
+    if agent.busy and agent.mode != "off" and agent._turn_uses_computer:
+        # While the AI is driving the mouse and keyboard it could click the switch itself, so it waits.
+        raise HTTPException(409, "The AI is using the computer right now. Stop it, then change the switch.")
+    try:
+        groups = tool_switches.switches.set(str(body.get("id") or ""), bool(body.get("on")))
+    except KeyError:
+        raise HTTPException(400, "There's no switch with that name.")
+    return {"groups": groups}
+
+
+def _intent_start() -> None:
+    time.sleep(20)  # once the MCP servers from Settings have had time to start
+    _intents.onboarding.scan(force=True)
+    _intent_model.current.refresh(_intents.dataset, _intents.habits, _intents.onboarding)
+
+
+threading.Thread(target=_intent_start, daemon=True, name="intent-model").start()
 
 
 async def _lend(on: bool) -> list[str]:
@@ -4519,6 +4707,45 @@ local_runner.is_quiet = agent.gate.quiet
 app_server = AppServer(PEOPLE_DIR / "app_server")
 app.include_router(build_app_server(app_server, local_runner, _server_addresses, _this_computer_only))
 app.include_router(localai.build_router(SimpleNamespace(runner=local_runner, downloads=local_downloads, runtime=local_runtime, lend=_lend)))
+from . import chat_shares
+
+
+async def _share_viewer(request: Request) -> chat_shares.Viewer:
+    # This deliberately does not use the generic me.who query parameter.
+    if not request.client or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "Sharing is only available through the signed-in app.")
+    if "actor" in request.query_params:
+        raise HTTPException(403, "Invalid sharing identity.")
+    if request.method in ("POST", "DELETE") and request.headers.get("x-canvas-share-intent") != "1":
+        raise HTTPException(403, "Open the sharing controls in the app.")
+    marker = request.headers.get("x-canvas-share-actor")
+    if marker is not None:
+        if not signin.from_our_server(request.headers.get("x-internal-token", "")):
+            raise HTTPException(403, "Invalid sharing identity.")
+        if marker == "host":
+            return chat_shares.Viewer("host", True)
+        if marker != PHONE_HOST and re.fullmatch(r"[a-f0-9]{32}", marker):
+            return chat_shares.Viewer(marker)
+        raise HTTPException(403, "Invalid sharing identity.")
+    if request.headers.get("x-internal-token") or not signin.sessions.valid(request.cookies.get(signin.COOKIE, "")):
+        raise HTTPException(401, "Sign in to continue.")
+    return chat_shares.Viewer("host", True)
+
+
+def _owned_share_messages(actor: str, chat_id: str):
+    if actor in ("host", PHONE_HOST) or not re.fullmatch(r"[a-f0-9]{32}", actor):
+        raise KeyError(chat_id)
+    book = chats.book(actor)
+    if book.get(chat_id).get("private"):
+        raise KeyError(chat_id)
+    return tuple(book.messages(chat_id))
+
+
+app.include_router(chat_shares.build_router(
+    chat_shares.Snapshots(PEOPLE_DIR / "guest_snapshot_shares.sqlite3"), _share_viewer, _owned_share_messages,
+))
+
+
 app.include_router(me.build_router(SimpleNamespace(
     chats=chats, prefs=prefs, assets=assets, apis=apis, registry=registry, mcp=mcp, user_mcp=user_mcp, settings=settings,
     budget=budget, hub=hub, tell=tell, users_can_add_mcp=users_can_add_mcp, bugs=_bugs, host_apps=host_apps,
@@ -4637,11 +4864,53 @@ async def _media_studio_request(cid: str, actor: str | None, msg: dict) -> None:
         await reply(done=True, error=str(e)[:400])
 
 
+async def _code_history_request(msg: dict, actor: str | None, cid: str) -> None:
+    ws = canvas_of(actor).workspace if actor else workspace
+    if (ws.tool or {}).get("id") != "sample-code" or not ws.version:
+        return
+    op = msg.get("op")
+    error = notice = comparison = None
+    try:
+        if op == "checkpoint":
+            code_history.add(actor, ws.state, "Manual checkpoint")
+            notice = "Checkpoint saved."
+        elif op == "compare":
+            data = msg.get("input")
+            previous = code_history.read(actor, str(data.get("id", "")) if isinstance(data, dict) else "")
+            if previous is None:
+                raise ValueError("That checkpoint is no longer available.")
+            comparison = await asyncio.to_thread(compare_project, previous, dict(ws.state))
+        elif op == "restore":
+            busy = agent.user_busy(actor) if actor else agent.busy
+            if busy:
+                raise ValueError("Stop or wait for the current AI task before restoring a version.")
+            data = msg.get("input")
+            old = code_history.read(actor, str(data.get("id", "")) if isinstance(data, dict) else "")
+            if old is None:
+                raise ValueError("That checkpoint is no longer available.")
+            code_history.add(actor, ws.state, "Before restore")
+            patch = {**old, "active_file": "main", "code_draft": None}
+            applied, _ = ws.apply(patch, "sync")
+            ws.save()
+            await tell(actor, {"type": "patch", "patch": applied, "source": "sync",
+                               "version": ws.version, "locks": ws.locks()})
+            notice = "Version restored. Your previous version is still in History."
+        elif op != "list":
+            return
+        entries = code_history.list(actor)
+    except (ValueError, OSError) as exc:
+        error, entries = str(exc), None
+    except Exception:
+        error, entries = "Could not open the saved code history.", None
+    await hub.send(cid, {"type": "invoke_action", "name": "code_history_status",
+                        "args": {"entries": entries, "error": error, "notice": notice, "comparison": comparison}, "call_id": None})
+
+
 async def built_in_tool_request(msg: dict, tool: dict | None, actor: str | None, cid: str = "") -> bool:
     """The app's own tools can do two things a tool someone uploaded can't: start the AI, and add a tool. Uploaded
     tools are other people's code, and the AI can control this computer."""
     name = msg.get("name")
-    if name not in ("ask", "save_tool", "notebook", "app", "code_check", "code_lesson", "resume_code", "voice_notes", "terminal", "media") or not (tool and tool.get("builtin")):
+    if name not in ("ask", "save_tool", "notebook", "app", "code_check", "code_lesson", "resume_code", "voice_notes", "terminal", "media", "code_history") or not (tool and tool.get("builtin")):
         return False
     if name == "media":
         if tool["id"] == "sample-media_studio" and actor in (None, PHONE_HOST):  # the host's models
@@ -4650,6 +4919,10 @@ async def built_in_tool_request(msg: dict, tool: dict | None, actor: str | None,
     if name == "terminal":
         if tool["id"] == "sample-terminal" and actor in (None, PHONE_HOST):
             asyncio.create_task(_terminal_request(cid, msg, actor))
+        return True
+    if name == "code_history":
+        if tool["id"] == "sample-code":
+            await _code_history_request(msg, actor, cid)
         return True
     if name == "resume_code":
         if tool["id"] == "sample-code":
@@ -4666,6 +4939,10 @@ async def built_in_tool_request(msg: dict, tool: dict | None, actor: str | None,
             return True
         if name == "code_lesson":
             code_lessons.add(actor, str(msg.get("text") or ""))
+        elif is_guest(actor):
+            await hub.send(cid, {"type": "invoke_action", "name": "code_checked", "call_id": None,
+                                 "args": {"id": msg.get("id"), "ok": False, "errors": [],
+                                          "output": "Guests can preview HTML and JavaScript, but cannot run Python or Rust on the host computer."}})
         else:
             src = str(msg.get("text") or "")
             lang = str(msg.get("language") or "python").lower()
@@ -4715,7 +4992,7 @@ async def _repair_rejected_action(cid: str, msg: dict, current: Workspace, rejec
         await hub.send(cid, {"type": "patch", "patch": {key: current.state.get(key) for key in rejected},
                              "source": "sync", "version": current.version, "locks": current.locks()})
         call_id = str(msg.get("call_id") or "")
-        if call_id in pending_actions:
+        if call_id in pending_actions and pending_action_clients.get(call_id, cid) == cid:
             action_conflicts.setdefault(call_id, set()).update(rejected)
 
 
@@ -4787,12 +5064,28 @@ async def handle_user_canvas(cid: str, msg: dict, actor: str) -> None:
             await hub.to_actor(actor, {"type": "locks", "locks": ws.locks()})
 
 
+_owner_chat_admission = asyncio.Lock()
+
+
 async def _receive_chat(cid: str, msg: dict, actor_id: str | None) -> None:
+    if actor_id in (None, PHONE_HOST):
+        async with _owner_chat_admission:
+            return await _receive_chat_serial(cid, msg, actor_id)
+    return await _receive_chat_serial(cid, msg, actor_id)
+
+
+async def _receive_chat_serial(cid: str, msg: dict, actor_id: str | None) -> None:
     message_id = msg.get("message_id")
     if not isinstance(message_id, str) or not re.fullmatch(r"[\w-]{1,80}", message_id):
         return await handle_chat_text(str(msg.get("text", "")), actor_id=actor_id, opts=_chat_options(msg), human=True)
-    key = (actor_id, message_id)
+    key = (None if actor_id == PHONE_HOST else actor_id, message_id)
     receipt = chat_receipts.get(key)
+    on_other_device = (agent.busy if actor_id == PHONE_HOST else
+                       agent.user_busy(PHONE_HOST) if actor_id is None else False)
+    if receipt is None and on_other_device:
+        await hub.send(cid, {"type": "chat_ack", "message_id": message_id, "ok": False,
+                             "error": "Your other device is still working. Wait for the reply, then retry."})
+        return
     if receipt is None:
         receipt = chat_receipts[key] = asyncio.get_running_loop().create_future()
         try:
@@ -4817,6 +5110,12 @@ async def _receive_chat(cid: str, msg: dict, actor_id: str | None) -> None:
 
 async def handle(cid: str, msg: dict, actor_id: str | None = None) -> None:
     kind = msg.get("type")
+    if is_guest(actor_id) and kind not in GUEST_MESSAGE_TYPES:
+        await hub.send(cid, {"type": "error", "error": "That action requires the Windows host's account."})
+        return
+    if is_guest(actor_id) and together.rule(actor_id).get("chat_only", False) and kind not in ("chat", "cancel"):
+        await hub.send(cid, {"type": "error", "error": "This account can only chat. AI tool actions are disabled."})
+        return
 
     if kind == "chat":
         await _receive_chat(cid, msg, actor_id)
@@ -4942,7 +5241,7 @@ async def handle(cid: str, msg: dict, actor_id: str | None = None) -> None:
     elif kind == "action_result":
         call_id = str(msg.get("call_id"))
         future = pending_actions.get(call_id)
-        if future and not future.done():
+        if future and not future.done() and pending_action_clients.get(call_id) == cid:
             conflicts = action_conflicts.pop(call_id, None)
             if conflicts:
                 future.set_exception(RuntimeError("The human is editing these items; they were preserved: " + ", ".join(sorted(conflicts))))

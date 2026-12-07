@@ -11,14 +11,17 @@ from app.memory import MemoryStore
 from app.profiles import Profiles
 
 
-def test_built_in_agents_cant_be_deleted_but_yours_can(tmp_path):
+def test_built_in_agents_can_be_deleted_on_purpose_and_brought_back(tmp_path):
+    """Built-ins used to be locked; now they can be deleted (and stay gone after a restart) and restored in one go."""
     book = Profiles(tmp_path / "agents.json")
-    for name in ("nova", "ledger", "pixel", "mail"):
-        with pytest.raises(ValueError):
-            book.delete(name)
-    assert all(a["locked"] for a in book.describe()["agents"])
+    assert all(a["built_in"] for a in book.describe()["agents"])
     mine = book.upsert({"name": "Mine"})
-    assert not next(a for a in book.describe()["agents"] if a["id"] == mine["id"])["locked"]
+    assert not next(a for a in book.describe()["agents"] if a["id"] == mine["id"])["built_in"]
+    book.delete("ledger")
+    assert "ledger" not in {a["id"] for a in Profiles(tmp_path / "agents.json").agents}  # deleted on purpose: stays gone
+    with pytest.raises(ValueError):
+        book.delete("no-such-agent")
+    assert book.restore_built_in() == ["ledger"]
     book.delete(mine["id"])
 
 
@@ -129,7 +132,8 @@ def test_how_a_model_loads():
     assert load_flags({}, 16384) == ["-c", "16384", "--fit", "on"]
     assert load_flags({"gpu_layers": 12, "context": 4096, "memory": "ram"}, 16384) == ["-c", "4096", "-ngl", "12", "--load-mode", "none"]
     assert load_flags({"memory": "locked"}, 16384)[-2:] == ["--load-mode", "mlock"]
-    assert load_flags({"memory": "fast_ssd"}, 16384)[-1] == "dio"
+    import os
+    assert load_flags({"memory": "fast_ssd"}, 16384)[-1] == ("mmap" if os.name == "nt" else "dio")  # Windows' DIO loader turns mmap off
     assert load_flags({"gpu_layers": 0}, 8192)[2:] == ["-ngl", "0"]
 
 

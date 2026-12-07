@@ -12,12 +12,12 @@ from app.agent import claims_done  # noqa: E402
 from app.gateway.base import Completion, ToolCall  # noqa: E402
 from app.overlay import NullOverlay  # noqa: E402
 
-ELEMENTS = ['[1] button "Home"', '[2] button "Search"', '[3] button "Jamie"']
+ELEMENTS = ['[1] button "Home"', '[2] button "Search"', '[3] button "Sam"']
 
 
 def test_claims_detector():
     for fake in ("I clicked on the search button.", 'I typed "Cyberpunk" into the search bar.',
-                 'I clicked on your account "Jamie".', "I've opened Netflix for you.", "Just pressed Enter."):
+                 'I clicked on your account "Sam".', "I've opened Netflix for you.", "Just pressed Enter."):
         assert claims_done(fake), fake
     for honest in ("Which profile should I pick?", "Let me look at the screen.", "Netflix isn't installed."):
         assert not claims_done(honest), honest

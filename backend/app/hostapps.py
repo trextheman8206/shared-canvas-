@@ -29,6 +29,7 @@ import psutil
 from .appstream import BLENDER_PORT, CHROMIUM_PORT, FRAME_WIDTH, WINDOWS, BlenderApp, ChromiumApp, HiddenApp, family_of, window_pid, windows_of
 from .blender import BlenderLink, PROMPT as BLENDER_PROMPT, WANTED as BLENDER_WANTED, find_blender
 from .chats import PHONE_HOST, owner_key
+from .code_routing import NO_BLENDER, blender_requested, is_web_3d_work
 from .mcp_client import MCPManager, MCPServer
 
 GODOT_MCP = Path.home() / "godot-mcp" / "build" / "index.js"
@@ -247,7 +248,7 @@ class HostApps:
         """Everything for the host, on either device. For a user, only what the host has let them into."""
         if not actor or actor == PHONE_HOST:
             return set(SPECS)
-        return {slug for slug, spec in SPECS.items() if spec.tool_id in self.granted() and slug != "pen"}  # your Pen is signed in as you: never shared
+        return set()  # Native desktop editors are never shared with guest accounts.
 
     def folder(self, owner: str, slug: str) -> Path:
         path = self.root / owner_key(owner or None) / slug
@@ -872,7 +873,11 @@ class HostApps:
 
     # -- the AI's MCP servers -------------------------------------------------------------------
     def wanted_by(self, text: str, tool_id: str | None) -> list[str]:
-        return [slug for slug, spec in SPECS.items() if spec.tool_id == tool_id or spec.wanted.search(text or "")]
+        text = text or ""
+        return [slug for slug, spec in SPECS.items()
+                if ((not NO_BLENDER.search(text) and not is_web_3d_work(text)
+                     and (spec.tool_id == tool_id or blender_requested(text))) if slug == "blender"
+                    else (spec.tool_id == tool_id or spec.wanted.search(text)))]
 
     def _server_config(self, slug: str, owner: str = LAPTOP) -> dict:
         if slug == "godot":

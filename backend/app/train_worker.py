@@ -15,10 +15,25 @@ def say(**fields):
     print(json.dumps(fields), flush=True)
 
 
+MAX_ROWS = 200_000  # training picks examples at random, so a few hundred thousand is plenty, and it keeps memory low
+
+
 def to_chat(row: dict) -> list[dict] | None:
     """The shapes datasets usually come in, as a conversation."""
     if isinstance(row.get("messages"), list):
-        return row["messages"]
+        chat = []
+        for m in row["messages"]:
+            if not isinstance(m, dict):
+                continue
+            kept = {"role": m.get("role", "user"), "content": str(m.get("content") or "")}
+            if m.get("tool_calls"):  # tool calling: kept in the model's own tool-call format
+                kept["tool_calls"] = [{"type": "function", "function": {"name": (c.get("function") or c).get("name"),
+                                                                        "arguments": _args((c.get("function") or c).get("arguments"))}}
+                                      for c in m["tool_calls"] if isinstance(c, dict)]
+            if m.get("name"):
+                kept["name"] = m["name"]
+            chat.append(kept)
+        return chat
     if isinstance(row.get("conversations"), list):
         names = {"human": "user", "gpt": "assistant", "system": "system", "user": "user", "assistant": "assistant"}
         return [{"role": names.get(m.get("from") or m.get("role"), "user"), "content": m.get("value") or m.get("content") or ""} for m in row["conversations"]]
@@ -30,6 +45,15 @@ def to_chat(row: dict) -> list[dict] | None:
                 question += "\n\n" + str(row["input"])
             return [{"role": "user", "content": question}, {"role": "assistant", "content": str(row[answer])}]
     return None
+
+
+def _args(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
 
 
 def main() -> None:
@@ -64,19 +88,60 @@ def main() -> None:
         if param.requires_grad:
             param.data = param.data.float()
 
-    rows = []
-    for line in Path(a.data).read_text("utf-8").splitlines():
+    # Some chat templates (SmolLM2's, for one) quietly drop tool calls, which would teach the model to answer with
+    # nothing. For those, a call is written into the reply as <tool_call>{...}</tool_call>, the usual plain-text form.
+    shows_calls = False
+    if tokenizer.chat_template:
         try:
-            chat = to_chat(json.loads(line))
-        except json.JSONDecodeError:
-            continue
-        if not chat:
-            continue
-        if tokenizer.chat_template:
-            text = tokenizer.apply_chat_template(chat, tokenize=False)
-        else:
-            text = "\n".join(f"{m['role']}: {m['content']}" for m in chat) + tokenizer.eos_token
-        rows.append(text)
+            probe = [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "", "tool_calls": [{"type": "function", "function": {"name": "zz_probe_tool", "arguments": {}}}]}]
+            shows_calls = "zz_probe_tool" in tokenizer.apply_chat_template(probe, tokenize=False)
+        except Exception:
+            shows_calls = False
+
+    def as_text(chat):
+        out = []
+        for m in chat:
+            m = dict(m)
+            calls = m.pop("tool_calls", None)
+            if calls:
+                m["content"] = (m.get("content") or "") + "".join(f"<tool_call>\n{json.dumps(c['function'], ensure_ascii=False)}\n</tool_call>" for c in calls)
+            if m["role"] == "tool":
+                m = {"role": "user", "content": f"<tool_response>\n{m['content']}\n</tool_response>"}
+            out.append(m)
+        return out
+
+    rows = []
+    with Path(a.data).open(encoding="utf-8", errors="replace") as lines:
+        for line in lines:
+            try:
+                row = json.loads(line)
+                chat = to_chat(row)
+            except (json.JSONDecodeError, AttributeError):
+                continue
+            if not chat:
+                continue
+            tools = row.get("tools") if isinstance(row.get("tools"), list) else None
+            text = None
+            has_calls = any(m.get("tool_calls") or m["role"] == "tool" for m in chat)
+            if tokenizer.chat_template:
+                try:
+                    if has_calls and not shows_calls:
+                        listing = "\n".join(json.dumps(t.get("function", t), ensure_ascii=False) for t in tools or [])
+                        plain = as_text(chat)
+                        if listing:  # the tools it may call, told to it the usual way
+                            note = f"You can call these tools, one per <tool_call></tool_call> block, as JSON with name and arguments:\n<tools>\n{listing}\n</tools>"
+                            plain = ([{**plain[0], "content": plain[0]["content"] + "\n\n" + note}] + plain[1:]) if plain[0]["role"] == "system" else [{"role": "system", "content": note}, *plain]
+                        text = tokenizer.apply_chat_template(plain, tokenize=False)
+                    else:
+                        text = tokenizer.apply_chat_template(chat, tokenize=False, **({"tools": tools} if tools else {}))
+                except Exception:
+                    text = None  # a template that can't show tools: written out plainly below
+            if text is None:
+                text = "\n".join(f"{m['role']}: {m['content']}" + "".join(f"\n<tool_call>{json.dumps(c['function'], ensure_ascii=False)}</tool_call>" for c in m.get("tool_calls") or [])
+                                 for m in chat) + tokenizer.eos_token
+            rows.append(text)
+            if len(rows) >= MAX_ROWS:
+                break
     if not rows:
         raise SystemExit("No examples in that dataset have a question and answer the trainer can read.")
     say(stage="training", text=f"{len(rows)} examples", total=a.steps, examples=len(rows))

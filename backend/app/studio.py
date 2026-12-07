@@ -502,6 +502,8 @@ def build_router(ctx) -> "APIRouter":
     router = APIRouter(prefix="/api/studio")
     shop: ModelShop = ctx.shop
     trainer = ctx.trainer
+    from .dataset_sources import Sources
+    sources = Sources(trainer, getattr(ctx, "creds", None) or (lambda: {}))
 
     async def guarded(work):
         try:
@@ -509,7 +511,7 @@ def build_router(ctx) -> "APIRouter":
         except (ValueError, ctx.TrainingError) as e:
             raise HTTPException(400, str(e))
         except httpx.HTTPError as e:
-            raise HTTPException(502, f"Couldn't reach Hugging Face: {type(e).__name__}")
+            raise HTTPException(502, f"Couldn't reach the site: {type(e).__name__}")
 
     @router.get("/models")
     async def models(kind: str = "text", q: str = "", family: str = ""):
@@ -565,15 +567,37 @@ def build_router(ctx) -> "APIRouter":
         return await guarded(shop.datasets(q, kind))
 
     @router.get("/dataset_preview")
-    async def dataset_preview(dataset: str):
-        return await guarded(trainer.preview(dataset))
+    async def dataset_preview(dataset: str, config: str = "", split: str = ""):
+        return await guarded(trainer.preview(dataset, config, split))
 
     @router.post("/dataset_get")
     async def dataset_get(body: dict):
+        """rows: how many from the start, or 0 for the whole of that part."""
         async def fetch():
-            trainer.start_dataset(str(body.get("dataset")), str(body.get("config")), str(body.get("split")), int(body.get("rows") or 1000))
+            rows = body.get("rows", 1000)
+            trainer.start_dataset(str(body.get("dataset")), str(body.get("config")), str(body.get("split")), int(1000 if rows is None else rows))
             return {"ok": True}
         return await guarded(fetch())
+
+    @router.delete("/dataset_get")
+    def dataset_get_stop():
+        return {"stopped": trainer.cancel_fetch()}
+
+    # -- datasets from other places: Kaggle, GitHub, or any link ---------------------------------
+    @router.get("/datasets_from")
+    async def datasets_from(source: str, q: str = ""):
+        return await guarded(sources.search(source, q))
+
+    @router.get("/dataset_files")
+    async def dataset_files(source: str, id: str):
+        return await guarded(sources.files(source, id))
+
+    @router.post("/dataset_from")
+    async def dataset_from(body: dict):
+        async def start():
+            sources.start(str(body.get("source", "")), str(body.get("id", "")), str(body.get("file", "")), str(body.get("name", "")))
+            return {"ok": True}
+        return await guarded(start())
 
     @router.delete("/dataset")
     def dataset_delete(name: str):
@@ -590,7 +614,14 @@ def build_router(ctx) -> "APIRouter":
         embeds = await asyncio.to_thread(ctx.embeddings.installed) if getattr(ctx, "embeddings", None) else []
         return {"text": trainer.your_models(scanned), "media": media, "downloads": [*text_jobs, *media_jobs], "job": trainer.job, "datasets": datasets,
                 "embeddings": embeds, "embedding_suggestions": SUGGESTED,
-                "tools": ctx.tool_names() if hasattr(ctx, "tool_names") else [], "publish": ctx.publisher.job, "hf_key": bool(ctx.publisher.token()), "bases": bases, "ready": trainer.ready(), "setup_gb": ctx.setup_gb, "dataset_note": trainer.dataset_note}
+                "tools": ctx.tool_names() if hasattr(ctx, "tool_names") else [], "publish": ctx.publisher.job, "hf_key": bool(ctx.publisher.token()), "bases": bases, "ready": trainer.ready(), "setup_gb": ctx.setup_gb, "dataset_note": trainer.dataset_note,
+                "dataset_busy": bool(trainer.dataset_task and not trainer.dataset_task.done())}
+
+    @router.delete("/dataset_note")
+    def dataset_note_clear():
+        if not (trainer.dataset_task and not trainer.dataset_task.done()):
+            trainer.dataset_note = ""
+        return {"ok": True}
 
     @router.post("/download")
     async def download(body: dict):
@@ -722,6 +753,14 @@ def build_router(ctx) -> "APIRouter":
     async def scratch(body: dict):
         async def start():
             return trainer.start_scratch(str(body.get("kind")), str(body.get("dataset")), str(body.get("name")), int(body.get("steps") or 500), str(body.get("size") or "small"), str(body.get("quant") or "Q4_K_M"), drop_dataset=body.get("delete_dataset") is True)
+        return await guarded(start())
+
+    @router.post("/prune")
+    async def prune(body: dict):
+        """Trim a model: its least useful weights, or whole layers. The result is a new model; the original stays."""
+        async def start():
+            return trainer.start_prune(str(body.get("base", "")), str(body.get("method", "weights")), float(body.get("amount") or 20),
+                                       str(body.get("dataset") or ""), str(body.get("name", "")), str(body.get("quant") or "Q4_K_M"))
         return await guarded(start())
 
     @router.get("/bigger")

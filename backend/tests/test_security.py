@@ -149,7 +149,7 @@ def test_this_computer_is_never_shut_out(wall):
     ("key", {"keys": "win+r"}, "", ""),
     ("key", {"keys": "enter"}, "Windows PowerShell", ""),
     ("type", {"text": "dir"}, "Administrator: Command Prompt", ""),
-    ("type", {"text": "ls"}, "jamie@laptop: ~ - Ubuntu", ""),
+    ("type", {"text": "ls"}, "sam@laptop: ~ - Ubuntu", ""),
     ("type", {"text": "4242 4242 4242 4242"}, "Notepad", ""),
     ("type", {"text": "my password: hunter2"}, "Notepad", ""),
     ("type", {"text": "hello"}, "Sign in", "Password"),

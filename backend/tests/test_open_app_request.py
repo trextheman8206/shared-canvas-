@@ -7,15 +7,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.agent import open_app_request, split_first_step  # noqa: E402
 
 CHAINS = {
-    "open Netflix in the hotbar, then click onto my account Jamie, then look up Cyberpunk and then click the first episode":
-        ("open Netflix in the hotbar", "click onto my account Jamie, then look up Cyberpunk and then click the first episode"),
+    "open Netflix in the hotbar, then click onto my account Sam, then look up Cyberpunk and then click the first episode":
+        ("open Netflix in the hotbar", "click onto my account Sam, then look up Cyberpunk and then click the first episode"),
     "Open Blender and then create a cube": ("Open Blender", "create a cube"),
     "open netflix; search for cyberpunk": ("open netflix", "search for cyberpunk"),
-    "Hey Nova, can you please open up Netflix for me? Click on my profile, which is Jamie, and then look up Cyberpunk.":
-        ("Hey Nova, can you please open up Netflix for me?", "Click on my profile, which is Jamie, and then look up Cyberpunk."),
-    "1. Use computer use to open up Netflix. 2. Click on my profile, which is Jamie. 3. Go to the search bar "
+    "Hey Nova, can you please open up Netflix for me? Click on my profile, which is Sam, and then look up Cyberpunk.":
+        ("Hey Nova, can you please open up Netflix for me?", "Click on my profile, which is Sam, and then look up Cyberpunk."),
+    "1. Use computer use to open up Netflix. 2. Click on my profile, which is Sam. 3. Go to the search bar "
     "and look up Cyberpunk. 4. Play the first season and the first episode of Cyberpunk for me.":
-        ("Use computer use to open up Netflix.", "2. Click on my profile, which is Jamie. 3. Go to the search bar "
+        ("Use computer use to open up Netflix.", "2. Click on my profile, which is Sam. 3. Go to the search bar "
          "and look up Cyberpunk. 4. Play the first season and the first episode of Cyberpunk for me."),
     "open Netflix, and click my profile": ("open Netflix", "click my profile"),
     "open Netflix": ("open Netflix", ""),

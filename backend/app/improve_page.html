@@ -57,6 +57,17 @@
         <button onclick="runPhase('cycle', {force:true})">Run Cycle Now</button>
         <button class="danger" onclick="rollback()">Rollback Active</button>
       </div>
+      <div class="row" style="margin-top:12px">
+        <label class="row" title="What a new adapter trains. Changing it stacks a fresh adapter on the current one: nothing learned is lost.">Training
+          <select id="lora">
+            <option value="16:attention">rank 16, attention layers (as before)</option>
+            <option value="32:all">rank 32, all layers incl. MLP</option>
+            <option value="64:all">rank 64, all layers incl. MLP</option>
+          </select></label>
+        <label class="row" title="Before each cycle the model writes a few answers per prompt; only ones that pass rustc or the page checker are kept as new examples. 0 = off.">Practice prompts
+          <input id="self" type="number" min="0" max="500" step="5" style="width:5em"></label>
+        <button class="secondary" onclick="runPhase('self', {limit: 10})" title="10 prompts with the active model, now">Practise now</button>
+      </div>
     </div>
 
     <div class="card">
@@ -123,6 +134,10 @@ async function refresh() {
   $('sub').textContent = `Active: ${activeVer} (${(s.active || {}).gguf || 'base'}) · Untrained verified: ${s.untrained_count}`;
   $('status-box').textContent = `Phase: ${s.state.running_phase || 'idle'} · Seeded: ${s.state.seeded} · sec/ex: ${s.state.seconds_per_example ?? 'n/a'} · Window: ${(s.settings.window || []).join(':00–')}:00`;
   $('err-box').textContent = s.state.last_error || '';
+  const shape = `${s.settings.lora_rank ?? 16}:${s.settings.lora_targets || 'attention'}`;
+  if (![...$('lora').options].some(o => o.value === shape)) $('lora').add(new Option(`rank ${shape.replace(':', ', ')}`, shape));
+  $('lora').value = shape;
+  if (document.activeElement !== $('self')) $('self').value = s.settings.self_samples ?? 0;
   $('creds-status').textContent = `Configured: GitHub=${s.creds.github} · Kaggle=${s.creds.kaggle} · HF=${s.creds.hf}`;
   $('counts-box').innerHTML = Object.entries(s.verified_counts || {}).map(([k, v]) => `<span class="pill" style="margin:2px">${k}: ${v}</span>`).join('');
   $('gaps-box').textContent = 'Gaps: ' + ((s.gaps || []).join(', ') || 'none');
@@ -154,6 +169,11 @@ async function refresh() {
 }
 $('enabled').onchange = () => api('/api/improve/settings', {method: 'POST', body: JSON.stringify({enabled: $('enabled').checked})}).then(refresh);
 $('agent').onchange = () => api('/api/improve/settings', {method: 'POST', body: JSON.stringify({target_agent: $('agent').value || null})}).then(refresh);
+$('lora').onchange = () => {
+  const [rank, targets] = $('lora').value.split(':');
+  api('/api/improve/settings', {method: 'POST', body: JSON.stringify({lora_rank: Number(rank), lora_targets: targets})}).then(refresh, e => alert(e.message));
+};
+$('self').onchange = () => api('/api/improve/settings', {method: 'POST', body: JSON.stringify({self_samples: Number($('self').value) || 0})}).then(refresh, e => alert(e.message));
 async function runPhase(phase, extra = {}) {
   try { await api('/api/improve/run', {method: 'POST', body: JSON.stringify({phase, ...extra})}); refresh(); }
   catch (e) { alert(e.message); }

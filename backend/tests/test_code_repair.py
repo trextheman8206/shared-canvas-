@@ -9,7 +9,7 @@ import httpx
 import pytest
 
 from app.agent import Agent
-from app.code_workflow import CodeDraftStream, apply_repair
+from app.code_workflow import CodeDraftStream, apply_repair, syntax_symbol_hints
 from app.gateway.base import Completion, ProviderError, ReplyStream, ToolCall, reply_stream, stream_text
 from app.gateway.context_usage import begin_context, finish_context
 from app.gateway.openai_compat import OpenAICompatProvider
@@ -189,3 +189,23 @@ def test_plan_verification_requires_a_relevant_run_or_inspection(tmp_path):
         assert plan["status"] == "done"
 
     asyncio.run(check())
+
+
+def test_syntax_symbol_hints_duplicate_undefined_and_braces():
+    src = """<!doctype html><html><body><script>
+const player = { hp: 100 };
+const enemy = { hp: 50 };
+const player = { hp: 80 };
+function attack() {
+  return playr.hp - 10;
+</script></body></html>"""
+    errors = [
+        {"line": 4, "message": "Identifier 'player' has already been declared"},
+        {"line": 6, "message": "ReferenceError: playr is not defined"},
+        {"line": 7, "message": "SyntaxError: Unexpected end of input"},
+    ]
+    hints = syntax_symbol_hints(src, errors)
+    joined = "\n".join(hints)
+    assert "line(s) 2, 4" in joined
+    assert "closest declared symbol(s): player" in joined
+    assert "missing 1 closing '}'" in joined

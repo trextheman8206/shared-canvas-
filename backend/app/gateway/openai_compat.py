@@ -167,6 +167,8 @@ class OpenAICompatProvider(BaseModelProvider):
         limit = getattr(stream, "max_output_tokens", None) if self.can_stop_thinking else None
         if self.can_stop_thinking:  # built-in llama.cpp supports streamed usage
             body["stream_options"] = {"include_usage": True}
+            for key, value in (getattr(self, "sampling", None) or {}).items():
+                body.setdefault(key, value)
             body.setdefault("repeat_penalty", 1.03)
             body.setdefault("repeat_last_n", 64)
             if schema := getattr(stream, "response_schema", None):
@@ -200,7 +202,7 @@ class OpenAICompatProvider(BaseModelProvider):
                 body["messages"] = build(messages)
 
         await finish_context(context, usage.get("prompt_tokens"), usage.get("completion_tokens"))
-        if limit is not None and not (finish_reason or finished):
+        if not (finish_reason or finished):
             raise ProviderError("the model stream ended before it signaled completion")
         calls = [ToolCall(id=s["id"] or f"call_{uuid.uuid4().hex[:8]}", name=s["name"],
                           arguments=parse_arguments(s["args"] or "{}"))

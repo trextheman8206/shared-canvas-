@@ -79,6 +79,11 @@ dialog textarea{min-height:68px;resize:vertical}
   body.only-code #right,body.only-result #left{display:none}
   #files{position:absolute;left:0;top:0;bottom:0;z-index:20;box-shadow:8px 0 30px #000a;width:min(260px,84vw)}
 }
+#code-history-list{max-height:35vh;overflow:auto;display:grid;gap:6px}
+#code-comparison{white-space:pre-wrap;overflow:auto;max-height:32vh;background:var(--bg);padding:8px;font:12px monospace;}
+.code-history-row{display:flex;align-items:center;justify-content:space-between;gap:14px;border-bottom:1px solid var(--line);padding:5px 0}
+.code-dialog-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+#code-history-note,#code-export-note{min-height:1.1em;color:var(--muted)}
 </style>
 </head>
 <body class="only-code">
@@ -89,10 +94,29 @@ dialog textarea{min-height:68px;resize:vertical}
   <button id="phone-switch">Result</button>
   <button id="save" title="Add this to your tools">🧩 Save as a tool</button>
   <button id="download" title="Download the file">⬇ Download</button>
+  <button id="history" title="Inspect or restore saved project checkpoints">History</button>
   <button id="draft-toggle" aria-expanded="false" hidden>Saved draft</button>
   <button id="clear">New</button>
   <span id="state"></span>
 </div>
+<dialog id="history-dialog" aria-labelledby="history-title">
+  <h2 id="history-title">Version History</h2>
+  <p>Shared Canvas checkpoints the project before an AI edit. Restoring keeps a copy of what it replaces.</p>
+  <div id="code-history-list"></div>
+  <pre id="code-comparison" hidden aria-label="Code differences"></pre>
+  <p id="code-history-note" role="status" aria-live="polite"></p>
+  <div class="code-dialog-actions"><button id="checkpoint">Save checkpoint</button><button id="history-close">Close</button></div>
+</dialog>
+<dialog id="export-dialog" aria-labelledby="export-title">
+  <h2 id="export-title">Download code or app</h2>
+  <p>Windows EXE opens your app in the default browser. Android APK is for self-contained, offline HTML apps and is signed for testing. Only run apps you trust.</p>
+  <div class="code-dialog-actions">
+    <button id="export-file">Source file</button><button data-export="zip">Project ZIP</button>
+    <button data-export="exe">Windows EXE</button><button data-export="apk">Android APK</button>
+  </div>
+  <p id="code-export-note" role="status" aria-live="polite"></p>
+  <button id="export-close">Close</button>
+</dialog>
 <div id="draft-bar" hidden><span id="draft-reason"></span><button id="draft-continue">Continue draft</button><button id="draft-download">Download draft</button></div>
 <div id="main">
   <aside id="files" hidden aria-label="Project files">
@@ -366,7 +390,7 @@ function showDraft(open) {
   pane.hidden = !viewingDraft;
   const source = viewingDraft ? saved.source : "";
   if (pane.textContent !== source) pane.textContent = source;
-  for (const id of ["run", "save", "download", "clear"]) $(id).disabled = viewingDraft;
+  for (const id of ["run", "save", "download", "history", "clear"]) $(id).disabled = viewingDraft;
 }
 $("draft-toggle").onclick = () => showDraft(!viewingDraft);
 $("draft-continue").onclick = () => CW.event("resume_code", { text: "Continue the saved draft in Code." });
@@ -923,10 +947,29 @@ function ivyLeafTex(THREE){
   return tex;
 }
 function mat(THREE, preset, opts){
-  opts = opts || {};
+  if (!THREE || !THREE.CanvasTexture) {
+    opts = preset;
+    preset = THREE;
+    THREE = typeof window !== "undefined" ? window.THREE : null;
+  }
+  if (preset && typeof preset === "object") {
+    var merged = {}, k;
+    for (k in preset) if (Object.prototype.hasOwnProperty.call(preset, k)) merged[k] = preset[k];
+    if (opts && typeof opts === "object") {
+      for (k in opts) if (Object.prototype.hasOwnProperty.call(opts, k)) merged[k] = opts[k];
+    }
+    opts = merged;
+    preset = (opts.metalness != null && opts.metalness >= 0.45) ? "metal" : "plaster";
+  } else {
+    opts = opts || {};
+  }
   var defaults = { bark:[0.90,0.04,0.02,0.72], foliage:[0.74,0.025,0.0,0.5], wood:[0.72,0.028,0.04,0.62], stone:[0.86,0.05,0.04,0.8], shingles:[0.70,0.04,0.05,0.75], metal:[0.22,0.008,0.88,0.22], chainmail:[0.34,0.04,0.84,0.88], grass:[0.92,0.025,0.0,0.55], fabric:[0.84,0.022,0.0,0.5], plaster:[0.88,0.02,0.0,0.45] };
-  var d = defaults[preset] || [0.75, 0.03, 0.05, 0.6];
-  var tex = makeTextures(THREE, preset, opts.color, { neutral: !!opts.neutral });
+  var aliases = { steel:"metal", iron:"metal", gold:"metal", brass:"metal", bronze:"metal", silver:"metal", chrome:"metal", copper:"metal", leather:"fabric", cloth:"fabric", cape:"fabric", linen:"fabric", banner:"fabric", wool:"fabric", oak:"wood", timber:"wood", plank:"wood", planks:"wood", pine:"wood", log:"wood", brick:"stone", bricks:"stone", cobble:"stone", rock:"stone", leaf:"foliage", leaves:"foliage", needle:"foliage", needles:"foliage", moss:"foliage", skin:"plaster", flesh:"plaster", parchment:"plaster", ceramic:"plaster", clay:"plaster", glass:"plaster" };
+  var key = String(preset || "").toLowerCase();
+  if (aliases[key]) key = aliases[key];
+  if (!defaults[key]) key = (opts.metalness != null && opts.metalness >= 0.45) ? "metal" : "plaster";
+  var d = defaults[key];
+  var tex = makeTextures(THREE, key, opts.color, { neutral: !!opts.neutral });
   var map = tex.map, bumpMap = tex.bumpMap, normalMap = tex.normalMap;
   if (opts.repeat) {
     var rx = Array.isArray(opts.repeat) ? opts.repeat[0] : opts.repeat;
@@ -1886,7 +1929,27 @@ function setupLighting(THREE, renderer, scene, preset){
   apply(preset);
   return { update: function(dt, t){ if (dust.points.visible) dust.update(dt, t); }, setPreset: apply, sky: sky, key: key, hemi: hemi, rim: rim };
 }
-window.ASSET_KIT = { tex: makeTextures, mat: mat, displace: displace, foliageCluster: foliageCluster, terrain: terrain, skyDome: skyDome, particles: particles, setupLighting: setupLighting, lathePart: lathePart, gableRoof: gableRoof, windowFrame: windowFrame, archDoor: archDoor, kiteShield: kiteShield, sword: sword, cape: cape, stoneBlockStack: stoneBlockStack, shingledRoof: shingledRoof, pineCanopy: pineCanopy, sculptCuirass: sculptCuirass, pauldronStack: pauldronStack, knightHelm: knightHelm, poleynKnee: poleynKnee, cobblePath: cobblePath, grassField: grassField, chimney: chimney, pineBoughTex: pineBoughTex, windowTex: windowTex, heraldryTex: heraldryTex, ivyLeafTex: ivyLeafTex };
+function radialGradient(c1, c2, THREE){
+  if (c1 && typeof c1 === "object" && c1.CanvasTexture) {
+    THREE = c1; c1 = c2; c2 = arguments[2];
+  }
+  THREE = THREE || (typeof window !== "undefined" ? window.THREE : null);
+  function toCss(c){
+    if (typeof c === "number") return "#" + ("000000" + (c >>> 0).toString(16)).slice(-6);
+    return c != null ? String(c) : "#ffffff";
+  }
+  var S = 128, cv = document.createElement("canvas");
+  cv.width = cv.height = S;
+  var ctx = cv.getContext("2d");
+  var g = ctx.createRadialGradient(S * 0.5, S * 0.5, 2, S * 0.5, S * 0.5, S * 0.5);
+  g.addColorStop(0, toCss(c1 != null ? c1 : "#ffffff"));
+  g.addColorStop(0.5, toCss(c2 != null ? c2 : (c1 != null ? c1 : "#cccccc")));
+  g.addColorStop(1, "rgba(0,0,0,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, S, S);
+  return new THREE.CanvasTexture(cv);
+}
+window.ASSET_KIT = { tex: makeTextures, mat: mat, displace: displace, foliageCluster: foliageCluster, terrain: terrain, skyDome: skyDome, particles: particles, setupLighting: setupLighting, lathePart: lathePart, gableRoof: gableRoof, windowFrame: windowFrame, archDoor: archDoor, kiteShield: kiteShield, sword: sword, cape: cape, stoneBlockStack: stoneBlockStack, shingledRoof: shingledRoof, pineCanopy: pineCanopy, sculptCuirass: sculptCuirass, pauldronStack: pauldronStack, knightHelm: knightHelm, poleynKnee: poleynKnee, cobblePath: cobblePath, grassField: grassField, chimney: chimney, pineBoughTex: pineBoughTex, windowTex: windowTex, heraldryTex: heraldryTex, ivyLeafTex: ivyLeafTex, radialGradient: radialGradient };
 })();`;
 
 function buildAssetBundleTags(assets, includeThreeCdnIfNeeded, currentHtml) {
@@ -2260,6 +2323,7 @@ CW.onAction("replace_lines", ({ from, to, text: words }) => {
 $("phone-switch").onclick = () => { const toResult = document.body.className === "only-code"; document.body.className = toResult ? "only-result" : "only-code"; $("phone-switch").textContent = toResult ? "Code" : "Result"; };
 $("clear").onclick = () => {
   if (!confirm("Start again with a blank file?")) return;
+  checkpointEditor();
   text.value = STARTER;
   CW.set("code", STARTER);
   CW.set("assets", {});
@@ -2285,7 +2349,90 @@ $("save-form").onsubmit = (event) => {
   $("save-dialog").close();
   CW.event("save_tool", { html, title });
 };
+function checkpointEditor() {
+  clearTimeout(saving);
+  if (text.value !== activeSourceFromState()) setActiveText(text.value);
+  CW.event("code_history", { op: "checkpoint" });
+}
+$("history").onclick = () => {
+  if (draftId || viewingDraft) return status("Wait until the AI finishes writing.", "bad");
+  $("code-history-note").textContent = "Loading checkpoints...";
+  $("code-comparison").hidden = true;
+  $("history-dialog").showModal();
+  CW.event("code_history", { op: "list" });
+};
+$("history-close").onclick = () => $("history-dialog").close();
+$("checkpoint").onclick = checkpointEditor;
+CW.onAction("code_history_status", ({ entries, error, notice, comparison }) => {
+  if (comparison != null) {
+    $("code-comparison").hidden = false;
+    $("code-comparison").textContent = comparison;
+  } else if (notice?.startsWith("Version restored")) $("code-comparison").hidden = true;
+  $("code-history-note").textContent = error || notice || (!entries?.length ? "No checkpoints yet." : "");
+  if (entries) {
+    $("code-history-list").replaceChildren(...entries.map((entry) => {
+      const row = document.createElement("div");
+      row.className = "code-history-row";
+      const label = document.createElement("span");
+      label.textContent = entry.label + " - " + new Date(entry.at * 1000).toLocaleString();
+      const button = document.createElement("button");
+      button.textContent = "Restore";
+      button.onclick = () => {
+        if (!confirm("Restore this version? The current source will be kept as a checkpoint.")) return;
+        clearTimeout(saving);
+        if (text.value !== activeSourceFromState()) setActiveText(text.value);
+        CW.event("code_history", { op: "restore", input: { id: entry.id } });
+      };
+      const compare = document.createElement("button");
+      compare.textContent = "Compare";
+      compare.onclick = () => {
+        clearTimeout(saving);
+        if (text.value !== activeSourceFromState()) setActiveText(text.value);
+        $("code-history-note").textContent = "Comparing...";
+        CW.event("code_history", { op: "compare", input: { id: entry.id } });
+      };
+      const actions = document.createElement("span");
+      actions.append(compare, " ", button);
+      row.append(label, actions);
+      return row;
+    }));
+  }
+  return { ok: true };
+});
+let exporting = false;
+function exportState() {
+  for (const button of document.querySelectorAll("[data-export]"))
+    button.disabled = exporting || (button.dataset.export !== "zip" && !["html","javascript"].includes(language.value));
+}
 $("download").onclick = () => {
+  if (draftId) return status("Wait until the AI finishes writing.", "bad");
+  exportState();
+  $("export-dialog").showModal();
+};
+$("export-close").onclick = () => $("export-dialog").close();
+for (const button of document.querySelectorAll("[data-export]")) button.onclick = () => {
+  if (exporting || draftId || viewingDraft) return;
+  let assets = getAssets();
+  const slug = activeSlug();
+  if (slug) assets = { ...assets, [slug]: { ...assets[slug], code: text.value } };
+  const main = slug ? String(CW.state.code ?? "") : text.value;
+  const lang = language.value;
+  const htmlBase = lang === "javascript" ? '<!doctype html><meta charset="utf-8"><script>' +
+    main.replace(/<\/script>/gi, "<\\/script>") + '<' + '/script>' : main;
+  const html = ["html", "javascript"].includes(lang) ? bundleMainWithAssets(htmlBase, assets, false).html : "";
+  const sourceAssets = Object.fromEntries(Object.entries(assets).map(([key, value]) => [key, String(value?.code ?? "")]));
+  exporting = true;
+  exportState();
+  $("code-export-note").textContent = "Building " + button.textContent + "...";
+  CW.event("code_export", { op: "build", input: { target: button.dataset.export, title: nameOf(), main, language: lang, html, assets: sourceAssets } });
+};
+CW.onAction("code_export_status", ({ error, notice }) => {
+  exporting = false;
+  exportState();
+  $("code-export-note").textContent = error || notice || "";
+  return { ok: true };
+});
+$("export-file").onclick = () => {
   if (draftId) return status("Wait until the AI finishes writing.", "bad");
   const slug = activeSlug();
   if (slug) {

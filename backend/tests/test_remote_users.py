@@ -144,7 +144,8 @@ def test_user_cannot_reach_host_routes(stack):
     user, _ = user_client(control, base, "carol")
     anon = httpx.Client(base_url=base, timeout=10)
     open_routes = {"/", "/mobile", "/dashboard", "/api/status", "/api/auth/login", "/api/auth/register",
-                   "/api/auth/password", "/api/auth/logout", "/api/auth/qr", "/api/ws-ticket", "/api/me/{path:path}", "/api/voice/transcribe", "/api/build"}
+                   "/api/auth/password", "/api/auth/logout", "/api/auth/qr", "/api/ws-ticket", "/api/me/{path:path}", "/api/voice/transcribe", "/api/build",
+                   "/api/canvas/code/export"}  # a user zips their own code (sent in the request); Windows/Android builds stay host-only
     checked = 0
     for route in control.app.routes:
         path, methods = getattr(route, "path", ""), getattr(route, "methods", None)
@@ -402,7 +403,7 @@ def test_tool_calls_a_model_writes_in_a_user_turn_are_refused(stack):
     finally:
         agent.gateway.complete = real
     assert len(outcomes) == len(calls)
-    assert all("not available" in outcome for outcome in outcomes)  # no canvas open, so not even update_element
+    assert all(json.loads(outcome).get("ok") is False for outcome in outcomes), outcomes  # every one refused (no canvas open: not even update_element)
     assert json.dumps(workspace.snapshot().get("state"), sort_keys=True) == state_before
     assert len(memories.list()) == memories_before
 

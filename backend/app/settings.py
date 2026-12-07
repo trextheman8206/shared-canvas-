@@ -107,7 +107,7 @@ class Settings:
                 value = [str(name)[:40] for name in value]
             elif key in ("favorite_tools", "hidden_tools"):
                 value = list(dict.fromkeys(str(v)[:120] for v in value))[:500]
-            elif key in ("stay_on", "wake_words", "quick_keys", "clipboard_history"):
+            elif key in ("stay_on", "wake_words", "quick_keys", "clipboard_history", "rust_harness_offered", "coding_harness"):
                 value = bool(value)
             elif key == "apps_off":
                 value = [str(name) for name in value if str(name) in ("Blender", "Godot", "Obsidian")]
@@ -163,5 +163,12 @@ def _clean_server(s: dict) -> dict:
     if not isinstance(args, list) or len(args) > 128:
         raise ValueError("MCP arguments must be a list of at most 128 values")
     env = s.get("env") or {}
+    when = str(s.get("when") or "").strip()[:500]  # only listed when a message is about it, so small local models aren't slowed by every tool
+    if when:
+        try:
+            re.compile(when)
+        except re.error as e:
+            raise ValueError(f"The MCP server's 'when' isn't a valid pattern: {e}") from e
     return {"name": name[:40], "command": command, "args": [str(a) for a in args],
-            "env": {str(k): str(v) for k, v in env.items()}, "enabled": s.get("enabled", True) is not False}
+            "env": {str(k): str(v) for k, v in env.items()}, "enabled": s.get("enabled", True) is not False,
+            **({"when": when} if when else {})}

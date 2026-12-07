@@ -21,7 +21,7 @@ from ctypes import wintypes
 
 HOLD_SECONDS = 0.4
 DOUBLE_TAP_SECONDS = 0.4
-KEYS = {0x56: "talk", 0x43: "type", 0x4E: "notes"}  # V, C, N
+KEYS = {0x43: "type", 0x4E: "notes"}  # C, N
 VK_ESC = 0x1B
 VK_PROBE = 0x87  # F24: no keyboard has it, so the helper can check it's allowed to press keys
 VK_CONTROL, VK_LCONTROL, VK_RCONTROL, VK_SHIFT, VK_MENU, VK_LWIN, VK_RWIN = 0x11, 0xA2, 0xA3, 0x10, 0x12, 0x5B, 0x5C

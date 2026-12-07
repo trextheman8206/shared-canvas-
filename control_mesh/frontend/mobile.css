@@ -129,3 +129,164 @@ img.brand-mark{object-fit:cover;padding:0}
 .agent-dot{width:10px;height:10px;border-radius:50%;flex:none}
 .agent-form{display:grid;gap:8px;margin:8px 0}
 .agent-form textarea,.agent-form input.text-input{width:100%;box-sizing:border-box}
+
+/* Mobile workspace: readable surfaces, stable navigation and a focused composer. */
+:root {
+  --bg:#11131f; --surface:#181c2b; --surface2:#202538; --line:#343b53;
+  --text:#f8f8ff; --muted:#b0b7cf; --mint:#9df2cf; --blue:#a8b9ff;
+  --workspace-action:#b5c2ff; --workspace-ink:#12183a; --nav-base:66px;
+}
+body {background:radial-gradient(ellipse at 70% 0,#222747 0,transparent 530px),var(--bg)}
+body.light {--workspace-action:#354285;--workspace-ink:#fff;background:#f6f7fd;}
+.topbar {height:calc(58px + env(safe-area-inset-top));padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) 0 max(16px,env(safe-area-inset-left));background:#131626ee;border-color:var(--line);gap:10px}
+.brand {min-width:0}.brand strong{font-size:15px;letter-spacing:-.02em}.brand small{font-size:11px}.brand-mark.small{width:34px;height:34px;border-radius:10px;box-shadow:none}
+.connection-pill{margin-left:auto;white-space:nowrap;font-size:11px;padding:6px 9px;letter-spacing:0}
+#close-app{font-size:11px;min-height:44px;white-space:nowrap}
+.screen-stack{padding:17px 16px 14px}
+.welcome-row,.page-heading{margin:3px 0 13px}
+.welcome-row h1,.page-heading h1{font-size:30px;line-height:1.08;letter-spacing:-.045em}
+.eyebrow{color:var(--workspace-action);font-size:10px;font-weight:800;letter-spacing:.14em}
+.muted,.fine-print{font-size:12px;line-height:1.4}
+.avatar{width:44px;height:44px;color:var(--workspace-action);background:var(--surface)}
+.agent-card{border-color:var(--line);background:linear-gradient(120deg,#282e51,#1a2036);padding:16px 14px;gap:13px;box-shadow:none}
+.agent-copy h2{font-size:15px}.agent-copy p{font-size:11px;white-space:normal}.status-label{font-size:11px}.stop-button{min-height:40px;font-size:11px}
+.home-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:10px 0 16px}.home-shortcuts .shortcut{min-height:65px;border-color:var(--line);background:var(--surface);padding:8px;gap:7px}.home-shortcuts .shortcut:only-child,.user-mode .home-shortcuts .shortcut:first-child{grid-column:1/-1}.shortcut>i:last-child{display:none}.shortcut b{font-size:12px}.shortcut small{font-size:10px;line-height:1.3}.shortcut-icon{width:30px;height:30px;flex:none;background:#2a3358;color:var(--workspace-action)}
+.section-title{margin:16px 0 8px}.section-title h2{font-size:16px}.section-title .muted{font-size:11px}.metric-grid{gap:8px}
+.metric-card{min-height:102px;padding:11px;background:var(--surface);border-color:var(--line);border-radius:14px}.metric-name{font-size:11px}.metric-card strong{font-size:22px;margin-top:6px}.metric-card small{font-size:10px;margin-top:0}.metric-icon{right:9px;top:9px}
+.token-card,.settings-card,.chat-card{background:var(--surface);border-color:var(--line)}.token-card{min-height:48px}
+.bottom-nav {height:calc(var(--nav-base) + env(safe-area-inset-bottom));display:grid;grid-auto-columns:minmax(0,1fr);grid-auto-flow:column;align-items:stretch;gap:4px;padding:4px 8px calc(4px + env(safe-area-inset-bottom));background:#181b2aee;border-color:var(--line)}
+.bottom-nav .nav-item{width:100%;min-width:0;min-height:52px;border-radius:12px;color:var(--muted);line-height:1}
+.bottom-nav .nav-item.active{background:#2e3659;color:#deE5ff}
+.bottom-nav .nav-item small{font-size:10px;font-weight:650}
+.bottom-nav .nav-item .ic{width:20px;height:20px}
+.chat-card{height:calc(100dvh - 221px - env(safe-area-inset-top) - env(safe-area-inset-bottom));min-height:280px;border-radius:18px;padding:8px;overflow:auto;overscroll-behavior:contain}
+.messages{min-height:64px;gap:10px;padding:7px 4px;overscroll-behavior:contain}
+.bubble{max-width:90%;font-size:14px;line-height:1.5;padding:10px 12px;background:var(--surface2);border-color:var(--line)}
+.bubble.user{background:#35477e;border-color:#5468a6;color:#f8f9ff}.bubble.error{background:#472735;color:#ffd9dd}.bubble.notice{background:none;color:var(--gold)}
+.chat-empty b{font-size:15px}.chat-empty small{font-size:12px}
+.chat-options{font-size:12px;color:var(--muted)}.chat-options summary{padding:8px 4px;cursor:pointer;color:var(--workspace-action);font-weight:650}
+.chat-options[open]{border-top:1px solid var(--line)}.chat-options .composer-options{padding-top:2px}
+.chat-current,.text-button,.option-button,.composer-options select{min-height:44px}
+.composer{padding:4px 6px;border-color:var(--line);background:var(--bg);align-items:center;gap:4px}
+.composer #prompt{font-size:16px;line-height:1.38;min-height:44px;padding:10px 5px;color:var(--text);max-height:min(21dvh,8rem)}
+.attach-quick,.send-button{min-width:42px;min-height:42px;border-radius:12px;flex:none}
+.attach-quick{background:transparent;color:var(--workspace-action);border:0;font-size:16px}
+.send-button,.button.primary{background:var(--workspace-action);color:var(--workspace-ink)}
+.chat-connection{display:flex;justify-content:space-between;gap:8px;align-items:center;padding:6px 7px;margin:3px 0;border:1px solid #826741;border-radius:10px;background:#342b25;color:#ffe2b7;font-size:12px}
+.chat-connection button{min-height:36px;padding:1px 8px;border:1px solid currentColor;border-radius:8px;background:transparent;color:inherit}
+.composer-tools{flex-wrap:wrap;gap:2px}.composer-tools .text-button{min-height:37px;font-size:11px;padding:4px;white-space:nowrap}
+.collective{gap:9px}.tool-card{padding:13px 14px;border-radius:14px}.tool-top strong{font-size:15px}.tool-card small{font-size:12px}
+.tool-actions :is(button,a),.canvas-heading button{min-height:42px}.tool-actions a{display:inline-flex;align-items:center}
+#canvas-card .canvas-heading{display:flex;align-items:center;gap:10px;min-height:46px;padding:env(safe-area-inset-top) 8px 0;background:var(--surface);border-bottom:1px solid var(--line)}
+#canvas-card #canvas-title{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.canvas-heading button{border:0;background:none;color:var(--workspace-action);font-weight:700;padding:0 7px;white-space:nowrap}
+:where(button,a,textarea,input,select,summary):focus-visible{outline:2px solid var(--workspace-action);outline-offset:2px}
+body.light .agent-card{background:#e8ecfa}body.light .bottom-nav .nav-item.active{background:#e0e6ff;color:#25356d}
+@media(max-width:350px){.screen-stack{padding-inline:10px}.topbar{padding-inline:10px}.bottom-nav{gap:1px;padding-inline:4px}.bottom-nav .nav-item small{font-size:9px}}
+@media(min-width:600px){.screen-stack{padding-inline:28px}.metric-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(prefers-reduced-motion:reduce){.screen,.agent-orb span{animation:none}.meter i,.toast{transition:none}}
+
+
+/* Review-only mobile companion and draft dictation. */
+.screen[data-screen="chat"]:has(.canvas-pet:not([hidden])) .chat-card {height:calc(100dvh - 277px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+.dictation-buttons{display:flex;align-items:center;gap:1px}
+#dictation-finish{font-weight:850;color:#fff}
+
+.chat-pet-heading{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:12px}
+.canvas-pet{border:0;border-radius:15px;background:none;display:grid;place-items:center;min-width:82px;padding:0 3px 3px;margin-top:-5px;color:var(--workspace-action);align-self:center;touch-action:manipulation}
+.canvas-pet svg{display:block;max-width:84px;height:auto;overflow:visible}
+.pet-name{display:flex;gap:5px;align-items:center;font-size:10px;font-weight:750;letter-spacing:.07em;line-height:1}
+.pet-name i{width:5px;height:5px;border-radius:50%;background:var(--mint)}
+.pet-tail{transform-origin:58px 43px;animation:petWag 5.2s ease-in-out infinite}
+.pet-body{transform-origin:43px 48px;animation:petBreathe 3.8s ease-in-out infinite}
+.pet-eyes{transform-origin:41px 29px;animation:petBlink 6s ease-in-out infinite}
+.pet-sparkle{animation:petGlow 4s ease-in-out infinite}
+.canvas-pet.wave .pet-body{animation:petHop 680ms cubic-bezier(.2,.65,.23,1) both}
+.canvas-pet.wave .pet-tail{animation:petWag 420ms ease-in-out 2}
+@keyframes petWag{0%,84%,100%{transform:rotate(0)}90%{transform:rotate(11deg)}95%{transform:rotate(-8deg)}}
+@keyframes petBreathe{0%,100%{transform:scaleY(.99)}50%{transform:scaleY(1.025)}}
+@keyframes petBlink{0%,93%,100%{transform:scaleY(1)}96%{transform:scaleY(.22)}}
+@keyframes petGlow{0%,100%{opacity:.55}50%{opacity:1}}
+@keyframes petHop{0%,100%{transform:none}35%{transform:translateY(-8px) rotate(-5deg)}75%{transform:translateY(1px) rotate(3deg)}}
+.dictation-panel{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:9px;margin:5px 0 8px;padding:7px 9px;border:1px solid #5867a9;border-radius:13px;background:#282f54;color:#e6ebff}
+.dictation-panel strong{display:block;font-size:12px;line-height:1.25}
+.dictation-panel p{margin:2px 0 0;font-size:11px;line-height:1.35;color:#c7d1f1}
+.dictation-icon{background:#394780;color:#dce3ff;display:grid;place-items:center;border-radius:10px;width:34px;height:34px}
+.dictation-panel button{min-height:42px;padding:0 5px;border:0;background:transparent;color:inherit;font-size:11px;font-weight:650}
+.dictation-panel[data-mode="recording"] .dictation-icon{animation:dictationPulse 1.45s ease-in-out infinite}
+.dictation-panel[data-mode="error"]{background:#472735;border-color:#b05a72;color:#ffd9dd}
+.dictation-panel[data-mode="error"] p{color:#ffd1d5}
+.dictation-panel[data-mode="inserted"]{background:#223943;border-color:#447b79}
+.dictation-panel[data-mode="inserted"] .dictation-icon{background:#345964;color:#a1f2d2}
+@keyframes dictationPulse{50%{box-shadow:0 0 0 5px #8ca7ff38}}
+@media(prefers-reduced-motion:reduce){.pet-tail,.pet-body,.pet-eyes,.pet-sparkle,.canvas-pet.wave .pet-body,.canvas-pet.wave .pet-tail,.dictation-panel[data-mode="recording"] .dictation-icon{animation:none}}
+
+
+.screen[data-screen="chat"] .chat-card{height:calc(100dvh - 269px - env(safe-area-inset-top) - env(safe-area-inset-bottom));}
+.screen[data-screen="chat"]:has(.canvas-pet:not([hidden])) .chat-card{height:calc(100dvh - 325px - env(safe-area-inset-top) - env(safe-area-inset-bottom));}
+.chat-agent-row{display:grid;grid-template-columns:28px auto minmax(0,1fr) auto;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:3px 8px;margin:0 0 7px;min-height:43px}
+.chat-agent-row label{font-size:11px;color:var(--muted);font-weight:750;letter-spacing:.06em;text-transform:uppercase}
+.chat-agent-icon{display:grid;place-items:center;border-radius:8px;background:#303b66;color:#d5dfff;width:26px;height:26px}
+.chat-agent-row select{width:100%;min-width:0;min-height:36px;padding:3px 6px;border:0;background:var(--surface);color:var(--text);font-weight:750;font-size:13px}
+.chat-agent-row select:disabled{opacity:.72}
+.chat-agent-row button{min-height:35px}
+.chat-agent-status{margin:0 0 5px;font-size:11px;color:#ffd1a1}
+
+
+/* Keep the camera link in layout flow like the image button, including on narrow phones. */
+#scan-card .card-heading{margin-bottom:8px}
+#scan-card .scan-intro{margin:0;line-height:1.5}
+#scan-card .scan-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:13px}
+#scan-card .scan-actions .button{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:46px;margin:0;text-align:center;line-height:1.25;text-decoration:none;white-space:normal}
+#scan-card #scan-import{background:var(--surface2);border:1px solid var(--line);color:var(--text)}
+#scan-card #scan-note{margin-top:12px}
+/* The two studio links are full-width touch controls, not inline text with overlapping padding. */
+#studio-card .card-heading{margin-bottom:8px}
+#studio-card .studio-intro{margin:0;line-height:1.5}
+#studio-card .studio-actions{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;margin-top:13px}
+#studio-card .studio-actions .button{display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;margin:0;text-align:center;line-height:1.25;text-decoration:none;white-space:normal}
+#studio-card .studio-actions .button:not(.primary){background:var(--surface2);border:1px solid var(--line);color:var(--text)}
+
+/* Local Android switches: settings are acknowledged by the app, not guessed by the page. */
+.native-phone-switches { display: grid; gap: 8px; }
+.native-phone-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px;
+  min-height: 48px; border: 1px solid var(--line, #526180); border-radius: 14px; color: inherit; text-decoration: none; }
+.native-phone-switch:focus-visible { outline: 2px solid #aeb9ff; outline-offset: 2px; }
+.native-phone-switch[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
+.phone-switch-track { flex: 0 0 42px; height: 24px; position: relative; border-radius: 20px; background: #56627b; }
+.phone-switch-track::after { content: ""; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 100%; background: #fff; }
+.native-phone-switch[aria-checked="true"] .phone-switch-track { background: #5365e5; }
+.native-phone-switch[aria-checked="true"] .phone-switch-track::after { left: 21px; }
+.native-phone-switches .fine-print { margin: 0 0 4px; }
+
+/* Android Nori uses the same authenticated chat and Talk flow in a compact native window. */
+.nori-talk-window .topbar, .nori-talk-window .bottom-nav,
+.nori-talk-window .chat-pet-heading, .nori-talk-window .chats-bar,
+.nori-talk-window .chat-options, .nori-talk-window .composer,
+.nori-talk-window #voice, .nori-talk-window #bug-open,
+.nori-talk-window #bug-panel, .nori-talk-window #send-now,
+.nori-talk-window #chats-panel {display:none!important}
+.nori-talk-window .app-shell {height:auto;min-height:0}
+.nori-talk-window .screen-stack {padding:8px; overflow:visible}
+.nori-talk-window .chat-card {min-height:0; height:auto}
+.nori-talk-window #messages {height:clamp(68px,26vh,185px); min-height:0; overflow:auto}
+.nori-talk-window .pairing-screen {display:block;padding:14px;min-height:0}
+.nori-talk-window .pairing-screen[hidden] {display:none}
+.nori-talk-window .pairing-card > * {display:none}
+.nori-talk-window .pairing-card::after {content:"Open Shared Canvas and sign in, then tap Nori again."}
+
+/* Chat that never loses the conversation (2026-12-05). The card used to have a fixed height and scroll inside itself, so
+   opening "Review first" or the / command list pushed the messages out of sight and the message box past the card's edge.
+   Now the conversation gets its own scrolling area sized to the screen, and the card grows with whatever else is open
+   (the page scrolls a little instead). */
+.screen[data-screen="chat"] .chat-card,.screen[data-screen="chat"]:has(.canvas-pet:not([hidden])) .chat-card{height:auto;min-height:0;overflow:visible;display:flex;flex-direction:column}
+.screen[data-screen="chat"] .chat-card>.messages{flex:none;overflow-y:auto;min-height:150px;
+  height:clamp(150px,calc(100dvh - 425px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),70dvh);max-height:none}
+.screen[data-screen="chat"]:has(.canvas-pet:not([hidden])) .chat-card>.messages{height:clamp(150px,calc(100dvh - 481px - env(safe-area-inset-top) - env(safe-area-inset-bottom)),70dvh)}
+.screen[data-screen="chat"] .chat-card>.slash-menu{max-height:min(190px,28dvh)}
+.screen[data-screen="chat"] .chat-card>.review-card textarea{max-height:30dvh}
+/* A new chat suggests things to try, instead of a blank box. */
+.chat-starters{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin-top:10px;max-width:420px}
+.chat-starters button{min-height:40px;padding:8px 14px;border-radius:999px;border:1px solid var(--line);background:var(--surface2);color:var(--text);font:inherit;font-size:13px;cursor:pointer}
+.chat-starters button:active{transform:scale(.97)}
+.stop-card{margin-bottom:11px}

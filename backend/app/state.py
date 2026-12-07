@@ -9,6 +9,8 @@ from __future__ import annotations
 import time
 from typing import Any
 
+from .code_project import CODE_FIELDS, signature
+
 HUMAN_LOCK_SECONDS = 2.5   # grace period after the last human keystroke / blur
 FOCUS_LOCK_SECONDS = 30.0  # safety TTL while an element is focused (refreshed on each edit)
 
@@ -24,6 +26,7 @@ class Workspace:
         self._locks: dict[str, float] = {}
         self.states = None  # notebooks.ToolStates: what's made in a tool stays
         self.owner: str | None = None
+        self.code_history = None
         self.dirty = False
 
     # -- lifecycle ---------------------------------------------------------------------------
@@ -76,6 +79,15 @@ class Workspace:
             return {}, dict.fromkeys(patch, "changed since the edit")
         accepted: dict[str, Any] = {}
         rejected: dict[str, str] = {}
+        if (source in ("ai", "action") and self.code_history and (self.tool or {}).get("id") == "sample-code"
+                and any(key in patch and not self.is_locked(key) and patch[key] != self.state.get(key) for key in CODE_FIELDS)):
+            incoming = {**self.state, **{key: patch[key] for key in CODE_FIELDS
+                                         if key in patch and not self.is_locked(key)}}
+            if signature(incoming) != signature(self.state):
+                try:
+                    self.code_history.add(self.owner, self.state, "Before AI edit")
+                except Exception:
+                    return {}, dict.fromkeys(patch, "Could not save a code checkpoint. No changes applied.")
         now = time.monotonic()
         for key, value in patch.items():
             if source in ("ai", "action") and self.is_locked(key):

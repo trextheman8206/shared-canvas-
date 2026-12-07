@@ -45,7 +45,7 @@ function wantsToHangUp(said) {
     || /^(?:(?:ok(?:ay)?|alright|thanks|thank you|that's all|that's it|i'm done)[ ,]*)*(?:good ?bye|bye(?: bye)?|see you|see ya|later)(?: \w+)?$/.test(words);
 }
 // Ending a call stops the microphone at once, even halfway through a sentence.
-window.stopVoice = () => { if (state.recorder && state.recorder.state !== "inactive") { state.dropRecording = true; state.recorder.stop(); } };
+window.stopVoice = () => { cancelNativeTalk(); if (state.recordMode === "talk" && state.recorder && state.recorder.state !== "inactive") { state.dropRecording = true; state.recorder.stop(); } };
 function showToast(text) { const toast = byId("toast"); toast.textContent = text; toast.classList.add("show"); clearTimeout(showToast.timer); showToast.timer = setTimeout(() => toast.classList.remove("show"), 2600); }
 function wsUrl(path, ticket) { const url = new URL(path, location.href); url.protocol = location.protocol === "https:" ? "wss:" : "ws:"; url.searchParams.set("ticket", ticket); return url; }
 
@@ -65,6 +65,9 @@ async function connect(snapshot = null) {
   document.querySelector(".avatar").hidden = !host;
   byId("stop-main").hidden = !host;
   selectScreen("home");
+  consumePetTalk();
+  showLegacyUpdate();
+  setOnline();
   const jobs = [openTelemetry(), openChat()];
   if (host) jobs.push(loadModels(), loadThinking(), openMobileChannel(), refreshActions(), refreshUsers());
   const results = await Promise.allSettled(jobs);
@@ -73,20 +76,27 @@ async function connect(snapshot = null) {
     if (state.actionsTimer) clearInterval(state.actionsTimer);
     state.actionsTimer = setInterval(() => { if (!document.hidden && byId("actions").offsetParent) refreshActions(); }, 3000);
     if (state.usersTimer) clearInterval(state.usersTimer);
-    state.usersTimer = setInterval(() => { if (!document.hidden && byId("users-list").offsetParent) refreshUsers(); }, 10000);
+    state.usersTimer = setInterval(() => { if (!document.hidden && byId("users-list").offsetParent) refreshUsers({ background: true }); }, 10000);
   }
   updateCredits(snapshot.account);
 }
-function setOnline(online) {
-  online = state.telemetry?.readyState === WebSocket.OPEN || state.chat?.readyState === WebSocket.OPEN;
-  const pill = document.querySelector(".connection-pill"); pill.classList.toggle("offline", !online);
-  byId("connection-label").textContent = online ? "Laptop online" : "Reconnecting";
-  byId("stop-main").disabled = !online || state.role !== "host";
+function setOnline() {
+  const chatOnline = state.chat?.readyState === WebSocket.OPEN;
+  const hostOnline = state.telemetry?.readyState === WebSocket.OPEN;
+  const pill = document.querySelector(".connection-pill");
+  pill.classList.toggle("offline", !chatOnline);
+  byId("connection-label").textContent = chatOnline ? "Connected" : hostOnline ? "Chat reconnecting" : "Reconnecting";
+  byId("stop-main").disabled = !chatOnline || state.role !== "host";
+  byId("chat-connection").hidden = !state.account || chatOnline;
+  byId("chat-connection-text").textContent = hostOnline ? "Host online. Reconnecting to chat." : "Chat is offline. Your draft is kept here.";
+  byId("chat-retry").disabled = !!state.chatOpening;
   updateComposer();
 }
 function updateComposer() {
-  byId("send").disabled = !state.account || state.busy || !!state.pendingChat || state.chat?.readyState !== WebSocket.OPEN;
-  byId("cancel-chat").hidden = state.role !== "user" || !state.busy;
+  const text = byId("prompt").value.trim();
+  const command = /^\/[a-zA-Z]+(\s|$)/.test(text);
+  byId("send").disabled = !state.account || !text || (state.busy && !command) || !!state.pendingChat || state.chat?.readyState !== WebSocket.OPEN;
+  byId("cancel-chat").hidden = !state.account || !state.busy;
 }
 function updateCredits(account = state.account) {
   if (!account || account.role !== "user") { byId("user-credits").hidden = true; return; }
@@ -108,14 +118,19 @@ async function openTelemetry() {
   } catch (error) { reconnect(openTelemetry); throw error; }
 }
 async function openChat() {
+  if (state.revoked || !state.account || state.chatOpening || state.chat?.readyState === WebSocket.CONNECTING || state.chat?.readyState === WebSocket.OPEN) return;
+  state.chatOpening = true;
+  setOnline();
   try {
     const { ticket } = await getTicket("canvas");
+    if (state.revoked || !state.account) return;
     const socket = new WebSocket(wsUrl("/ws/canvas", ticket)); state.chat = socket;
     socket.onmessage = (e) => { try { const message = JSON.parse(e.data); if (message.type === "access_revoked") { showLogin(message.reason); return; } onChat(message); } catch {} };
     socket.onopen = () => { setOnline(true); byId("agent-status").textContent = "Connected"; updateComposer(); };
     socket.onclose = () => { if (state.chat === socket) { state.chat = null; failPendingChat('Connection lost. Your draft is kept; retry when connected.'); state.busy = false; setOnline(false); if (!state.revoked) reconnect(openChat); } };
     socket.onerror = () => socket.close();
   } catch (error) { reconnect(openChat); throw error; }
+  finally { state.chatOpening = false; setOnline(); }
 }
 async function openMobileChannel() {
   try {
@@ -250,6 +265,23 @@ function historyPage(start) {
   drawingHistory = true;
   for (const entry of chatHistory.slice(historyStart, historyStart + 80)) addEntry(entry);
   drawingHistory = false;
+  if (!chatHistory.length) byId('messages').append(chatEmptyState());  // a new chat isn't a blank box: say what to try
+}
+const STARTERS = ["What can you do?", "Remind me to stretch at 7pm", "Check my laptop's battery", "Make me a packing list as a PDF"];
+function chatEmptyState() {
+  const box = document.createElement('div'); box.className = 'chat-empty';
+  const icon = document.createElement('span'); icon.innerHTML = '<i data-icon="chat"></i>';
+  const title = document.createElement('b'); title.textContent = 'Start a conversation';
+  const hint = document.createElement('small'); hint.textContent = 'Type below, or tap one to try it:';
+  const tries = document.createElement('div'); tries.className = 'chat-starters';
+  for (const text of STARTERS) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = text;
+    b.onclick = () => { const p = byId('prompt'); p.value = text; p.dispatchEvent(new Event('input', { bubbles: true })); p.focus(); };
+    tries.append(b);
+  }
+  box.append(icon, title, hint, tries);
+  window.fillIcons?.(box);
+  return box;
 }
 window.showHistory = (history) => {
   chatHistory = [...(history || [])];
@@ -292,7 +324,7 @@ function onChat(message) {
   } else if (message.type === 'save_status') {
     if (message.error) showToast('Saving failed. Changes are kept in memory and will retry.');
   } else if (message.type === "hello") {
-    window.showHistory(message.history);
+    window.showHistory?.(message.history || []);
     applyGateway(message.gateway);
     if (message.settings?.thinking) byId("thinking-select").value = message.settings.thinking;
     state.busy = Boolean(message.agent?.status && message.agent.status !== "idle");
@@ -302,7 +334,8 @@ function onChat(message) {
     if (message.chat_id && window.activeChatId && message.chat_id !== window.activeChatId()) return;
     addEntry(message);
     if (message.role === "assistant" && byId("speak").checked && "speechSynthesis" in window) { const utterance = new SpeechSynthesisUtterance(message.text || ""); utterance.onend = () => document.dispatchEvent(new Event(message.end_call && window.talkOn && window.talkOn() ? "end-call" : "reply-spoken")); speechSynthesis.speak(utterance); }
-    else if (message.role === "assistant" && message.end_call && window.talkOn && window.talkOn()) document.dispatchEvent(new Event("end-call"));  // the AI said goodbye: hang up
+    else if (message.role === "assistant" && message.end_call && window.talkOn && window.talkOn()) document.dispatchEvent(new Event("end-call"));
+    else if (message.role === "assistant" && nativePhoneTools && window.talkOn?.()) document.dispatchEvent(new Event("native-talk-response"));  // the AI said goodbye: hang up
     if (message.role === "assistant" || message.role === "system") { state.busy = false; updateComposer(); }
   } else if (message.type === "agent_status") {
     state.busy = message.status !== "idle";
@@ -343,11 +376,16 @@ async function decide(actionId, allowed) {
   try { await api(`/api/actions/${actionId}/${allowed ? "approve" : "deny"}`, { method: "POST" }); showToast(allowed ? "Action approved once." : "Action denied."); await refreshActions(); }
   catch (error) { showToast(error.message); }
 }
-async function refreshUsers() {
+async function refreshUsers({ background = false } = {}) {
   if (state.role !== "host") return;
+  const root = byId("users-list");
+  const editing = () => root.contains(document.activeElement) && document.activeElement.matches("input, select");
+  const reviewing = () => background && root.querySelector("details[open]");
+  // Rebuilding user cards destroys open panels. Check again after fetch in case one opened mid-request.
+  if (reviewing() || editing()) return;
   try {
-    const { users } = await api("/api/admin/users"); const root = byId("users-list");
-    if (root.contains(document.activeElement) && document.activeElement.matches("input, select")) return; // don't wipe a limit being typed
+    const { users } = await api("/api/admin/users");
+    if (reviewing() || editing()) return;
     root.replaceChildren();
     if (window.addPersonLimits) {  // one set of limits for all your users (and anyone who signs up later)
       const all = document.createElement("article"); all.className = "user-card";
@@ -427,17 +465,246 @@ async function stopAll() {
   }
   catch (error) { showToast(error.message); }
 }
-async function sendRecording(blob, name) {
-  const form = new FormData(); form.append("file", blob, name);
+const dictate = { generation: 0, request: null, mode: "idle", native: false };
+const versionForUpdateNotice = Number(navigator.userAgent.match(/SharedCanvasAndroid\/(\d+)/)?.[1]);
+const updateCheckButton = byId("android-update-check");
+const updateStatus = byId("android-update-status");
+const updateDownload = byId("android-update-download");
+const installedAndroidVersion = window.SharedCanvasPhone && Number.isSafeInteger(versionForUpdateNotice) && versionForUpdateNotice > 0
+  ? versionForUpdateNotice : null;
+if (installedAndroidVersion) updateStatus.textContent = "Installed: Android " + installedAndroidVersion + ".";
+updateCheckButton.addEventListener("click", async () => {
+  updateCheckButton.disabled = true;
+  updateDownload.hidden = true;
+  updateStatus.textContent = "Checking your Shared Canvas server…";
   try {
-    byId("voice-status").textContent = "Transcribing on laptop…";
-    const response = await fetch("/api/voice/transcribe", { method: "POST", credentials: "same-origin", body: form });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.detail);
-    byId("voice-status").textContent = data.text ? "" : "I didn't catch any words.";
-    if (data.text && window.talkOn && window.talkOn() && wantsToHangUp(data.text)) { document.dispatchEvent(new Event("end-call")); return; }
-    if (data.text) sendPrompt(data.text, true); else document.dispatchEvent(new Event("nothing-heard"));
-  } catch (error) { byId("voice-status").textContent = error.message || "Voice transcription failed"; }
+    const response = await fetch("/device/app-version", { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8000) });
+    if (!response.ok) throw new Error("No release information");
+    const { version, apk } = await response.json();
+    if (!Number.isSafeInteger(version) || version < 1 || apk !== "/device/android.apk") throw new Error("Invalid release information");
+    if (!installedAndroidVersion) {
+      updateStatus.textContent = "Latest: Android " + version + ". Open the installed Shared Canvas app to check what’s on your phone.";
+    } else if (version > installedAndroidVersion) {
+      updateStatus.textContent = "Android " + version + " is available. Download it, then open the completed download to install.";
+      updateDownload.hidden = false;
+    } else {
+      updateStatus.textContent = "You’re up to date. Installed: Android " + installedAndroidVersion + ".";
+    }
+  } catch {
+    updateStatus.textContent = "Couldn’t check for updates. Make sure your Shared Canvas server is reachable and try again.";
+  } finally {
+    updateCheckButton.disabled = false;
+  }
+});
+let dismissedUpdateVersion = 0;
+async function showLegacyUpdate() {
+  if (!window.SharedCanvasPhone || !versionForUpdateNotice || versionForUpdateNotice >= 17) return;
+  try {
+    const response = await fetch("/device/app-version", { cache: "no-store", redirect: "error" });
+    if (!response.ok) return;
+    const { version } = await response.json();
+    const banner = byId("legacy-app-update");
+    const show = Number.isSafeInteger(version) && version > versionForUpdateNotice && version > dismissedUpdateVersion;
+    banner.hidden = !show;
+    if (!show) return;
+    byId("legacy-app-update-note").textContent = "Android " + version + " is available. Download the update, then open it to install.";
+    byId("legacy-app-update-later").onclick = () => { dismissedUpdateVersion = version; banner.hidden = true; };
+  } catch { /* Leave chat usable if the update endpoint isn't reachable. */ }
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) showLegacyUpdate(); });
+const compactNoriTalk = /SharedCanvasNoriTalk\/1(?:\s|$)/.test(navigator.userAgent);
+if (compactNoriTalk) document.documentElement.classList.add("nori-talk-window");
+const canUseNativeDictation = /SharedCanvasPhoneDictation\/1(?:\s|$)/.test(navigator.userAgent);
+const nativePhoneTools = canUseNativeDictation && Number(navigator.userAgent.match(/SharedCanvasAndroid\/(\d+)/)?.[1]) >= 11;
+window.canvasNativeTalk = nativePhoneTools;
+const nativeTalk = { phase: "idle", generation: 0, abort: null };
+function nativeDictationAction(op) { location.assign("/device/native-dictation/" + op); }
+function talkUi(phase, note) {
+  nativeTalk.phase = phase;
+  const panel = byId("pet-talk-panel"), action = byId("pet-talk-action");
+  panel.hidden = false;
+  byId("pet-talk-note").textContent = note;
+  action.hidden = !["ready", "recording"].includes(phase);
+  action.textContent = phase === "recording" ? "Finish and send" : "Speak";
+  byId("pet-talk-close").textContent = window.talkOn?.() ? "End talk" : "Dismiss";
+}
+function cancelNativeTalk() {
+  ++nativeTalk.generation;
+  nativeTalk.abort?.abort();
+  nativeTalk.abort = null;
+  if (["permission", "recording", "finishing"].includes(nativeTalk.phase)) nativeDictationAction("cancel");
+  nativeTalk.phase = "idle";
+  byId("pet-talk-panel").hidden = true;
+}
+function consumePetTalk() {
+  if (!nativePhoneTools || window.__sharedCanvasPendingPetTalk !== true || !state.account || state.revoked) return;
+  window.__sharedCanvasPendingPetTalk = false;
+  selectScreen("chat");
+  if (!window.talkOn?.()) talkUi("idle", "Tap Talk to start your microphone and speak to the selected agent.");
+  else if (nativeTalk.phase === "idle") talkUi("ready", "Tap Speak when you're ready.");
+}
+document.addEventListener("sharedcanvas-open-talk", consumePetTalk);
+for (const event of ["reply-spoken", "nothing-heard", "native-talk-response"]) {
+  document.addEventListener(event, () => {
+    if (nativePhoneTools && window.talkOn?.() && nativeTalk.phase === "waiting") talkUi("ready", "Tap Speak to reply.");
+  });
+}
+const inlinePhone = nativePhoneTools && /SharedCanvasInlineControls\/1(?:\s|$)/.test(navigator.userAgent);
+byId("native-phone-controls").hidden = !inlinePhone;
+byId("native-phone-legacy").hidden = !nativePhoneTools || inlinePhone;
+byId("native-phone-help").hidden = nativePhoneTools || !/Android/i.test(navigator.userAgent);
+const phoneSettingsPath = "/device/native-phone-controls/";
+function renderPhoneSettings(value) {
+  if (!inlinePhone || value == null || typeof value.fox !== "boolean" || typeof value.dictation !== "boolean" ||
+      typeof value.overlayAllowed !== "boolean") return;
+  for (const [name, checked] of [["fox", value.fox], ["dictation", value.dictation]]) {
+    const control = byId("phone-" + name + "-switch");
+    control.setAttribute("aria-checked", String(checked));
+    control.setAttribute("aria-disabled", "false");
+    control.href = phoneSettingsPath + name + (checked ? "-off" : "-on");
+  }
+  byId("phone-fox-help").textContent = value.overlayAllowed ? "Show Nori over compatible apps. Tap Nori to open Talk." :
+    "Android overlay permission is needed first. Allow it, then return and turn this switch on.";
+  byId("phone-dictation-setup").hidden = !value.dictation;
+}
+for (const id of ["phone-fox-switch", "phone-dictation-switch"]) {
+  byId(id).addEventListener("click", event => {
+    if (!inlinePhone || event.currentTarget.getAttribute("aria-disabled") === "true") event.preventDefault();
+  });
+}
+document.addEventListener("sharedcanvas-phone-settings", event => renderPhoneSettings(event.detail));
+renderPhoneSettings(window.__sharedCanvasPhoneSettings);
+byId("pet-talk-close").addEventListener("click", () => {
+  if (window.talkOn?.()) document.dispatchEvent(new Event("end-call"));
+  else byId("pet-talk-panel").hidden = true;
+});
+byId("pet-talk-action").addEventListener("click", () => voice("talk"));
+document.addEventListener("screen-change", event => {
+  if (event.detail?.name !== "chat" && nativePhoneTools && nativeTalk.phase !== "idle" && window.talkOn?.()) {
+    document.dispatchEvent(new Event("end-call"));
+  }
+});
+
+function finishDictation() {
+  if (dictate.native && dictate.mode === "recording") {
+    showDictation("finishing", "Wrapping up your recording.");
+    nativeDictationAction("finish");
+  } else if (state.recordMode === "dictate" && state.recorder?.state === "recording") state.recorder.stop();
+}
+document.addEventListener("sharedcanvas-native-dictation", ({ detail }) => {
+  if (!canUseNativeDictation || !detail || typeof detail !== "object") return;
+  if (nativePhoneTools && ["permission", "recording", "finishing"].includes(nativeTalk.phase)) {
+    if (!window.talkOn?.()) return;
+    if (detail.phase === "recording" && nativeTalk.phase === "permission") {
+      talkUi("recording", "Listening. Finish when you're ready to send this voice turn.");
+    } else if (detail.phase === "error" || detail.phase === "cancelled") {
+      talkUi("ready", detail.error || "Not recording. Tap Speak to try again.");
+    } else if (detail.phase === "complete" && ["recording", "finishing"].includes(nativeTalk.phase)) {
+      try {
+        if (detail.mime !== "audio/mp4" || typeof detail.data !== "string" || !detail.data.length || detail.data.length > 33554432) throw new Error("Invalid audio");
+        const bytes = Uint8Array.from(atob(detail.data), ch => ch.charCodeAt(0));
+        talkUi("transcribing", "Transcribing on your Shared Canvas host.");
+        sendRecording(new Blob([bytes], { type:"audio/mp4" }), "voice.m4a", "talk", nativeTalk.generation);
+      } catch { talkUi("ready", "Couldn't read that recording. Tap Speak to try again."); }
+    }
+    return;
+  }
+  if (!dictate.native) return;
+  if (detail.phase === "recording" && dictate.mode === "permission") {
+    showDictation("recording", "Listening. Tap Finish when done.");
+  } else if (detail.phase === "cancelled") {
+    dictate.native = false;
+    showDictation("idle");
+  } else if (detail.phase === "error") {
+    dictate.native = false;
+    showDictation("error", typeof detail.error === "string" ? detail.error.slice(0, 300) : "Microphone unavailable.");
+  } else if (detail.phase === "complete" && ["recording", "finishing"].includes(dictate.mode)) {
+    dictate.native = false;
+    try {
+      if (detail.mime !== "audio/mp4" || typeof detail.data !== "string" || !detail.data.length || detail.data.length > 33554432) throw new Error("Invalid audio");
+      const bytes = Uint8Array.from(atob(detail.data), ch => ch.charCodeAt(0));
+      sendRecording(new Blob([bytes], { type: "audio/mp4" }), "voice.m4a", "dictate");
+    } catch { showDictation("error", "Couldn’t read that recording. Try again."); }
+  }
+});
+function showDictation(mode, message) {
+  dictate.mode = mode;
+  const panel = byId("dictation-panel");
+  panel.hidden = mode === "idle";
+  panel.dataset.mode = mode;
+  byId("dictation-status").textContent = message || "";
+  byId("dictation-finish").hidden = mode !== "recording";
+  byId("dictation-cancel").textContent = mode === "inserted" || mode === "error" ? "Dismiss" : "Cancel";
+}
+function cancelDictation() {
+  ++dictate.generation;
+  if (dictate.native) { dictate.native = false; nativeDictationAction("cancel"); }
+  dictate.request?.abort();
+  dictate.request = null;
+  if (state.recordMode === "dictate" && state.recorder?.state === "recording") {
+    state.dropRecording = true;
+    state.recorder.stop();
+  }
+  showDictation("idle");
+}
+function insertDictation(words) {
+  const field = byId("prompt");
+  const start = field.selectionStart ?? field.value.length;
+  const end = Math.max(start, field.selectionEnd ?? start);
+  const prefix = field.value.slice(0, start), suffix = field.value.slice(end);
+  const before = prefix && !/\s$/.test(prefix) ? " " : "";
+  const after = suffix && !/^\s/.test(suffix) ? " " : "";
+  const room = field.maxLength - prefix.length - suffix.length - before.length - after.length;
+  const excerpt = words.slice(0, Math.max(0, room));
+  if (!excerpt) {
+    showDictation("error", "Your message is full. Make some space and dictate again.");
+    return;
+  }
+  field.setRangeText(before + excerpt + after, start, end, "end");
+  fitPrompt();
+  updateComposer();
+  showDictation("inserted", excerpt.length < words.length ? "Part of the transcript fit in your draft. Review before sending." : "Added to your draft. Edit it, then tap Send.");
+}
+async function sendRecording(blob, name, mode, generation = dictate.generation) {
+  const isDraft = mode === "dictate";
+  if (isDraft && generation !== dictate.generation) return;
+  const form = new FormData(); form.append("file", blob, name);
+  const localTalk = !isDraft && nativePhoneTools;
+  if (localTalk && generation !== nativeTalk.generation) return;
+  const controller = isDraft || localTalk ? new AbortController() : null;
+  if (localTalk) nativeTalk.abort = controller;
+  if (isDraft) {
+    dictate.request?.abort();
+    dictate.request = controller;
+    showDictation("transcribing", "Turning your recording into an editable draft.");
+  } else byId("voice-status").textContent = "Transcribing on the host.";
+  try {
+    const response = await fetch("/api/voice/transcribe", { method: "POST", credentials: "same-origin", body: form, signal: controller?.signal });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.detail || "The host couldn’t transcribe the audio.");
+    const words = typeof data.text === "string" ? data.text.trim() : "";
+    if (isDraft) {
+      if (generation !== dictate.generation) return;
+      if (words) insertDictation(words); else showDictation("error", "No words detected. Tap Dictate to try again.");
+      return;
+    }
+    byId("voice-status").textContent = words ? "" : "I didn’t catch any words.";
+    if (!window.talkOn?.() || (localTalk && generation !== nativeTalk.generation)) return;
+    if (words && wantsToHangUp(words)) { document.dispatchEvent(new Event("end-call")); return; }
+    if (localTalk) {
+      if (words) talkUi("waiting", "Your agent is replying.");
+      else talkUi("ready", "Didn't catch any words. Tap Speak to try again.");
+    }
+    if (words) sendPrompt(words, true); else document.dispatchEvent(new Event("nothing-heard"));
+  } catch (error) {
+    if (error.name === "AbortError") return;
+    if (isDraft) { if (generation === dictate.generation) showDictation("error", error.message || "Couldn’t transcribe. Try again."); }
+    else if (localTalk && generation === nativeTalk.generation && window.talkOn?.()) talkUi("ready", error.message || "Voice transcription failed.");
+    else if (!localTalk) byId("voice-status").textContent = error.message || "Voice transcription failed.";
+  } finally {
+    if (isDraft && dictate.request === controller) dictate.request = null;
+    if (localTalk && nativeTalk.abort === controller) nativeTalk.abort = null;
+  }
 }
 function stopWhenQuiet(stream, recorder) {
   // Talk mode is hands-free: a pause after speaking ends the recording.
@@ -454,39 +721,166 @@ function stopWhenQuiet(stream, recorder) {
     }, 100);
   } catch { /* no Web Audio: tap Stop recording instead */ }
 }
-async function voice() {
-  if (state.recorder) { state.recorder.stop(); return; }
-  // Browsers only allow live microphone access on https. On a plain home-network address the phone's own
-  // recorder still works: it opens, and the recording is sent here when it's done.
-  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { byId("voice-file").click(); return; }
+async function voice(mode = window.talkOn?.() ? "talk" : "dictate") {
+  if (state.recorder?.state === "recording") { state.recorder.stop(); return; }
+  if (state.openingMic || (mode === "dictate" && dictate.mode === "transcribing")) return;
+  const isDraft = mode === "dictate";
+  if (nativePhoneTools && !isDraft) {
+    if (!state.account || state.revoked || !window.talkOn?.() || dictate.native) {
+      if (dictate.native) talkUi("ready", "Finish or cancel your dictation first.");
+      return;
+    }
+    if (nativeTalk.phase === "recording") {
+      talkUi("finishing", "Wrapping up your recording.");
+      nativeDictationAction("finish");
+    } else if (["idle", "ready", "waiting"].includes(nativeTalk.phase)) {
+      ++nativeTalk.generation;
+      talkUi("permission", "Opening the phone microphone.");
+      nativeDictationAction("start");
+    }
+    return;
+  }
+  if (nativePhoneTools && ["permission", "recording", "finishing"].includes(nativeTalk.phase)) {
+    showToast("Finish or end Talk before starting dictation.");
+    return;
+  }
+  if (isDraft && canUseNativeDictation) {
+    if (dictate.native) { if (dictate.mode === "recording") finishDictation(); return; }
+    ++dictate.generation;
+    dictate.native = true;
+    showDictation("permission", "Starting the phone’s recorder.");
+    nativeDictationAction("start");
+    return;
+  }
+  const generation = isDraft ? ++dictate.generation : null;
+  if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+    state.fileVoiceMode = { mode, generation };
+    byId("voice-file").click();
+    return;
+  }
+  let stream;
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: true }); const recorder = new MediaRecorder(stream); state.chunks = []; state.recorder = recorder;
-    byId("voice").textContent = "■ Stop recording"; byId("voice-status").textContent = "Recording…";
-    recorder.ondataavailable = (event) => event.data.size && state.chunks.push(event.data);
+    state.openingMic = true;
+    if (isDraft) showDictation("permission", "Allow microphone access to start dictation.");
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if ((isDraft && generation !== dictate.generation) || (!isDraft && !window.talkOn?.())) {
+      stream.getTracks().forEach(track => track.stop()); return;
+    }
+    const recorder = new MediaRecorder(stream);
+    const chunks = [];
+    state.recorder = recorder; state.recordMode = mode; state.dropRecording = false;
+    byId("voice").textContent = "Finish recording";
+    if (isDraft) showDictation("recording", "Listening. Tap Finish recording when done.");
+    else byId("voice-status").textContent = "Recording.";
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
     recorder.onstop = async () => {
-      stream.getTracks().forEach((track) => track.stop()); state.recorder = null; byId("voice").replaceChildren(window.icon("mic"), " ", Object.assign(document.createElement("span"), { textContent: "Voice" }));
-      if (state.dropRecording) { state.dropRecording = false; byId("voice-status").textContent = ""; return; }  // the call ended: throw it away
-      await sendRecording(new Blob(state.chunks, { type: recorder.mimeType || "audio/webm" }), "voice.webm");
+      stream.getTracks().forEach(track => track.stop());
+      const drop = state.dropRecording;
+      state.recorder = null; state.recordMode = null; state.dropRecording = false;
+      byId("voice").replaceChildren(window.icon("mic"), " ", Object.assign(document.createElement("span"), { textContent: "Dictate" }));
+      if (drop || (isDraft && generation !== dictate.generation)) return;
+      if (!chunks.length) {
+        if (isDraft) showDictation("error", "The recording was empty. Try again.");
+        return;
+      }
+      const type = recorder.mimeType || chunks[0].type || "audio/webm";
+      await sendRecording(new Blob(chunks, { type }), type.includes("mp4") ? "voice.m4a" : type.includes("ogg") ? "voice.ogg" : "voice.webm", mode, generation);
     };
     recorder.start();
-    if (window.talkOn && window.talkOn()) stopWhenQuiet(stream, recorder);
-  } catch (error) { showToast(error.message || "Microphone is unavailable"); }
+    if (!isDraft) stopWhenQuiet(stream, recorder);
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop());
+    state.recorder = null; state.recordMode = null; state.dropRecording = false;
+    if (isDraft) {
+      if (generation === dictate.generation) showDictation("error", error.name === "NotAllowedError" ? "Microphone access was denied. Allow it in app or browser settings, then try again." : "Microphone unavailable. Check your device and try again.");
+    } else showToast(error.message || "Microphone is unavailable");
+  } finally { state.openingMic = false; }
 }
+const chatAgent = { epoch: 0, view: null, busy: false };
+function showChatAgentError(message) {
+  byId("chat-agent-retry").hidden = !message;
+  const status = byId("chat-agent-status");
+  status.hidden = !message;
+  status.textContent = message || "";
+}
+function displayChatAgents(view, host) {
+  const select = byId("chat-agent");
+  const options = host
+    ? [{ id: "__desktop", name: view.desktop ? "Use desktop agent · " + view.desktop : "Use desktop agent" },
+       ...(Array.isArray(view.agents) ? view.agents : [])]
+    : [{ id: "", name: "Just the AI" }, ...(Array.isArray(view.host) ? view.host : []),
+       ...(Array.isArray(view.own) ? view.own.map(a => ({ ...a, id: "own:" + a.id })) : [])];
+  const chosen = host ? view.active : view.chosen;
+  const defined = options.filter(a => a && typeof a.id === "string" && typeof a.name === "string");
+  select.replaceChildren(...defined.map(a => new Option(a.name, a.id)));
+  if (!defined.length) select.add(new Option("No agents available", ""));
+  else if (defined.some(a => a.id === chosen)) select.value = chosen;
+  else { select.prepend(new Option("Choose an agent", "__choose")); select.value = "__choose"; }
+  select.disabled = !defined.length;
+  chatAgent.view = view;
+  showChatAgentError("");
+}
+async function refreshChatAgents() {
+  if (!state.account || chatAgent.busy) return;
+  const select = byId("chat-agent"), host = state.role === "host", generation = ++chatAgent.epoch;
+  chatAgent.busy = true;
+  if (!chatAgent.view) select.replaceChildren(new Option("Loading agents…", ""));
+  select.disabled = true;
+  try {
+    const view = await api(host ? "/api/canvas/agents" : "/api/me/agents");
+    if (generation === chatAgent.epoch && state.account) displayChatAgents(view, host);
+  } catch {
+    if (generation !== chatAgent.epoch) return;
+    if (!chatAgent.view) select.replaceChildren(new Option("Agents unavailable", ""));
+    showChatAgentError("Couldn’t reach the agent list. Tap Retry.");
+  } finally { if (generation === chatAgent.epoch) chatAgent.busy = false; }
+}
+async function changeChatAgent() {
+  const select = byId("chat-agent"), id = select.value, before = chatAgent.view;
+  if (!before || !state.account || chatAgent.busy || id === "__choose") return;
+  const host = state.role === "host", generation = ++chatAgent.epoch;
+  chatAgent.busy = true; select.disabled = true;
+  try {
+    const view = await api(host ? "/api/canvas/agents" : "/api/me/agents/use", { method:"POST", body:JSON.stringify({ agent:id }) });
+    if (generation !== chatAgent.epoch) return;
+    displayChatAgents(view, host);
+    showToast("Agent switched for your next message.");
+  } catch {
+    if (generation !== chatAgent.epoch) return;
+    displayChatAgents(before, host);
+    showChatAgentError("Couldn’t switch agents. Your previous agent is still selected.");
+  } finally { if (generation === chatAgent.epoch) chatAgent.busy = false; }
+}
+byId("chat-agent").addEventListener("change", changeChatAgent);
+byId("chat-agent-retry").addEventListener("click", refreshChatAgents);
+document.addEventListener("canvas-message", event => {
+  if (event.detail?.type === "agents" && state.role === "host" && document.querySelector(".screen.active")?.dataset.screen === "chat") refreshChatAgents();
+});
 function selectScreen(name) {
-  document.dispatchEvent(new CustomEvent("screen-change", { detail: { name } }));
+  const previous = document.querySelector(".screen.active")?.dataset.screen;
   document.querySelectorAll(".screen").forEach((screen) => screen.classList.toggle("active", screen.dataset.screen === name));
-  document.querySelectorAll(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.tab === name));
+  document.querySelectorAll(".nav-item").forEach((item) => {
+    const current = item.dataset.tab === name;
+    item.classList.toggle("active", current);
+    if (current) item.setAttribute("aria-current", "page"); else item.removeAttribute("aria-current");
+  });
+  if (name !== previous) window.scrollTo(0, 0);
+  if (name === "chat" && name !== previous) refreshChatAgents();
+  document.dispatchEvent(new CustomEvent("screen-change", { detail: { name } }));
 }
 
 function showLogin(message = "") {
+  if (nativePhoneTools && window.talkOn?.()) document.dispatchEvent(new Event("end-call"));
+  cancelDictation();
+  ++chatAgent.epoch; chatAgent.view = null; chatAgent.busy = false;
   state.revoked = true; state.account = null; state.role = ""; state.busy = false;
   for (const socket of [state.chat, state.telemetry, state.mobile]) { try { socket?.close(); } catch {} }
   state.chat = state.telemetry = state.mobile = null;
   byId("app").classList.remove("user-mode");
   clearInterval(state.actionsTimer); clearInterval(state.usersTimer);
   byId("app").hidden = true; byId("pairing").hidden = false;
-  byId("auth-error").textContent = message;
   setAuthMode("signin");
+  byId("auth-error").textContent = message;
 }
 function setAuthMode(mode) {
   state.authMode = mode;
@@ -530,7 +924,17 @@ function fitPrompt() {
   field.style.height = "auto";
   field.style.height = `${field.scrollHeight + 2}px`;
 }
-byId("prompt").addEventListener("input", fitPrompt);
+byId("prompt").addEventListener("input", () => { fitPrompt(); updateComposer(); });
+byId("attach-quick").addEventListener("click", () => byId("option-attach").click());
+byId("chat-retry").addEventListener("click", () => {
+  clearTimeout(state.reconnectTimers.openChat);
+  openChat().catch(() => showToast("Chat is still unavailable. Check that the host computer is running."));
+});
+byId("canvas-back").addEventListener("click", () => {
+  document.dispatchEvent(new CustomEvent("nav-again", { detail: { name: "tools" } }));
+  byId("canvas-card").hidden = true;
+  document.querySelector('[data-tab="tools"]').focus({ preventScroll: true });
+});
 byId("prompt").addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); sendPrompt(); } });
 byId("load-model").addEventListener("click", switchModel);
 byId("model-select").addEventListener("change", () => { byId("load-model").disabled = !state.modelOptions.has(byId("model-select").value); });
@@ -538,9 +942,30 @@ byId("thinking-select").addEventListener("change", setThinking);
 byId("stop-main").addEventListener("click", stopAll); byId("stop-secondary").addEventListener("click", stopAll);
 byId("cancel-chat").addEventListener("click", stopAll);
 byId("refresh-users").addEventListener("click", refreshUsers);
-byId("voice").addEventListener("click", voice);
-byId("voice-file").addEventListener("change", (event) => { const file = event.target.files[0]; event.target.value = ""; if (file) sendRecording(file, file.name); });
-byId("agent-orb").addEventListener("click", () => { selectScreen("chat"); voice(); });
+byId("voice").addEventListener("click", () => voice("dictate"));
+byId("dictation-cancel").addEventListener("click", cancelDictation);
+byId("dictation-finish").addEventListener("click", finishDictation);
+byId("voice-file").addEventListener("change", (event) => {
+  const file = event.target.files[0];
+  const pending = state.fileVoiceMode || { mode: "dictate", generation: dictate.generation };
+  event.target.value = ""; state.fileVoiceMode = null;
+  if (file) sendRecording(file, file.name, pending.mode, pending.generation);
+});
+byId("agent-orb").addEventListener("click", () => { selectScreen("chat"); voice("dictate"); });
+const pet = byId("canvas-pet"), showPet = byId("show-pet");
+try { showPet.checked = localStorage.getItem("sharedCanvasPet") !== "hidden"; } catch {}
+pet.hidden = !showPet.checked;
+showPet.addEventListener("change", () => {
+  pet.hidden = !showPet.checked;
+  try { localStorage.setItem("sharedCanvasPet", showPet.checked ? "shown" : "hidden"); } catch {}
+});
+pet.addEventListener("click", () => {
+  pet.classList.remove("wave");
+  void pet.offsetWidth;
+  pet.classList.add("wave");
+  clearTimeout(pet.waveTimer);
+  pet.waveTimer = setTimeout(() => pet.classList.remove("wave"), 720);
+});
 byId("show-signin").addEventListener("click", () => setAuthMode("signin"));
 byId("show-register").addEventListener("click", () => setAuthMode("register"));
 // Only in the Android app, which can close itself. In a browser, closing the tab does the same.

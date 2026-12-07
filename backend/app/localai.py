@@ -48,7 +48,7 @@ HF = "https://huggingface.co"
 REPO = re.compile(r"[A-Za-z0-9][\w.-]*/[\w.-]+")
 FILE = re.compile(r"[\w.\-/ ]+\.gguf", re.I)
 
-CONTEXT_TOKENS = 16384
+CONTEXT_TOKENS = 32768
 PARALLEL_SLOTS = 2  # answers at the same time, while someone else is using the AI. Alone it's 1, measured about 7% faster.
 TOKEN_HISTORY_BYTES, TOKEN_HISTORY_KEEP = 1_000_000, 3000
 ALONE_AFTER_SECONDS = 900  # how long after anyone else's last message this counts as just you again
@@ -532,7 +532,7 @@ def load_flags(options: dict, default_context: int) -> list[str]:
     itself, and uses memory-mapping, which reads what doesn't fit straight from the SSD."""
     flags = ["-c", str(options.get("context") or default_context)]
     layers = options.get("gpu_layers")
-    flags += ["--fit", "on"] if layers is None else ["-ngl", str(int(layers))]
+    flags += ["--fit", "on"] if layers is None else ["--fit", "off", "-ngl", str(int(layers))]
     # The bundled Windows runner's DIO loader uses buffered ReadFile and disables mmap. On a system
     # short on RAM that forces more weights into private memory instead of letting Windows reclaim pages.
     mode = {"ssd": "mmap", "ram": "none", "locked": "mlock", "fast_ssd": "mmap" if os.name == "nt" else "dio"}.get(options.get("memory"))
@@ -574,17 +574,39 @@ MEMORY_LOAD_ERROR = re.compile(r"outof(?:device|host)memory|out of (?:device |ho
 CACHE_LOAD_ERROR = re.compile(r"flash.attention|flash_attn|quantiz\w+ [kv] cache|kv cache", re.I)
 
 
-def speed_flags(mini: dict | None, mode: str) -> list[str]:
+def speed_flags(mini: dict | None, mode: str, built_in: bool = False) -> list[str]:
     """How replies get sped up. A mini model guesses a few words ahead and the real model checks them all at
     once, which is cheaper than writing them one at a time. Wrong guesses are thrown away, so the reply is
-    still entirely the real model's. Without a mini model, the 'repeat' mode guesses from text already in the
-    conversation, which costs no memory and helps most when code or text gets repeated back."""
+    still entirely the real model's. Some models carry their own guesser (built_in): one extra layer trained
+    with the model, so it needs no second model in memory. Without either, the 'repeat' mode guesses from text
+    already in the conversation, which costs no memory and helps most when code or text gets repeated back."""
     if mode == "off":
         return []
     if mini:
         return ["-md", mini["path"], "-ngld", "99", "--spec-type", "draft-simple", "--spec-draft-n-max", "16",
                 "--spec-draft-n-min", "2", "--spec-draft-p-min", "0.75"]
+    if built_in:
+        # Measured on the RTX 3050 with SC-Coder v13 (Qwen3.5 4B) writing Rust, HTML, CSS and JS: 6.1 tokens a
+        # second without it, 12.6 with it, keeping 62-100% of its guesses. The 0.8B mini model ran out of memory.
+        return ["--spec-type", "draft-mtp"]
     return ["--spec-type", "ngram-mod"]
+
+
+def has_built_in_guesser(path: str) -> bool:
+    """Qwen3.5 and similar models ship a next-word-prediction layer (MTP) that can draft for the model itself."""
+    return gguf_uint(path, ".nextn_predict_layers") > 0
+
+
+# Qwen's published settings for precise coding with Qwen3.5 (SC-Coder is a Qwen3.5 4B). Without them llama.cpp's own
+# defaults apply (temperature 0.8, top_k 40, min_p 0.05) plus the app's light repeat penalty, which also counts against
+# the braces, semicolons and keywords that code repeats on purpose.
+QWEN_HYBRID_CODING = {"temperature": 0.6, "top_p": 0.95, "top_k": 20, "min_p": 0.0, "presence_penalty": 0.0, "repeat_penalty": 1.0}
+
+
+def sampling_for(path: str) -> dict:
+    """Sampling a model's makers recommend, where known. Qwen3.5 and Qwen3-Next mix in full attention every few layers,
+    which their files record and no other family's do."""
+    return dict(QWEN_HYBRID_CODING) if gguf_uint(path, ".full_attention_interval") > 0 else {}
 
 
 class Job:
@@ -646,6 +668,7 @@ class Runner:
         self.loaded_runtime: str | None = None
         self.model: dict | None = None
         self.mini: dict | None = None
+        self.built_in_guesser = False
         self.mode = "off"
         self.state = "idle"  # idle | loading | ready | error
         self.low_memory = False
@@ -736,7 +759,7 @@ class Runner:
 
     def describe(self) -> dict:
         return {"state": self.state, "detail": self.detail, "model": self.model and self.model["id"], "spread_over": self.spread_over, "sharing": self.places > 1,
-                "mini": self.mini and self.mini["id"], "both_gpus": self.using_both, "vision": bool(self.model and self.model.get("vision_loaded")),
+                "mini": self.mini and self.mini["id"], "built_in_guesser": self.built_in_guesser, "both_gpus": self.using_both, "vision": bool(self.model and self.model.get("vision_loaded")),
                 "speed": self.speed, "settings": self.settings, "runtime_release": self.loaded_runtime,
                 "mapped_moe": self.mapped_moe, "context": self.context_limit, "load_profile": self.load_profile}
 
@@ -842,6 +865,8 @@ class Runner:
             places = 1 if self.low_memory or servers else self.places_wanted()
             context = self.default_context
             effective = dict(options)
+            if single_cuda and "kv_cache" not in effective:
+                effective["kv_cache"] = "q8"
             if gpu and (self.mapped_moe or not self.using_both and
                         (options.get("gpu_layers") is None or options.get("memory") in ("ram", "locked"))):
                 gpu = await asyncio.to_thread(nvidia_info) or gpu
@@ -870,10 +895,15 @@ class Runner:
                 required = {"systemroot", "windir", "path", "temp", "tmp", "userprofile", "localappdata"}
                 runner_env = {name: value for name, value in os.environ.items() if name.casefold() in required}
                 runner_env["LLAMA_API_KEY"] = self.isolated_key
+            vision = model.get("vision_file") if pictures else None
+            # Only tried with one reply at a time, without pictures and on one machine, so only used that way.
+            self.built_in_guesser = (not self.mini and not vision and not servers and places == 1 and not self.mapped_moe
+                                     and self.settings["mini"] not in ("off", "repeat")
+                                     and await asyncio.to_thread(has_built_in_guesser, model["path"]))
             extra = ["-np", str(places), *(["-kvu"] if places > 1 else []), "--cache-reuse", "256",
                    "--cache-ram", str(LOW_MEMORY_CACHE_MB if self.low_memory else CACHE_RAM_MB),
-                   *devices, *speed_flags(self.mini, self.speed_mode()), *(["--rpc", ",".join(servers)] if servers else [])]
-            vision = model.get("vision_file") if pictures else None
+                   *devices, *speed_flags(self.mini, self.speed_mode(), self.built_in_guesser),
+                   *(["--rpc", ",".join(servers)] if servers else [])]
             if vision:
                 extra += ["--mmproj", vision]
             self.model["vision_loaded"] = bool(vision)
@@ -892,6 +922,10 @@ class Runner:
                                 for candidate, attempt, flags in list(attempts))
             if fast_bonsai:
                 attempts.append((stock, {**effective, "gpu_layers": options.get("gpu_layers"), "kv_cache": "standard"}, extra))
+            if self.built_in_guesser:
+                # If a runner can't start with the model's own guesser, it still starts the way it always did.
+                first, settings_used, flags_used = attempts[0]
+                attempts.append((first, settings_used, ["ngram-mod" if flag == "draft-mtp" else flag for flag in flags_used]))
             for index, (candidate, attempt, flags) in enumerate(attempts):
                 if candidate != exe:
                     await asyncio.to_thread(_end_strays, candidate)
@@ -928,7 +962,8 @@ class Runner:
                     elif self.mapped_moe:
                         self.detail = "Retrying the model with adjusted memory placement…"
                         await self._told()
-            self.mode = "mini" if self.mini else self.speed_mode()
+            self.built_in_guesser = self.built_in_guesser and "draft-mtp" in flags
+            self.mode = "mini" if self.mini else "built-in" if self.built_in_guesser else self.speed_mode()
             self.places = places
             self.state, self.detail = "ready", ""
             self.save_settings(default=model["id"])
@@ -1016,6 +1051,7 @@ class Runner:
     async def _stop_locked(self) -> None:
         await self._stop_process()
         self.state, self.detail, self.model, self.mini = "idle", "", None, None
+        self.built_in_guesser = False
         self.context_limit = self.loaded_runtime = None
         self.load_profile = None
         self.mapped_moe = False
