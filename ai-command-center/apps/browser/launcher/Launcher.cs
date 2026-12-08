@@ -59,24 +59,29 @@ static class Launcher
         // Skip Chromium's own welcome and "sign in to Chromium" pages: the app has its own start page.
         flags.Append("--no-default-browser-check --no-first-run");
 
-        // Chromium opens its first window a moment before it has loaded the built-in extension, so
-        // that window's tab would be Chromium's own new-tab page. When the browser isn't running yet,
-        // start it without a window first, give it a moment to load the extension, then open the window.
-        if (!IsRunning(chrome))
-        {
-            Start(chrome, flags + " --no-startup-window");
-            System.Threading.Thread.Sleep(2500);
-        }
         var line = new StringBuilder(flags.ToString());
         // Only web addresses are passed on (e.g. a link opened with this browser), plus the one switch
         // the updater uses to bring your tabs back after it restarts the browser.
+        bool opensSomething = false;
         foreach (string a in args)
         {
             if (a.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || a.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
                 line.Append(' ').Append(Quote(a));
+                opensSomething = true;
+            }
             else if (a == "--restore-last-session")
+            {
                 line.Append(" --restore-last-session");
+                opensSomething = true;
+            }
         }
+        // Chromium opens its first tab a moment before it has loaded the built-in extension, so that
+        // tab would show Chromium's own new-tab page. On a fresh start, open a small local page
+        // instead: it waits until the extension has loaded, then hands over to the AI Command Center page.
+        string start = Path.Combine(dir, "start.html");
+        if (!opensSomething && File.Exists(start) && !IsRunning(chrome))
+            line.Append(' ').Append(Quote(new Uri(start).AbsoluteUri));
         Start(chrome, line.ToString());
         return 0;
     }

@@ -15,6 +15,7 @@ await build({
     sidepanel: 'src/sidepanel/main.tsx',
     newtab: 'src/newtab/main.tsx',
     offscreen: 'src/offscreen.ts',
+    startup: 'src/startup.ts',
   },
   outdir: out,
   bundle: true,

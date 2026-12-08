@@ -27,6 +27,9 @@
     "http://127.0.0.1/*"
   ],
   "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "web_accessible_resources": [
+    { "resources": ["startup.html", "icons/icon16.png"], "matches": ["file:///*"] }
+  ],
   "commands": {
     "_execute_action": {
       "suggested_key": { "default": "Ctrl+Shift+K" },

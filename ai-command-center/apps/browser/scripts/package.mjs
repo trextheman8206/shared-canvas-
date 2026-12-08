@@ -50,6 +50,7 @@ execFileSync(
 
 fs.cpSync(path.join('dist', 'extension'), path.join(app, 'extension'), { recursive: true });
 for (const f of ['update-chromium.ps1', 'uninstall.ps1']) fs.copyFileSync(path.join('scripts', f), path.join(app, f));
+fs.copyFileSync(path.join('launcher', 'start.html'), path.join(app, 'start.html'));
 
 const revision = fs.readdirSync('.chromium').filter((d) => /^\d+$/.test(d)).sort((a, b) => Number(a) - Number(b)).pop();
 if (!revision) throw new Error('No Chromium in .chromium/ (npm run fetch-chromium -w @acc/browser).');

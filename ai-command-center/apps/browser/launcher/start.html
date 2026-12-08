@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Starting AI Command Center</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f1014; color: #8a8ea3; font: 14px system-ui, 'Segoe UI', sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; }
+  p { opacity: 0; transition: opacity 0.4s 0.6s; }
+  body.slow p { opacity: 1; }
+</style>
+</head>
+<body>
+<p id="msg">Starting AI Command Center…</p>
+<script>
+  // The launcher opens this page first when the browser starts. Chromium loads the built-in
+  // AI Command Center extension a moment after its first tab appears, so wait until the extension
+  // answers, then hand over to it: its start page replaces this tab with a normal new tab.
+  var ID = 'adkclcpjhikhcjohjlbkjcokimnebhgo';
+  var tries = 0;
+  document.body.className = '';
+  setTimeout(function () { document.body.className = 'slow'; }, 1200);
+  function check() {
+    var img = new Image();
+    img.onload = function () { location.replace('chrome-extension://' + ID + '/startup.html'); };
+    img.onerror = function () {
+      if (++tries < 150) setTimeout(check, 100);
+      else document.getElementById('msg').textContent = 'AI Command Center did not load. Close the browser and open it again.';
+    };
+    img.src = 'chrome-extension://' + ID + '/icons/icon16.png?' + tries;
+  }
+  check();
+</script>
+</body>
+</html>
