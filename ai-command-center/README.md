@@ -10,6 +10,13 @@ sends a prompt for you.
 
 Design: [docs/stage-1-architecture.md](docs/stage-1-architecture.md).
 
+There are two ways to run it:
+- **AI Command Center Browser** ([apps/browser](apps/browser/README.md)): a real Chromium browser
+  with AI Command Center built in as a side panel and new-tab page. Google sign-in and passkeys
+  work there, because it's a real browser.
+- **The desktop app** (the rest of this README): an Electron window with spaces, split view and
+  hibernation. Google refuses its sign-in in apps like this.
+
 ## Run it
 
 Needs Node 22+ (tested with Node 24) on Windows. macOS/Linux builds are Phase 2.

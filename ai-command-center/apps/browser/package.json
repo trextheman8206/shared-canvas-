@@ -1,0 +1,31 @@
+{
+  "name": "@acc/browser",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI Command Center Browser: a real Chromium browser with AI Command Center built in.",
+  "license": "Apache-2.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "fetch-chromium": "node scripts/fetch-chromium.mjs",
+    "package": "node build.mjs && node scripts/package.mjs",
+    "e2e": "node tests/browser.e2e.mjs"
+  },
+  "dependencies": {
+    "@acc/contracts": "0.1.0",
+    "lucide-react": "^1.88.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-markdown": "^10.1.0",
+    "remark-gfm": "^4.0.1",
+    "turndown": "^7.2.5",
+    "turndown-plugin-gfm": "^1.0.2",
+    "ulid": "^3.0.2"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.0.0",
+    "@types/turndown": "^5.0.6",
+    "esbuild": "^0.28.2"
+  }
+}

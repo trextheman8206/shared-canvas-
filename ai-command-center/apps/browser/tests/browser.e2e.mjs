@@ -1,0 +1,240 @@
+// End-to-end test for AI Command Center Browser: the real Chromium build (headless, so nothing
+// shows on screen) with the built extension, against a local fixture "AI site".
+// Run after `npm run build -w @acc/browser`:  npm run e2e -w @acc/browser
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from 'playwright-core';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const appDir = path.resolve(here, '..');
+const extDir = path.join(appDir, 'dist', 'extension');
+const chromiumDir = fs.readdirSync(path.join(appDir, '.chromium')).sort().pop();
+const exe = process.env.ACC_CHROMIUM ?? path.join(appDir, '.chromium', chromiumDir ?? '', 'chrome-win', 'chrome.exe');
+const EXT_ID = 'adkclcpjhikhcjohjlbkjcokimnebhgo';
+const outDir = path.join(appDir, 'tests', 'out');
+fs.mkdirSync(outDir, { recursive: true });
+if (!fs.existsSync(path.join(extDir, 'manifest.json'))) throw new Error('Build the extension first (npm run build -w @acc/browser).');
+if (!fs.existsSync(exe)) throw new Error(`Chromium not found at ${exe} (npm run fetch-chromium -w @acc/browser).`);
+
+/* ── Fixture AI site ─────────────────────────────────────────────── */
+const page = (title) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>
+<main><h1>${title}</h1><div id="answer"><p>The answer is <strong>forty-two</strong>.</p><pre><code>print("hi")</code></pre></div>
+<textarea id="composer" placeholder="Message the fixture AI"></textarea></main>
+<script>window.__enter = 0; addEventListener('keydown', (e) => { if (e.key === 'Enter') window.__enter++; });</script></body></html>`;
+const server = http.createServer((req, res) => {
+  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.end(page(req.url?.startsWith('/chat/') ? `Chat ${req.url.slice(6)}` : 'Fixture Home'));
+});
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+
+/* ── Harness ─────────────────────────────────────────────────────── */
+const results = [];
+async function step(name, fn) {
+  try {
+    await fn();
+    results.push({ name, ok: true });
+    console.log(`  PASS  ${name}`);
+  } catch (err) {
+    results.push({ name, ok: false, error: String(err?.message ?? err) });
+    console.log(`  FAIL  ${name}\n        ${String(err?.message ?? err).split('\n')[0]}`);
+  }
+}
+const assert = (c, m) => {
+  if (!c) throw new Error(m);
+};
+async function until(fn, msg, timeout = 10_000) {
+  const end = Date.now() + timeout;
+  let last;
+  while (Date.now() < end) {
+    last = await fn().catch(() => null);
+    if (last) return last;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`Timed out: ${msg} (last: ${JSON.stringify(last)})`);
+}
+
+const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-browser-e2e-'));
+const ctx = await chromium.launchPersistentContext(userData, {
+  executablePath: exe,
+  headless: true,
+  acceptDownloads: true,
+  viewport: { width: 1280, height: 860 },
+  args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-default-browser-check'],
+});
+const errors = [];
+const watch = (p) => {
+  p.on('pageerror', (e) => errors.push(`${p.url()}: ${e}`));
+  p.on('console', (m) => m.type() === 'error' && p.url().startsWith('chrome-extension://') && errors.push(`${p.url()}: ${m.text()}`));
+};
+ctx.on('page', watch);
+let sw = ctx.serviceWorkers().find((w) => w.url().includes(EXT_ID));
+const store = (key) => sw.evaluate((k) => chrome.storage.local.get(k).then((v) => v[k]), key);
+const ext = (file) => `chrome-extension://${EXT_ID}/${file}`;
+
+console.log(`Chromium: ${exe}\nFixture on ${base}`);
+
+await step('Chromium loads the built-in extension with its fixed id, and starter prompts are there', async () => {
+  sw ??= await ctx.waitForEvent('serviceworker', { timeout: 15_000 });
+  assert(sw.url() === ext('background.js'), sw.url());
+  const templates = await until(() => store('templates'), 'starter prompts');
+  assert(templates.length === 3, `templates: ${templates.length}`);
+});
+
+await step('it is a real Chromium: no Electron in its identity, Google sign-in page opens', async () => {
+  const p = await ctx.newPage();
+  await p.goto('https://accounts.google.com/', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+  const ua = await p.evaluate(() => navigator.userAgent);
+  const brands = await p.evaluate(() => navigator.userAgentData.brands.map((b) => b.brand));
+  assert(!/Electron/i.test(ua) && brands.includes('Chromium'), `${ua} ${brands}`);
+  assert(/Sign in/i.test(await p.title()), await p.title());
+  await p.close();
+});
+
+await step('the new tab page is ours: search box and AI tiles', async () => {
+  const p = await ctx.newPage();
+  await p.goto('chrome://newtab/');
+  await p.waitForSelector('[data-testid="newtab-search"]', { timeout: 10_000 });
+  assert((await p.locator('[data-testid^="newtab-ai-"]').count()) >= 8, 'AI tiles');
+  await p.screenshot({ path: path.join(outDir, '01-newtab.png') });
+  await p.fill('[data-testid="newtab-search"]', `${base}/chat/abc`);
+  await p.keyboard.press('Enter');
+  await until(async () => p.url() === `${base}/chat/abc`, 'address opened in the same tab');
+  await p.close();
+});
+
+const fixture = await ctx.newPage();
+await fixture.goto(`${base}/chat/abc`);
+await fixture.bringToFront();
+const panel = await ctx.newPage();
+await panel.goto(ext('sidepanel.html'));
+await panel.waitForSelector('[data-testid="home"]');
+
+await step('add your own AI; the panel knows which page and AI you are on', async () => {
+  await panel.fill('input[placeholder^="Name"]', 'Fixture');
+  await panel.fill('input[placeholder^="Address"]', base);
+  await panel.getByRole('button', { name: 'Add' }).click();
+  await until(async () => (await store('customProviders'))?.length === 1, 'custom AI saved');
+  await panel.waitForSelector('[data-testid="ai-tile-' + (await store('customProviders'))[0].slug + '"]');
+  const card = await until(async () => (await panel.locator('[data-testid="current-page"]').textContent())?.includes('Fixture') && panel.locator('[data-testid="current-page"]').textContent(), 'current page card');
+  assert(card.includes('Chat abc'), card);
+  await panel.screenshot({ path: path.join(outDir, '02-panel-home.png') });
+});
+
+await step('composer pastes a filled-in prompt into the page and never presses Enter', async () => {
+  await panel.click('[data-testid="tab-composer"]');
+  await panel.fill('[data-testid="composer-body"]', 'Hello {{name|world}}, line two');
+  await panel.click('[data-testid="composer-paste"]');
+  const value = await until(() => fixture.evaluate(() => document.querySelector('#composer').value || null), 'text in the page');
+  assert(value === 'Hello world, line two', value);
+  assert((await fixture.evaluate(() => window.__enter)) === 0, 'Enter was pressed');
+  const history = await until(() => store('history'), 'history');
+  assert(history[0].body === 'Hello world, line two' && history[0].action === 'dispatched', JSON.stringify(history[0]));
+});
+
+await step('saving a selection makes a Markdown clip from the right AI; tags and note save', async () => {
+  await fixture.evaluate(() => {
+    const r = document.createRange();
+    r.selectNodeContents(document.querySelector('#answer'));
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+  });
+  const tabId = await sw.evaluate((u) => chrome.tabs.query({ url: `${u}/*` }).then((t) => t[0].id), base);
+  const clip = await sw.evaluate((id) => globalThis.__accSaveClip(id), tabId);
+  assert(clip && clip.bodyMd?.includes('**forty-two**') && clip.bodyMd.includes('```'), JSON.stringify(clip));
+  const custom = (await store('customProviders'))[0];
+  assert(clip.sourceProviderId === custom.id && clip.sourceTitle === 'Chat abc', JSON.stringify(clip));
+  await panel.click('[data-testid="tab-clips"]');
+  const card = panel.locator('[data-testid="clip-card"]').first();
+  await card.waitFor();
+  await card.locator('[data-testid="clip-tags"]').fill('answers, Demo');
+  await card.locator('[data-testid="clip-tags"]').press('Enter');
+  await card.locator('[data-testid="clip-note"]').fill('verify with a second model');
+  await panel.click('[data-testid="tab-clips"]'); // blur saves the note
+  const saved = await until(async () => {
+    const c = (await store('clips'))[0];
+    return c.tags.join() === 'answers,demo' && c.note === 'verify with a second model' && c;
+  }, 'tags and note saved');
+  assert(saved, 'saved');
+  await panel.screenshot({ path: path.join(outDir, '03-clips.png') });
+});
+
+await step('a note is kept with this chat, and the chat can be pinned', async () => {
+  await panel.click('[data-testid="tab-notes"]');
+  await panel.click('[data-testid="note-new"]');
+  await panel.fill('[data-testid="note-title"]', 'grounding test');
+  await panel.fill('[data-testid="note-body"]', 'Remember to **cite** sources.');
+  const note = await until(async () => (await store('notes'))?.find((n) => n.title === 'grounding test' && n.bodyMd.includes('cite')), 'note saved');
+  assert(note.chatKey === `${base}/chat/abc` && note.scope === 'chat', JSON.stringify(note));
+  await panel.click('[data-testid="tab-home"]');
+  await panel.click('[data-testid="pin-chat"]');
+  const pins = await until(async () => (await store('pinned'))?.length === 1 && store('pinned'), 'pinned');
+  assert(pins[0].url === `${base}/chat/abc`, JSON.stringify(pins));
+});
+
+await step('search finds notes, clips and prompts', async () => {
+  await panel.click('[data-testid="tab-search"]');
+  await panel.fill('[data-testid="search-input"]', 'forty');
+  await panel.waitForSelector('[data-testid="search-hit"][data-kind="clip"]');
+  await panel.fill('[data-testid="search-input"]', 'grounding');
+  await panel.waitForSelector('[data-testid="search-hit"][data-kind="note"]');
+  await panel.fill('[data-testid="search-input"]', 'code review');
+  await panel.waitForSelector('[data-testid="search-hit"][data-kind="prompt"]');
+  await panel.locator('[data-testid="search-hit"][data-kind="prompt"]').first().click();
+  await until(async () => (await panel.locator('[data-testid="composer-body"]').inputValue()).startsWith('Review this'), 'prompt opened in the composer');
+});
+
+await step('export, then import a desktop-app export (notes, clips, prompts come over)', async () => {
+  await panel.click('[data-testid="tab-settings"]');
+  const [download] = await Promise.all([panel.waitForEvent('download'), panel.click('[data-testid="export-json"]')]);
+  const file = path.join(outDir, 'export.json');
+  await download.saveAs(file);
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert(doc.format === 'ai-command-center-export' && doc.data.clips.length === 1 && doc.data.notes.length === 1, 'export contents');
+
+  const desktop = {
+    format: 'ai-command-center-export',
+    version: 1,
+    exportedAt: Date.now(),
+    data: {
+      providers: [{ id: '01DESKTOPCLAUDE', slug: 'claude', kind: 'builtin', homeUrl: 'https://claude.ai/new' }],
+      notes: [{ id: '01DESKTOPNOTE', title: 'from the desktop app', bodyMd: 'hello', scope: 'chat', providerId: '01DESKTOPCLAUDE', chatKey: 'https://claude.ai/chat/x', tags: [], archived: false, createdAt: 1, updatedAt: 2 }],
+      clips: [{ id: '01DESKTOPCLIP', bodyText: 'desktop clip', bodyMd: null, sourceProviderId: '01DESKTOPCLAUDE', sourceUrl: 'https://claude.ai/chat/x', tags: ['old'], note: null, favorite: true, createdAt: 1, updatedAt: 2 }],
+      promptTemplates: [],
+      promptHistory: [],
+      pinnedChats: [{ id: '01DESKTOPPIN', providerId: '01DESKTOPCLAUDE', url: 'https://claude.ai/chat/x', title: 'Old chat', createdAt: 1 }],
+    },
+  };
+  const importFile = path.join(outDir, 'desktop-export.json');
+  fs.writeFileSync(importFile, JSON.stringify(desktop));
+  await panel.setInputFiles('[data-testid="import-file"]', importFile);
+  await until(async () => (await panel.locator('[data-testid="toast"]').textContent())?.includes('Imported'), 'import toast');
+  const notes = await store('notes');
+  const clips = await store('clips');
+  assert(notes.some((n) => n.id === '01DESKTOPNOTE' && n.providerId === 'claude'), 'desktop note with its AI mapped');
+  assert(clips.some((c) => c.id === '01DESKTOPCLIP' && c.sourceProviderId === 'claude' && c.favorite), 'desktop clip');
+  assert((await store('pinned')).some((p) => p.url === 'https://claude.ai/chat/x'), 'desktop pin');
+});
+
+await step('the new tab page shows pinned chats and recent clips', async () => {
+  const p = await ctx.newPage();
+  await p.goto('chrome://newtab/');
+  await p.waitForSelector('text=Chat abc');
+  await p.waitForSelector('text=desktop clip');
+  await p.screenshot({ path: path.join(outDir, '04-newtab-filled.png') });
+  await p.close();
+});
+
+await step('no errors in the extension pages', async () => {
+  assert(errors.length === 0, errors.join('\n'));
+});
+
+await ctx.close();
+server.close();
+fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} passed. Screenshots in ${outDir}`);
+process.exit(failed.length ? 1 : 0);
