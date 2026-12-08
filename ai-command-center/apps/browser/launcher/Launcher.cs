@@ -35,6 +35,12 @@ static class Launcher
     [STAThread]
     static int Main(string[] args)
     {
+        // Used by the installer and the Chromium updater, not by people.
+        if (args.Length == 3 && args[0] == "--apply-icon")
+        {
+            try { return IconPatch.Apply(args[1], args[2]); }
+            catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; }
+        }
         string dir = AppDomain.CurrentDomain.BaseDirectory;
         string chrome = Path.Combine(dir, "chromium", "chrome.exe");
         string extension = Path.Combine(dir, "extension");

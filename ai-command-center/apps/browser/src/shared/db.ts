@@ -25,6 +25,8 @@ export interface Settings {
   searchUrl: string;
   /** The composer draft, kept while you switch tabs. */
   draft: { body: string; templateId: string | null; vars: Record<string, string> };
+  /** Your Quiet Post address, used instead of Gmail when signing in to sites by email. */
+  quietpostEmail: string;
 }
 
 export interface Stores {
@@ -46,7 +48,7 @@ export const DEFAULTS: Stores = {
   history: [],
   pinned: [],
   customProviders: [],
-  settings: { searchUrl: 'https://www.google.com/search?q=%s', draft: { body: '', templateId: null, vars: {} } },
+  settings: { searchUrl: 'https://www.google.com/search?q=%s', draft: { body: '', templateId: null, vars: {} }, quietpostEmail: '' },
 };
 
 export const HISTORY_LIMIT = 200;

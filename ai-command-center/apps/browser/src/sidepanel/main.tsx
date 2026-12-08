@@ -12,6 +12,7 @@ import { AiBadge, Empty, Marked, Toast } from '../ui/common';
 import { useCurrentPage, useStore, useToast } from '../ui/hooks';
 import { Composer, Prompts } from './composer';
 import { Clips, Notes } from './library';
+import { QuietpostSettings, QuietpostSignin } from './quietpost';
 
 const TABS: Array<{ id: PanelTab; label: string; icon: typeof HomeIcon }> = [
   { id: 'home', label: 'AIs', icon: HomeIcon },
@@ -82,6 +83,7 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
           </div>
         </div>
       ) : null}
+      {page ? <QuietpostSignin page={page} onAiSite={!!ai} toast={toast} /> : null}
 
       <h3>Open an AI</h3>
       <div className="ai-grid">
@@ -221,6 +223,9 @@ function SettingsTab({ toast }: { toast: (m: string) => void }) {
         </label>
       </div>
       <p className="hint">Import works with exports from the AI Command Center desktop app too: export there (Settings → Export JSON), then import the file here.</p>
+
+      <h3>Quiet Post</h3>
+      <QuietpostSettings toast={toast} />
 
       <h3>New tab search</h3>
       <select

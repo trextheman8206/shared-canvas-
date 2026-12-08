@@ -25,6 +25,14 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
   - **Settings:** export or import JSON (exports from the desktop app import too), the new-tab
     search engine, and keyboard shortcuts.
 
+- **Sign in with Quiet Post:** on a site's "continue with email" page, the panel fills in your
+  Quiet Post address instead of Gmail. When Quiet Post gets the sign-in email, the panel shows the
+  code (or link) with a *Paste code* button. It never submits the form.
+  - The two apps talk through Chromium native messaging: Quiet Post registers
+    `com.quietpost.signin`, and only this extension may start it. No network port, no password.
+  - Quiet Post shares only recent sign-in codes and links, never whole emails. The protocol is in
+    `src/shared/quietpost.ts`.
+
 Everything stays on this PC in the extension's own storage. The extension only touches a page
 when you ask it to (paste a prompt, save a selection).
 
@@ -51,8 +59,10 @@ keys.
 - **Updates:** Chromium builds don't update themselves. Run *Update AI Command Center Browser*
   from the Start menu now and then: it fetches Google's newest build and swaps it in (close the
   browser first).
-- **Branding:** the title bar and About page say "Chromium". Changing that needs a build of
-  Chromium from source (100+ GB of disk and hours of compiling).
+- **Branding:** the installer puts the AI Command Center icon into the browser's `chrome.exe`, so
+  its window and taskbar button show it. The launcher's `--apply-icon` mode does this, and the
+  updater does it again after each update. The About page still says "Chromium": changing that
+  needs a build of Chromium from source (100+ GB of disk and hours of compiling).
 - **Media:** Chromium builds lack some licensed media codecs and DRM (Widevine), so a few audio or
   video features on some sites may not play.
 - **Chrome sync:** signing in to the browser itself (sync) isn't available. Signing in to

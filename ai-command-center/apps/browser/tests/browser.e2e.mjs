@@ -1,6 +1,7 @@
 // End-to-end test for AI Command Center Browser: the real Chromium build (headless, so nothing
 // shows on screen) with the built extension, against a local fixture "AI site".
 // Run after `npm run build -w @acc/browser`:  npm run e2e -w @acc/browser
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -24,8 +25,13 @@ const page = (title) => `<!doctype html><html><head><meta charset="utf-8"><title
 <main><h1>${title}</h1><div id="answer"><p>The answer is <strong>forty-two</strong>.</p><pre><code>print("hi")</code></pre></div>
 <textarea id="composer" placeholder="Message the fixture AI"></textarea></main>
 <script>window.__enter = 0; addEventListener('keydown', (e) => { if (e.key === 'Enter') window.__enter++; });</script></body></html>`;
+const signinPage = (title, field) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>
+<form id="f"><h1>${title}</h1>${field}<button>Continue</button></form>
+<script>window.__submits = 0; document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__submits++; });</script></body></html>`;
 const server = http.createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  if (req.url === '/signin') return res.end(signinPage('Log in', '<input type="email" name="email" placeholder="Email address">'));
+  if (req.url === '/verify') return res.end(signinPage('Enter your code', '<input name="code" autocomplete="one-time-code" inputmode="numeric">'));
   res.end(page(req.url?.startsWith('/chat/') ? `Chat ${req.url.slice(6)}` : 'Fixture Home'));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -58,11 +64,35 @@ async function until(fn, msg, timeout = 10_000) {
 }
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-browser-e2e-'));
+
+/* ── Stand-in Quiet Post (native messaging host), registered only for this run ── */
+const HOST_KEY = 'HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.quietpost.signin';
+const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-qp-host-'));
+const qpState = path.join(hostDir, 'state.json');
+fs.writeFileSync(qpState, JSON.stringify({ addresses: ['tman@tar2077.test'], messages: [] }));
+fs.writeFileSync(path.join(hostDir, 'host.cmd'), `@echo off\r\n"${process.execPath}" "${path.join(here, 'fake-quietpost-host.mjs')}" %*\r\n`);
+fs.writeFileSync(
+  path.join(hostDir, 'host.json'),
+  JSON.stringify({ name: 'com.quietpost.signin', description: 'test', path: path.join(hostDir, 'host.cmd'), type: 'stdio', allowed_origins: [`chrome-extension://${EXT_ID}/`] }),
+);
+let previousHost = null;
+try {
+  previousHost = execFileSync('reg', ['query', HOST_KEY, '/ve'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).match(/REG_SZ\s+(.+)/)?.[1]?.trim() ?? null;
+} catch {
+  previousHost = null;
+}
+execFileSync('reg', ['add', HOST_KEY, '/ve', '/t', 'REG_SZ', '/d', path.join(hostDir, 'host.json'), '/f'], { stdio: 'ignore' });
+const restoreHost = () => {
+  if (previousHost) execFileSync('reg', ['add', HOST_KEY, '/ve', '/t', 'REG_SZ', '/d', previousHost, '/f'], { stdio: 'ignore' });
+  else execFileSync('reg', ['delete', HOST_KEY, '/f'], { stdio: 'ignore' });
+};
+
 const ctx = await chromium.launchPersistentContext(userData, {
   executablePath: exe,
   headless: true,
   acceptDownloads: true,
   viewport: { width: 1280, height: 860 },
+  env: { ...process.env, QP_FAKE_STATE: qpState },
   args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-default-browser-check'],
 });
 const errors = [];
@@ -219,6 +249,34 @@ await step('export, then import a desktop-app export (notes, clips, prompts come
   assert((await store('pinned')).some((p) => p.url === 'https://claude.ai/chat/x'), 'desktop pin');
 });
 
+await step('sign in with Quiet Post: fills your address, shows the code Quiet Post got, pastes it (never submits)', async () => {
+  await fixture.goto(`${base}/signin`);
+  await fixture.bringToFront();
+  await panel.click('[data-testid="tab-home"]');
+  const card = panel.locator('[data-testid="qp-card"]');
+  await card.waitFor({ timeout: 10_000 });
+  await card.locator('[data-testid="qp-fill-email"]').click();
+  await until(async () => (await fixture.inputValue('input[type="email"]')) === 'tman@tar2077.test', 'address filled in');
+  await card.locator('[data-testid="qp-watching"]').waitFor();
+  // The site emails a code; Quiet Post receives it.
+  fs.writeFileSync(
+    qpState,
+    JSON.stringify({
+      addresses: ['tman@tar2077.test'],
+      messages: [{ id: 'm1', from: 'Fixture <no-reply@fixture.test>', to: 'tman@tar2077.test', subject: 'Your login code', receivedAt: Date.now(), codes: ['482913'], links: [] }],
+    }),
+  );
+  await fixture.goto(`${base}/verify`);
+  await fixture.bringToFront();
+  await until(async () => (await card.locator('[data-testid="qp-code"]').first().textContent())?.trim() === '482913', 'code shown in the panel', 15_000);
+  await panel.screenshot({ path: path.join(outDir, '05-quietpost.png') });
+  await card.locator('[data-testid="qp-paste-code"]').first().click();
+  await until(async () => (await fixture.inputValue('input[name="code"]')) === '482913', 'code pasted into the page');
+  assert((await fixture.evaluate(() => window.__submits)) === 0, 'the form was submitted for the user');
+  await panel.click('[data-testid="tab-settings"]');
+  await until(async () => (await panel.locator('[data-testid="qp-status"]').textContent())?.includes('connected (tman@tar2077.test)'), 'Settings shows Quiet Post connected');
+});
+
 await step('the new tab page shows pinned chats and recent clips', async () => {
   const p = await ctx.newPage();
   await p.goto('chrome://newtab/');
@@ -234,7 +292,9 @@ await step('no errors in the extension pages', async () => {
 
 await ctx.close();
 server.close();
+restoreHost();
 fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+fs.rmSync(hostDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} passed. Screenshots in ${outDir}`);
 process.exit(failed.length ? 1 : 0);
