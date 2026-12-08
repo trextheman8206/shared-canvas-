@@ -1,0 +1,25 @@
+{
+  "name": "ai-command-center",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-first desktop command center for the AI chat sites you already use.",
+  "license": "Apache-2.0",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run build -w @acc/shell && npm run build -w @acc/desktop",
+    "start": "npm run start -w @acc/desktop",
+    "app": "npm run build && npm run start",
+    "typecheck": "tsc -p packages/contracts && tsc -p apps/desktop && tsc -p apps/shell",
+    "test": "vitest run",
+    "e2e": "node tests/e2e/smoke.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "playwright-core": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

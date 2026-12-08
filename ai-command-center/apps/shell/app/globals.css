@@ -1,0 +1,123 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-bg: #0f1014;
+  --color-panel: #14151b;
+  --color-panel-2: #1a1b23;
+  --color-panel-3: #22232d;
+  --color-border: #262833;
+  --color-border-strong: #343747;
+  --color-text: #e4e5ee;
+  --color-muted: #8a8ea3;
+  --color-faint: #5c6073;
+  --color-accent: #7aa2f7;
+  --color-accent-strong: #5b86e5;
+  --color-ok: #9ece6a;
+  --color-warn: #e0af68;
+  --color-danger: #f7768e;
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+select,
+[contenteditable='true'],
+.selectable {
+  user-select: text;
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--color-border-strong);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.markdown h1 {
+  font-size: 1.35em;
+  font-weight: 600;
+  margin: 0.6em 0 0.3em;
+}
+.markdown h2 {
+  font-size: 1.2em;
+  font-weight: 600;
+  margin: 0.6em 0 0.3em;
+}
+.markdown h3 {
+  font-weight: 600;
+  margin: 0.5em 0 0.25em;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown blockquote,
+.markdown table {
+  margin: 0.4em 0;
+}
+.markdown ul {
+  list-style: disc;
+  padding-left: 1.3em;
+}
+.markdown ol {
+  list-style: decimal;
+  padding-left: 1.3em;
+}
+.markdown code {
+  font-family: var(--font-mono);
+  background: var(--color-panel-3);
+  padding: 0.05em 0.3em;
+  border-radius: 4px;
+}
+.markdown pre {
+  background: var(--color-panel-3);
+  padding: 0.6em 0.8em;
+  border-radius: 6px;
+  overflow: auto;
+}
+.markdown pre code {
+  background: none;
+  padding: 0;
+}
+.markdown a {
+  color: var(--color-accent);
+}
+.markdown blockquote {
+  border-left: 3px solid var(--color-border-strong);
+  padding-left: 0.7em;
+  color: var(--color-muted);
+}
+.markdown table {
+  border-collapse: collapse;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--color-border);
+  padding: 0.2em 0.5em;
+}
