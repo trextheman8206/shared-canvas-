@@ -66,14 +66,16 @@ async function until(fn, msg, timeout = 10_000) {
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-browser-e2e-'));
 
 /* ── Stand-in Quiet Post (native messaging host), registered only for this run ── */
-const HOST_KEY = 'HKCU\\Software\\Chromium\\NativeMessagingHosts\\com.quietpost.signin';
+// Its own name, so the test never touches the real Quiet Post registration (com.quietpost.signin).
+const HOST_NAME = 'com.quietpost.signin.e2e';
+const HOST_KEY = `HKCU\\Software\\Chromium\\NativeMessagingHosts\\${HOST_NAME}`;
 const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-qp-host-'));
 const qpState = path.join(hostDir, 'state.json');
 fs.writeFileSync(qpState, JSON.stringify({ addresses: ['tman@tar2077.test'], messages: [] }));
 fs.writeFileSync(path.join(hostDir, 'host.cmd'), `@echo off\r\n"${process.execPath}" "${path.join(here, 'fake-quietpost-host.mjs')}" %*\r\n`);
 fs.writeFileSync(
   path.join(hostDir, 'host.json'),
-  JSON.stringify({ name: 'com.quietpost.signin', description: 'test', path: path.join(hostDir, 'host.cmd'), type: 'stdio', allowed_origins: [`chrome-extension://${EXT_ID}/`] }),
+  JSON.stringify({ name: HOST_NAME, description: 'test', path: path.join(hostDir, 'host.cmd'), type: 'stdio', allowed_origins: [`chrome-extension://${EXT_ID}/`] }),
 );
 let previousHost = null;
 try {
@@ -109,6 +111,8 @@ console.log(`Chromium: ${exe}\nFixture on ${base}`);
 
 await step('Chromium loads the built-in extension with its fixed id, and starter prompts are there', async () => {
   sw ??= await ctx.waitForEvent('serviceworker', { timeout: 15_000 });
+  // Talk to the stand-in Quiet Post, not the real one.
+  await sw.evaluate((name) => chrome.storage.local.get('settings').then((v) => chrome.storage.local.set({ settings: { ...(v.settings ?? {}), quietpostHost: name } })), HOST_NAME);
   assert(sw.url() === ext('background.js'), sw.url());
   const templates = await until(() => store('templates'), 'starter prompts');
   assert(templates.length === 3, `templates: ${templates.length}`);
@@ -275,6 +279,9 @@ await step('sign in with Quiet Post: fills your address, shows the code Quiet Po
   assert((await fixture.evaluate(() => window.__submits)) === 0, 'the form was submitted for the user');
   await panel.click('[data-testid="tab-settings"]');
   await until(async () => (await panel.locator('[data-testid="qp-status"]').textContent())?.includes('connected (tman@tar2077.test)'), 'Settings shows Quiet Post connected');
+  // Quiet Post's real helper takes seconds to start: the panel must reuse one connection for all its checks.
+  const starts = fs.readFileSync(`${qpState}.starts`, 'utf8').length;
+  assert(starts === 1, `Quiet Post helper started ${starts} times for one panel`);
 });
 
 await step('the new tab page shows pinned chats and recent clips', async () => {

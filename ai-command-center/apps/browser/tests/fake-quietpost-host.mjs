@@ -11,6 +11,9 @@ const state = () => {
   }
 };
 
+// Count starts: the panel should keep one connection open rather than start a helper per request.
+if (process.env.QP_FAKE_STATE) fs.appendFileSync(`${process.env.QP_FAKE_STATE}.starts`, 'x');
+
 function send(obj) {
   const body = Buffer.from(JSON.stringify(obj), 'utf8');
   const head = Buffer.alloc(4);

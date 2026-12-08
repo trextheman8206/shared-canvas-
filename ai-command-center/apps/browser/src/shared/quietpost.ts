@@ -5,9 +5,10 @@
 // The browser and Quiet Post talk through Chromium native messaging: Quiet Post registers a
 // small helper (HKCU\Software\Chromium\NativeMessagingHosts\com.quietpost.signin) that only this
 // extension may start. No network port, no password, and Quiet Post decides what it shares:
-// only recent sign-in codes and links, never whole emails.
+// only recent sign-in codes and links, never whole emails. The helper takes a few seconds to
+// start, so each page keeps one connection (connectNative) open and sends requests over it.
 //
-// Protocol (one JSON request, one JSON reply):
+// Protocol (requests answered in order, one JSON reply each):
 //   {"type":"ping"}
 //     → {"ok":true,"app":"Quiet Post","version":"…","addresses":["you@your-domain", …]}
 //   {"type":"signin-messages","since":<epoch ms>,"limit":10}
@@ -15,6 +16,8 @@
 //   failures → {"ok":false,"error":"…"}
 
 export const QUIETPOST_HOST = 'com.quietpost.signin';
+/** Quiet Post's helper takes several seconds to start, so one connection stays open per page. */
+const REQUEST_TIMEOUT_MS = 20_000;
 
 export interface QuietpostStatus {
   connected: boolean;
@@ -36,10 +39,60 @@ export interface SigninMessage {
 
 type Reply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
+// One connection per extension page: the helper answers requests in order, one reply each.
+let port: chrome.runtime.Port | null = null;
+let pending: Array<{ resolve: (r: Reply) => void; timer: ReturnType<typeof setTimeout> }> = [];
+
+function failAll(error: string): void {
+  const waiting = pending;
+  pending = [];
+  for (const p of waiting) {
+    clearTimeout(p.timer);
+    p.resolve({ ok: false, error });
+  }
+}
+
+/** The helper's name: Quiet Post's real one, unless a test set another (settings.quietpostHost). */
+async function hostName(): Promise<string> {
+  const { settings } = (await chrome.storage.local.get('settings')) as { settings?: { quietpostHost?: string } };
+  const name = settings?.quietpostHost;
+  return name && /^[a-z0-9_.]+$/.test(name) ? name : QUIETPOST_HOST;
+}
+
+async function connect(): Promise<chrome.runtime.Port> {
+  if (port) return port;
+  const p = chrome.runtime.connectNative(await hostName());
+  p.onMessage.addListener((msg: Reply) => {
+    const next = pending.shift();
+    if (next) {
+      clearTimeout(next.timer);
+      next.resolve(msg ?? { ok: false, error: 'Quiet Post sent no answer.' });
+    }
+  });
+  p.onDisconnect.addListener(() => {
+    const text = chrome.runtime.lastError?.message ?? 'Quiet Post closed the connection.';
+    port = null;
+    failAll(/not found|not registered|Specified native messaging host/i.test(text) ? 'not-installed' : text);
+  });
+  port = p;
+  return p;
+}
+
 async function ask(message: Record<string, unknown>): Promise<Reply> {
   try {
-    const reply = (await chrome.runtime.sendNativeMessage(QUIETPOST_HOST, message)) as Reply | undefined;
-    return reply ?? { ok: false, error: 'Quiet Post sent no answer.' };
+    const p = await connect();
+    return await new Promise<Reply>((resolve) => {
+      const timer = setTimeout(() => {
+        // No answer in time: drop this connection; the next request starts a fresh one.
+        pending = pending.filter((x) => x.timer !== timer);
+        port?.disconnect();
+        port = null;
+        failAll('Quiet Post took too long to answer.');
+        resolve({ ok: false, error: 'Quiet Post took too long to answer.' });
+      }, REQUEST_TIMEOUT_MS);
+      pending.push({ resolve, timer });
+      p.postMessage(message);
+    });
   } catch (err) {
     const text = err instanceof Error ? err.message : String(err);
     return { ok: false, error: /not found|not registered|Specified native messaging host/i.test(text) ? 'not-installed' : text };
