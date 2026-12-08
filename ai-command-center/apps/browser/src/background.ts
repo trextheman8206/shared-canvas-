@@ -44,6 +44,47 @@ chrome.runtime.onInstalled.addListener(async () => {
   }
 });
 
+/* ── The first new tab ───────────────────────────────────────────── */
+
+// Chromium can open a window's first tab a moment before it has loaded this extension, so that
+// tab shows Chromium's own new-tab page. Both pages have the address chrome://newtab/; ours is
+// the one titled NEWTAB_TITLE. A new-tab page that finished loading with another title is opened
+// again (a few times at most), and by then ours is in place.
+const NEWTAB_TITLE = 'AI Command Center';
+let replacements = 0;
+let lastReplace = 0;
+/** Replaces a stale new-tab page with a fresh one in the same spot (re-loading it in place isn't enough). */
+async function claimNewTab(tab: chrome.tabs.Tab): Promise<void> {
+  const url = tab.pendingUrl ?? tab.url ?? '';
+  if (tab.id === undefined || !url.startsWith('chrome://newtab') || tab.status !== 'complete' || !tab.title || tab.title === NEWTAB_TITLE) return;
+  if (replacements >= 6 || Date.now() - lastReplace < 800) return;
+  replacements++;
+  lastReplace = Date.now();
+  try {
+    await chrome.tabs.create({ windowId: tab.windowId, index: tab.index, active: tab.active, url: 'chrome://newtab/' });
+    await chrome.tabs.remove(tab.id);
+  } catch {
+    // the tab or window closed meanwhile
+  }
+}
+async function claimOpenNewTabs(): Promise<void> {
+  for (const tab of await chrome.tabs.query({})) await claimNewTab(tab);
+}
+void claimOpenNewTabs();
+setTimeout(() => void claimOpenNewTabs(), 1500);
+chrome.runtime.onStartup.addListener(() => void claimOpenNewTabs());
+// Chromium doesn't always wake this worker when the browser starts. An alarm that was due while
+// the browser was closed fires once it starts, which wakes the worker (and runs the check).
+void chrome.alarms.get('wake').then(async (a) => {
+  if (!a) await chrome.alarms.create('wake', { periodInMinutes: 1 });
+});
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === 'wake') void claimOpenNewTabs();
+});
+chrome.tabs.onUpdated.addListener((_id, info, tab) => {
+  if (info.status === 'complete' || info.title) void claimNewTab(tab);
+});
+
 /* ── The page you were last on ───────────────────────────────────── */
 
 async function noteWebTab(tabId: number): Promise<void> {

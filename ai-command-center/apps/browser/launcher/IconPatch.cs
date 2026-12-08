@@ -1,8 +1,10 @@
-// Puts the AI Command Center icon into Chromium's chrome.exe, so the open browser window and its
-// taskbar button show it instead of Chromium's. It replaces the exe's main icon group (the first
-// RT_GROUP_ICON, Chromium's IDR_MAINFRAME) with the images from an .ico file, using the Windows
-// resource-update API. Run as:  "AI Command Center Browser.exe" --apply-icon <chrome.exe> <icon.ico>
-// The browser must be closed (Windows can't change an exe that's running).
+// Puts the AI Command Center icon into Chromium, so the browser window, its taskbar button and the
+// program file show it instead of Chromium's. Two places hold Chromium's icon:
+//   chrome.dll  icon group #101: what the browser window (and so the taskbar) shows
+//   chrome.exe  icon group IDR_MAINFRAME: what Explorer shows for the program file
+// It replaces that group's images with the ones from an .ico file, using the Windows
+// resource-update API. Run as:  "AI Command Center Browser.exe" --apply-icon <chrome.dll|chrome.exe> <icon.ico>
+// The browser must be closed (Windows can't change a file that's in use).
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -23,7 +25,8 @@ static class IconPatch
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool EnumResourceNames(IntPtr module, IntPtr type, EnumResNameProc cb, IntPtr param);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool EnumResourceLanguages(IntPtr module, IntPtr type, IntPtr name, EnumResLangProc cb, IntPtr param);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool UpdateResource(IntPtr update, IntPtr type, IntPtr name, ushort lang, byte[] data, uint size);
+    // The wide (W) version: text names like IDR_MAINFRAME are passed as UTF-16.
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode, EntryPoint = "UpdateResourceW")] static extern bool UpdateResource(IntPtr update, IntPtr type, IntPtr name, ushort lang, byte[] data, uint size);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool EndUpdateResource(IntPtr update, bool discard);
 
     static bool IsIntResource(IntPtr p) { return ((ulong)p.ToInt64() >> 16) == 0; }

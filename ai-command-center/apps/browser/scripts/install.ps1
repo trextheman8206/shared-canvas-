@@ -25,9 +25,11 @@ robocopy $Chromium (Join-Path $dest 'chromium') /MIR /NFL /NDL /NJH /NJS /NP | O
 if ($LASTEXITCODE -ge 8) { throw "Copying Chromium failed (robocopy $LASTEXITCODE)." }
 
 $exe = Join-Path $dest "$name.exe"
-# Chromium's window and taskbar button show the icon inside chrome.exe: make it ours.
-$patch = Start-Process -FilePath $exe -ArgumentList '--apply-icon', "`"$dest\chromium\chrome.exe`"", "`"$dest\icon.ico`"" -Wait -PassThru -WindowStyle Hidden
-if ($patch.ExitCode -ne 0) { Write-Warning "Couldn't put the app icon on Chromium (exit $($patch.ExitCode)); it will show Chromium's icon." }
+# Put the app icon into Chromium: chrome.dll holds the window/taskbar icon, chrome.exe the file icon.
+foreach ($file in 'chrome.dll', 'chrome.exe') {
+  $patch = Start-Process -FilePath $exe -ArgumentList '--apply-icon', "`"$dest\chromium\$file`"", "`"$dest\icon.ico`"" -Wait -PassThru -WindowStyle Hidden
+  if ($patch.ExitCode -ne 0) { Write-Warning "Couldn't put the app icon into $file (exit $($patch.ExitCode)); Chromium's icon will show there." }
+}
 $shell = New-Object -ComObject WScript.Shell
 function New-Shortcut([string]$Path, [string]$Target, [string]$Arguments = '', [string]$Icon = $exe) {
   $s = $shell.CreateShortcut($Path)

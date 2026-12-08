@@ -64,12 +64,16 @@ static class Launcher
         var line = new StringBuilder();
         line.Append(Quote("--user-data-dir=" + data)).Append(' ');
         line.Append(Quote("--load-extension=" + extension)).Append(' ');
-        line.Append("--no-default-browser-check");
-        // Only web addresses are passed on (e.g. a link opened with this browser), never switches.
+        // Skip Chromium's own welcome and "sign in to Chromium" pages: the app has its own start page.
+        line.Append("--no-default-browser-check --no-first-run");
+        // Only web addresses are passed on (e.g. a link opened with this browser), plus the one switch
+        // the updater uses to bring your tabs back after it restarts the browser.
         foreach (string a in args)
         {
             if (a.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || a.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 line.Append(' ').Append(Quote(a));
+            else if (a == "--restore-last-session")
+                line.Append(" --restore-last-session");
         }
         psi.Arguments = line.ToString();
         Process.Start(psi);

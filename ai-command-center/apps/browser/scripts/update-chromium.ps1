@@ -34,9 +34,11 @@ try {
   Rename-Item (Join-Path $dest 'chromium') 'chromium.old'
   Move-Item $new (Join-Path $dest 'chromium')
   Remove-Item $old -Recurse -Force
-  # Put the app icon back on the new chrome.exe.
-  $patch = Start-Process -FilePath (Join-Path $dest "$name.exe") -ArgumentList '--apply-icon', "`"$dest\chromium\chrome.exe`"", "`"$dest\icon.ico`"" -Wait -PassThru -WindowStyle Hidden
-  if ($patch.ExitCode -ne 0) { Write-Host "Couldn't put the app icon back on Chromium (exit $($patch.ExitCode))." -ForegroundColor Yellow }
+  # Put the app icon back into the new Chromium (window/taskbar icon in chrome.dll, file icon in chrome.exe).
+  foreach ($file in 'chrome.dll', 'chrome.exe') {
+    $patch = Start-Process -FilePath (Join-Path $dest "$name.exe") -ArgumentList '--apply-icon', "`"$dest\chromium\$file`"", "`"$dest\icon.ico`"" -Wait -PassThru -WindowStyle Hidden
+    if ($patch.ExitCode -ne 0) { Write-Host "Couldn't put the app icon back into $file (exit $($patch.ExitCode))." -ForegroundColor Yellow }
+  }
   Remove-Item $work -Recurse -Force
   $version.chromiumRevision = $latest
   $version | ConvertTo-Json | Set-Content $versionFile -Encoding UTF8
