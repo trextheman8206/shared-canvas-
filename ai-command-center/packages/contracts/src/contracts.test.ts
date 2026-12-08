@@ -201,9 +201,14 @@ describe('fallback engine', () => {
     expect(resolveEmbedMode({ nativeTopLevel: false }, provider)).toEqual({ mode: 'external', reason: 'not-frameable' });
     expect(resolveEmbedMode({ nativeTopLevel: true }, { ...provider, capabilityOverride: { embedMode: 'external' } }).mode).toBe('external');
   });
-  it('browser mode: a real browser window on desktop, the launcher card on the web', () => {
+  it('every built-in AI, Gemini included, opens inside the app by default', () => {
+    for (const p of BUILTIN_PROVIDERS.filter((x) => x.slug !== 'chai')) {
+      expect(resolveEmbedMode({ nativeTopLevel: true }, { capabilities: p.capabilities, capabilityOverride: null, lastPreflight: null }).mode).toBe('native');
+    }
+  });
+  it('browser mode (only when the user picks it): a browser window on desktop, the launcher card on the web', () => {
     const gemini = BUILTIN_PROVIDERS.find((p) => p.slug === 'gemini')!;
-    const provider = { capabilities: gemini.capabilities, capabilityOverride: null, lastPreflight: null };
+    const provider = { capabilities: gemini.capabilities, capabilityOverride: { embedMode: 'browser' as const }, lastPreflight: null };
     expect(resolveEmbedMode({ nativeTopLevel: true }, provider)).toEqual({ mode: 'browser' });
     expect(resolveEmbedMode({ nativeTopLevel: false }, provider)).toEqual({ mode: 'external', reason: 'provider-setting' });
     expect(resolveEmbedMode({ nativeTopLevel: true }, { ...provider, capabilityOverride: { embedMode: 'native' } }).mode).toBe('native');

@@ -40,24 +40,22 @@ app also ignores the developer switches (`ACC_SHELL_URL`, `ACC_SHELL_DIR`, `ACC_
 
 ## Google sign-in and passkeys
 
-Google refuses its sign-in inside apps built on an embedded browser (Electron included) on
-purpose, and tells developers to use a real browser. The app doesn't disguise itself to get
-around that. Instead, any AI can run in its own **browser window**: a chromeless Chrome, Edge or
-Brave window (whichever is installed, in that order). Each app profile gets its own browser data
-folder (`%APPDATA%\AI Command Center\browser-profiles\`), so Personal and Work stay apart and your
-everyday browser profile isn't touched. Google sign-in, passkeys, Windows Hello and "use your
-phone" all work there.
+Every AI, Gemini included, opens inside the app: the app is its own Chromium-based browser.
+Google, though, refuses its sign-in in browsers built into apps (Electron included). It does this
+on purpose, as an anti-phishing rule, and the app doesn't disguise itself to get around it. So:
 
-- Gemini opens this way by default.
-- If a site refuses sign-in inside the app, its card offers **Use … in Edge**, and that's
-  remembered for that AI.
-- Change it per AI in Settings → Providers → *In a … window*. The window button in a pane's
-  header, or the palette, opens the current site in such a window once.
-- The composer can't paste into another app's window, so for these AIs it copies the prompt for
-  you to paste with Ctrl+V.
+- Sites that offer **Continue with email** (Perplexity, Claude, Character.AI, Venice) sign in fine
+  inside the app that way.
+- If Windows Security asks for a passkey that isn't on this PC, press Cancel and choose
+  **Try another way** on the site.
+- If Google refuses, the card explains this and offers **Sign in another way**.
 
-Sites that also offer **Continue with email** (Perplexity, Claude, Character.AI, Venice) still
-sign in fine inside the app that way.
+**Optional:** an AI can run in a real browser window instead, but only if you pick it. That's a
+chromeless Chrome, Edge or Brave window, and each app profile gets its own data folder under
+`%APPDATA%\AI Command Center\browser-profiles\`.
+- Pick it from the refused-sign-in card, or in Settings → Providers → *In a … window*.
+- The window button in a pane's header opens a site that way once.
+- The composer copies prompts for such AIs, since it can't paste into another app's window.
 
 ## Test it
 
@@ -93,7 +91,7 @@ Neither end-to-end test opens anything on screen.
 `npm run e2e:packaged` starts the built exe over Chromium's DevTools port. It checks what's inside
 the package, the fuse settings, a fresh start from the asar and opening an AI page. It also checks
 that `NODE_OPTIONS`, `ELECTRON_RUN_AS_NODE` and a tampered `app.asar` are all refused, and that
-Gemini gets its browser-window card. A hidden app never starts a real browser.
+Gemini opens inside the app. A hidden app never starts a real browser.
 
 Screenshots land in `tests/e2e/out/`.
 

@@ -99,19 +99,17 @@ export function FallbackCard({ stage, tab, provider }: { stage: FallbackStage; t
     case 'auth-blocked':
       icon = <ShieldAlert className="h-5 w-5 text-warn" />;
       title = 'Sign-in was refused inside the app';
-      body = `This sign-in (usually Google) doesn't allow apps built on an embedded browser, and the app doesn't disguise itself to get around that. It works in a real ${label} window, where passkeys and Windows Hello work too. Or go back and sign in with your email address instead.`;
+      body = `This sign-in (usually Google) blocks every browser built into an app, and the app doesn't disguise itself to get around that. Go back and choose "Continue with email" if ${provider.name} offers it. If Windows Security asks for a passkey you don't have on this PC, press Cancel and pick "Try another way" on the page.`;
       actions = (
         <>
+          <Button variant="primary" onClick={() => void host().resolveAuthBlock(tab.id).catch(toastError)} data-testid="auth-another-way">
+            Sign in another way
+          </Button>
           {hasBrowser ? (
-            <Button variant="primary" onClick={() => void switchToBrowser(provider.id, tab.id)} data-testid="auth-use-browser">
-              <AppWindow className="h-4 w-4" /> Use {provider.name} in {label}
+            <Button onClick={() => void switchToBrowser(provider.id, tab.id)} data-testid="auth-use-browser">
+              <AppWindow className="h-4 w-4" /> Use {label} for {provider.name}
             </Button>
-          ) : (
-            <Button variant="primary" onClick={openSystem}>
-              <Globe className="h-4 w-4" /> Open in system browser
-            </Button>
-          )}
-          <Button onClick={() => void host().resolveAuthBlock(tab.id).catch(toastError)}>Sign in another way</Button>
+          ) : null}
         </>
       );
       break;

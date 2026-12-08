@@ -211,10 +211,11 @@ await step('keyboard: Ctrl+K opens the palette, Esc closes it', async () => {
   await until(async () => (await shell.locator('[data-testid="command-palette"]').count()) === 0, 'palette closed');
 });
 
-await step('Gemini gets its browser-window card, and a hidden run never starts a browser', async () => {
+await step('Gemini opens inside the app, and no other browser starts', async () => {
   await shell.click('[data-testid="rail-new-session"]');
   await shell.click('[data-testid="new-session-gemini"]');
-  await shell.waitForSelector('[data-testid="stage-0"][data-stage="browser"]', { timeout: 10_000 });
+  await shell.waitForSelector('[data-testid="stage-0"]:is([data-stage="live"], [data-stage="loading"])', { timeout: 10_000 });
+  await until(async () => browser.contexts().flatMap((c) => c.pages()).find((p) => p.url().includes('gemini.google.com')), 'Gemini page inside the app');
   await shell.waitForTimeout(1500);
   // Only browser processes count (this PowerShell's own command line contains the path too).
   const ps = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe' OR Name='brave.exe'" | Where-Object { $_.CommandLine -like '*${path.join(userData, 'browser-profiles').replaceAll("'", "''")}*' } | Measure-Object | Select-Object -ExpandProperty Count`;

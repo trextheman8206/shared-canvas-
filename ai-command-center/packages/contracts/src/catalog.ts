@@ -42,9 +42,9 @@ export const BUILTIN_PROVIDERS: readonly BuiltinProviderSeed[] = [
     name: 'Gemini',
     homeUrl: 'https://gemini.google.com/app',
     color: '#4c8df6',
-    // Google refuses its sign-in inside embedded browsers, so Gemini runs in a real browser window.
+    // Opens inside the app like every other AI. Google may still refuse its sign-in here; the
+    // refusal card then offers other ways (a browser window only if the user picks it).
     capabilities: defaultCapabilities({
-      embedMode: 'browser',
       authRestricted: 'google-embedded-signin',
       chatUrlPattern: '^https://gemini\\.google\\.com/app/([0-9a-f]+)',
     }),
