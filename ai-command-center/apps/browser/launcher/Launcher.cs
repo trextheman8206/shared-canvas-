@@ -53,19 +53,21 @@ static class Launcher
             MessageBox.Show("Chromium is missing from " + Path.Combine(dir, "chromium") + ".\nRun \"Update AI Command Center Browser\" from the Start menu to get it back.", "AI Command Center Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
-        var psi = new ProcessStartInfo(chrome);
-        psi.UseShellExecute = false;
-        psi.WorkingDirectory = Path.Combine(dir, "chromium");
-        // Chromium builds carry no Google API keys; "no" stops the warning bar about it.
-        // (Website sign-in, Google's included, doesn't use these keys.)
-        psi.EnvironmentVariables["GOOGLE_API_KEY"] = "no";
-        psi.EnvironmentVariables["GOOGLE_DEFAULT_CLIENT_ID"] = "no";
-        psi.EnvironmentVariables["GOOGLE_DEFAULT_CLIENT_SECRET"] = "no";
-        var line = new StringBuilder();
-        line.Append(Quote("--user-data-dir=" + data)).Append(' ');
-        line.Append(Quote("--load-extension=" + extension)).Append(' ');
+        var flags = new StringBuilder();
+        flags.Append(Quote("--user-data-dir=" + data)).Append(' ');
+        flags.Append(Quote("--load-extension=" + extension)).Append(' ');
         // Skip Chromium's own welcome and "sign in to Chromium" pages: the app has its own start page.
-        line.Append("--no-default-browser-check --no-first-run");
+        flags.Append("--no-default-browser-check --no-first-run");
+
+        // Chromium opens its first window a moment before it has loaded the built-in extension, so
+        // that window's tab would be Chromium's own new-tab page. When the browser isn't running yet,
+        // start it without a window first, give it a moment to load the extension, then open the window.
+        if (!IsRunning(chrome))
+        {
+            Start(chrome, flags + " --no-startup-window");
+            System.Threading.Thread.Sleep(2500);
+        }
+        var line = new StringBuilder(flags.ToString());
         // Only web addresses are passed on (e.g. a link opened with this browser), plus the one switch
         // the updater uses to bring your tabs back after it restarts the browser.
         foreach (string a in args)
@@ -75,8 +77,35 @@ static class Launcher
             else if (a == "--restore-last-session")
                 line.Append(" --restore-last-session");
         }
-        psi.Arguments = line.ToString();
-        Process.Start(psi);
+        Start(chrome, line.ToString());
         return 0;
+    }
+
+    static void Start(string chrome, string arguments)
+    {
+        var psi = new ProcessStartInfo(chrome, arguments);
+        psi.UseShellExecute = false;
+        psi.WorkingDirectory = Path.GetDirectoryName(chrome);
+        // Chromium builds carry no Google API keys; "no" stops the warning bar about it.
+        // (Website sign-in, Google's included, doesn't use these keys.)
+        psi.EnvironmentVariables["GOOGLE_API_KEY"] = "no";
+        psi.EnvironmentVariables["GOOGLE_DEFAULT_CLIENT_ID"] = "no";
+        psi.EnvironmentVariables["GOOGLE_DEFAULT_CLIENT_SECRET"] = "no";
+        Process.Start(psi);
+    }
+
+    /** Whether this app's own Chromium is already running (then it just opens a new window). */
+    static bool IsRunning(string chrome)
+    {
+        foreach (var p in Process.GetProcessesByName("chrome"))
+        {
+            try
+            {
+                if (string.Equals(p.MainModule.FileName, chrome, StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            catch (Exception) { /* a process we may not inspect */ }
+            finally { p.Dispose(); }
+        }
+        return false;
     }
 }
