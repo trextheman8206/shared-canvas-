@@ -22,6 +22,7 @@ import {
   type ShortcutId,
 } from '@acc/contracts';
 import { setState, useApp } from '@/core/store';
+import { useBrowserLabel } from '@/features/browser';
 import { createProfile, deleteProfile, deleteProvider, recheckProvider, saveProvider, updateSettings } from '@/features/catalog';
 import { backupNow, chooseBackupDir, clearSnapshots, exportData, importData, restoreFromBackup } from '@/features/data';
 import { bindShortcut, canPassThrough, disableShortcut, resetAllShortcuts, resetShortcut, setPassthrough } from '@/features/shortcuts';
@@ -106,6 +107,7 @@ function PreflightBadge({ provider }: { provider: Provider }) {
 
 function ProviderRow({ provider }: { provider: Provider }) {
   const caps = effectiveCapabilities(provider);
+  const browserLabel = useBrowserLabel();
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(provider.name);
   const [url, setUrl] = useState(provider.homeUrl);
@@ -129,11 +131,14 @@ function ProviderRow({ provider }: { provider: Provider }) {
         <PreflightBadge provider={provider} />
         <Select
           aria-label="How it opens"
-          value={caps.embedMode === 'external' ? 'external' : 'native'}
+          value={caps.embedMode === 'iframe' ? 'native' : caps.embedMode}
           onChange={(e) => override({ embedMode: e.target.value as EmbedMode })}
           className="h-7 text-[12px]"
+          title="Use a browser window for sites whose sign-in (Google, passkeys) refuses to work inside the app"
+          data-testid="provider-embed-mode"
         >
           <option value="native">In the app</option>
+          <option value="browser">In a {browserLabel} window</option>
           <option value="external">Outside (launcher)</option>
         </Select>
         <Select

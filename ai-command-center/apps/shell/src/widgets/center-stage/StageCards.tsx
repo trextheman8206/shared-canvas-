@@ -1,9 +1,10 @@
 'use client';
 
-import { Copy, Globe, Moon, PlugZap, RefreshCw, ShieldAlert, SquareArrowOutUpRight, TriangleAlert } from 'lucide-react';
+import { AppWindow, Copy, Globe, Moon, PlugZap, RefreshCw, ShieldAlert, SquareArrowOutUpRight, TriangleAlert } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { chatKey, describeLoadError, hostOf, type Provider, type StageState, type Tab } from '@acc/contracts';
 import { profileById, setState, useApp } from '@/core/store';
+import { openInBrowser, switchToBrowser, useBrowserLabel, switchToApp } from '@/features/browser';
 import { notesForChatKey } from '@/features/notes';
 import { wakeIfNeeded } from '@/features/tabs';
 import { showToast, toastError } from '@/features/toast';
@@ -45,6 +46,8 @@ export function FallbackCard({ stage, tab, provider }: { stage: FallbackStage; t
   const notes = useApp(useShallow((s) => notesForChatKey(s, chatKey(tab.url))));
   const recent = useApp(useShallow((s) => s.history.slice(0, 3)));
   const profile = profileById(tab.profileId);
+  const hasBrowser = useApp((s) => s.browser !== null);
+  const label = useBrowserLabel();
   const openSystem = () => void host().openExternal(tab.url).catch(toastError);
   const popout = () => void host().openManagedWindow(tab.id).catch(toastError);
 
@@ -70,19 +73,45 @@ export function FallbackCard({ stage, tab, provider }: { stage: FallbackStage; t
         </>
       );
       break;
+    case 'browser':
+      icon = <AppWindow className="h-5 w-5 text-accent" />;
+      title = hasBrowser ? `${provider.name} runs in its own ${label} window` : `${provider.name} needs Chrome or Edge`;
+      body = hasBrowser
+        ? `${provider.name}'s sign-in doesn't work inside apps like this one, so it opens in a real ${label} window with its own sign-ins for the ${profile?.name ?? 'current'} profile. Passkeys, Windows Hello and "use your phone" work there like in normal ${label}. Prompts you send from the composer are copied for you to paste there.`
+        : `${provider.name}'s sign-in doesn't work inside apps like this one. Install Chrome or Edge to give it its own browser window, or open it in your system browser.`;
+      actions = (
+        <>
+          {hasBrowser ? (
+            <Button variant="primary" onClick={() => void openInBrowser(tab.id)} data-testid="browser-open">
+              <AppWindow className="h-4 w-4" /> Open {provider.name} in {label}
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={openSystem}>
+              <Globe className="h-4 w-4" /> Open in system browser
+            </Button>
+          )}
+          <Button onClick={() => void switchToApp(provider.id)} data-testid="browser-use-app">
+            Try it inside the app instead
+          </Button>
+        </>
+      );
+      break;
     case 'auth-blocked':
       icon = <ShieldAlert className="h-5 w-5 text-warn" />;
       title = 'Sign-in was refused inside the app';
-      body =
-        "The sign-in provider rejected this embedded browser. We don't work around that. Try another sign-in method (email, Microsoft, Apple, passkey), or use your system browser.";
+      body = `This sign-in (usually Google) doesn't allow apps built on an embedded browser, and the app doesn't disguise itself to get around that. It works in a real ${label} window, where passkeys and Windows Hello work too. Or go back and sign in with your email address instead.`;
       actions = (
         <>
-          <Button variant="primary" onClick={() => void host().resolveAuthBlock(tab.id).catch(toastError)}>
-            Try another sign-in method
-          </Button>
-          <Button onClick={openSystem}>
-            <Globe className="h-4 w-4" /> Open in system browser
-          </Button>
+          {hasBrowser ? (
+            <Button variant="primary" onClick={() => void switchToBrowser(provider.id, tab.id)} data-testid="auth-use-browser">
+              <AppWindow className="h-4 w-4" /> Use {provider.name} in {label}
+            </Button>
+          ) : (
+            <Button variant="primary" onClick={openSystem}>
+              <Globe className="h-4 w-4" /> Open in system browser
+            </Button>
+          )}
+          <Button onClick={() => void host().resolveAuthBlock(tab.id).catch(toastError)}>Sign in another way</Button>
         </>
       );
       break;

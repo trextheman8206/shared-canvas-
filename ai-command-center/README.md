@@ -38,6 +38,27 @@ it ignores `NODE_OPTIONS` and `--inspect`, and it loads only its own `app.asar`,
 against a hash built into the exe. Cookies are encrypted on disk with Windows DPAPI. The installed
 app also ignores the developer switches (`ACC_SHELL_URL`, `ACC_SHELL_DIR`, `ACC_TEST`).
 
+## Google sign-in and passkeys
+
+Google refuses its sign-in inside apps built on an embedded browser (Electron included) on
+purpose, and tells developers to use a real browser. The app doesn't disguise itself to get
+around that. Instead, any AI can run in its own **browser window**: a chromeless Chrome, Edge or
+Brave window (whichever is installed, in that order). Each app profile gets its own browser data
+folder (`%APPDATA%\AI Command Center\browser-profiles\`), so Personal and Work stay apart and your
+everyday browser profile isn't touched. Google sign-in, passkeys, Windows Hello and "use your
+phone" all work there.
+
+- Gemini opens this way by default.
+- If a site refuses sign-in inside the app, its card offers **Use … in Edge**, and that's
+  remembered for that AI.
+- Change it per AI in Settings → Providers → *In a … window*. The window button in a pane's
+  header, or the palette, opens the current site in such a window once.
+- The composer can't paste into another app's window, so for these AIs it copies the prompt for
+  you to paste with Ctrl+V.
+
+Sites that also offer **Continue with email** (Perplexity, Claude, Character.AI, Venice) still
+sign in fine inside the app that way.
+
 ## Test it
 
 ```powershell
@@ -65,11 +86,14 @@ Neither end-to-end test opens anything on screen.
 - folders and favorites, plus keyboard moves in the tab tree
 - shortcut rebinding, conflicts and handing a key to the page
 - export, import, backup and restore
+- a refused sign-in moving that AI to a browser window, and the composer copying for it (the
+  test records the browser launch instead of starting one)
 - everything survives a restart
 
 `npm run e2e:packaged` starts the built exe over Chromium's DevTools port. It checks what's inside
 the package, the fuse settings, a fresh start from the asar and opening an AI page. It also checks
-that `NODE_OPTIONS`, `ELECTRON_RUN_AS_NODE` and a tampered `app.asar` are all refused.
+that `NODE_OPTIONS`, `ELECTRON_RUN_AS_NODE` and a tampered `app.asar` are all refused, and that
+Gemini gets its browser-window card. A hidden app never starts a real browser.
 
 Screenshots land in `tests/e2e/out/`.
 

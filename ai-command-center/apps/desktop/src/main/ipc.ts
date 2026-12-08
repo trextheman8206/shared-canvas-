@@ -6,6 +6,7 @@ import { z } from 'zod';
 import {
   AccError,
   SHORTCUTS,
+  effectiveCapabilities,
   isValidAccelerator,
   normalizeHttpUrl,
   type AppSettings,
@@ -20,12 +21,13 @@ import {
   type SendChannel,
   type ShortcutId,
 } from '@acc/contracts';
+import type { BrowserLauncher } from './browser-window';
 import { fileStamp, inspectBackupFile, parseImport, writeJsonExport, writeMarkdownExport, fileBytes } from './data';
 import type { Repo } from './db/repo';
 import { runPreflight } from './preflight';
 import type { MemoryGuard } from './views/memory-guard';
 import { openExternal, safeExternal } from './views/popups';
-import type { SessionRegistry } from './views/sessions';
+import { partitionFor, type SessionRegistry } from './views/sessions';
 import type { SnapshotStore } from './views/snapshots';
 import type { ViewManager } from './views/view-manager';
 
@@ -35,6 +37,7 @@ export interface IpcDeps {
   guard: MemoryGuard;
   sessions: SessionRegistry;
   snapshots: SnapshotStore;
+  browser: BrowserLauncher;
   win: BrowserWindow;
   platform: Platform;
   dbFile: string;
@@ -61,7 +64,7 @@ const none = z.any();
 
 const capabilityOverride = z
   .object({
-    embedMode: z.enum(['native', 'iframe', 'external']),
+    embedMode: z.enum(['native', 'iframe', 'external', 'browser']),
     dispatchMode: z.enum(['paste', 'insertText', 'disabled']),
     authPopupHosts: z.array(z.string().max(253)).max(50),
     promptUrlTemplate: z.string().max(2048).nullable(),
@@ -217,6 +220,21 @@ export function registerIpc(d: IpcDeps): void {
   });
   handle('clipboard.writeText', z.object({ text: z.string().max(1_000_000) }), async ({ text }) => {
     await clipboard.writeText(text);
+  });
+  handle('browser.detect', none, () => d.browser.detect());
+  handle('browser.open', z.object({ tabId: id }), ({ tabId }) => {
+    const tab = d.repo.getTab(tabId);
+    const provider = d.repo.getProvider(tab.providerId);
+    const profile = d.repo.getProfile(tab.profileId);
+    const caps = effectiveCapabilities(provider);
+    // A tab stuck on a sign-in or refusal page starts over at the provider's home page.
+    let url = normalizeHttpUrl(tab.url) ?? provider.homeUrl;
+    const host = new URL(url).hostname;
+    if (caps.authPopupHosts.includes(host) || caps.authBlockedPatterns.some((p) => new RegExp(p).test(url))) url = provider.homeUrl;
+    const b = d.win.isDestroyed() ? undefined : d.win.getBounds();
+    const width = b ? Math.min(1280, Math.max(900, b.width - 120)) : 1200;
+    const bounds = b ? { width, height: Math.max(640, b.height - 60), x: b.x + Math.round((b.width - width) / 2), y: b.y + 30 } : undefined;
+    return d.browser.open(url, partitionFor(profile, provider.id, tab.isolated), bounds);
   });
   handle('preflight.run', z.object({ url: httpUrl }), ({ url }) => runPreflight(url, app.userAgentFallback));
 

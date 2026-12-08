@@ -2,6 +2,7 @@ import { BrowserWindow, Menu, app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ViewEvent } from '@acc/contracts';
+import { BrowserLauncher } from './browser-window';
 import { backupTo, fileStamp, inspectBackupFile, replaceDatabase } from './data';
 import { openDatabase } from './db/client';
 import { Repo } from './db/repo';
@@ -94,6 +95,10 @@ async function main(): Promise<void> {
   guard = new MemoryGuard(views, repo, emit);
   guard.start();
   views.setShortcutConfig(repo.getAppSettings().shortcuts);
+  // Real-browser windows for sites that refuse embedded sign-in, one data folder per profile.
+  const browser = new BrowserLauncher(path.join(userData, 'browser-profiles'));
+  // A hidden app (tests) must not put a browser window on screen.
+  if (env.hidden) browser.spawn = (exe) => console.log(`[browser] hidden mode: not starting ${exe}`);
 
   const backup = async (dir: string): Promise<string> => {
     const file = await backupTo(sqlite, dir, repo.getAppSettings().backup.keepDaily);
@@ -141,6 +146,7 @@ async function main(): Promise<void> {
     guard,
     sessions,
     snapshots,
+    browser,
     win,
     platform: process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux',
     dbFile,
@@ -151,7 +157,7 @@ async function main(): Promise<void> {
 
   if (env.test) {
     // Test hook only: lets the e2e script inspect main-process state.
-    (globalThis as Record<string, unknown>).__acc = { repo, views, guard, win, sqlite };
+    (globalThis as Record<string, unknown>).__acc = { repo, views, guard, win, sqlite, browser };
   }
 
   win.on('closed', () => {

@@ -22,6 +22,7 @@ import {
 } from '@/core/store';
 import { api } from '@/shared/api';
 import { host } from '@/shared/host';
+import { openInBrowser, opensInBrowser } from './browser';
 import { showToast, toastError } from './toast';
 
 /* ── Panes ──────────────────────────────────────────────────────────── */
@@ -102,6 +103,9 @@ export async function openSession(input: {
     });
     setState((st) => ({ tabs: { ...st.tabs, [tab.id]: tab }, runtime: { ...st.runtime, [tab.id]: EMPTY_RUNTIME } }));
     activateTab(tab.id, input.pane ?? getState().focusedPane);
+    // Sites that refuse embedded sign-in open straight away in their own browser window.
+    const provider = getState().providers.find((p) => p.id === tab.providerId);
+    if (provider && opensInBrowser(provider)) void openInBrowser(tab.id);
     return tab;
   } catch (err) {
     toastError(err);

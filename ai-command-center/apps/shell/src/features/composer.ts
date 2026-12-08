@@ -13,6 +13,7 @@ import {
 import { api } from '@/shared/api';
 import { host } from '@/shared/host';
 import { debounce } from '@/shared/lib';
+import { browserLabel, opensInBrowser } from './browser';
 import { wakeIfNeeded } from './tabs';
 import { showToast, toastError } from './toast';
 
@@ -106,7 +107,22 @@ export async function dispatchPrompt(): Promise<void> {
   }
   const records: DispatchTargetRecord[] = [];
   const failures: string[] = [];
+  // An AI that runs in its own browser window can't be pasted into from here: copy it instead.
+  const providerOf = (t: Tab) => getState().providers.find((p) => p.id === t.providerId);
+  const inBrowser = targets.filter((t) => {
+    const p = providerOf(t);
+    return p ? opensInBrowser(p) : false;
+  });
+  if (inBrowser.length) {
+    try {
+      await api('clipboard.writeText', { text });
+    } catch (err) {
+      toastError(err);
+    }
+    for (const t of inBrowser) records.push({ tabId: t.id, providerId: t.providerId, profileId: t.profileId, url: t.url, result: 'skipped' });
+  }
   for (const tab of targets) {
+    if (inBrowser.includes(tab)) continue;
     wakeIfNeeded(tab.id);
     await waitForLive(tab.id, 10_000);
     const res = await host()
@@ -126,9 +142,12 @@ export async function dispatchPrompt(): Promise<void> {
   } catch (err) {
     toastError(err);
   }
-  const okNames = records.filter((r) => r.result !== 'failed').map((r) => sessionLabel(getState().tabs[r.tabId] ?? targets[0]!));
-  if (failures.length) showToast(`Couldn't paste into ${failures.join(', ')}.`, 'error', 6000);
-  else showToast(`Pasted into ${okNames.join(' and ')}. Review it, then press Enter.`, 'ok', 5000);
+  const okNames = records.filter((r) => r.result === 'pasted' || r.result === 'inserted').map((r) => sessionLabel(getState().tabs[r.tabId] ?? targets[0]!));
+  const copiedFor = inBrowser.map((t) => providerOf(t)?.name ?? sessionLabel(t));
+  const copiedNote = copiedFor.length ? `Copied for ${copiedFor.join(' and ')}: paste it in its ${browserLabel()} window (Ctrl+V).` : '';
+  if (failures.length) showToast(`Couldn't paste into ${failures.join(', ')}. ${copiedNote}`.trim(), 'error', 6000);
+  else if (okNames.length) showToast(`Pasted into ${okNames.join(' and ')}. Review it, then press Enter. ${copiedNote}`.trim(), 'ok', 6000);
+  else showToast(copiedNote, 'ok', 6000);
 }
 
 export async function copyPrompt(): Promise<void> {

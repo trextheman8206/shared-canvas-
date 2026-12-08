@@ -593,6 +593,73 @@ await step('restore from a backup replaces the data after confirming, then the a
   assert(fs.readdirSync(path.join(userData, 'backups')).some((n) => n.startsWith('before-restore-')), 'safety copy kept');
 });
 
+await step('sign-in refused: the AI moves to a real browser window, and the composer copies for it', async () => {
+  // Nothing may open on screen: record browser launches instead of starting Edge.
+  await main(app, () => {
+    const b = globalThis.__acc.browser;
+    globalThis.__launches = [];
+    b.spawn = (exe, args) => globalThis.__launches.push({ exe, args });
+  });
+  const launches = () => main(app, () => globalThis.__launches);
+  const original = await main(app, ({ clipboard }) => clipboard.readText());
+  try {
+    // Teach the fixture site a refusal page, the way Google's lands on /v3/signin/rejected.
+    await main(app, (_e, id) => {
+      const { sqlite } = globalThis.__acc;
+      const caps = JSON.parse(sqlite.prepare('select capabilities from providers where id = ?').get(id).capabilities);
+      caps.authBlockedPatterns = ['/signin/rejected$'];
+      sqlite.prepare('update providers set capabilities = ? where id = ?').run(JSON.stringify(caps), id);
+    }, fixture.id);
+
+    const newTab = async (label) => {
+      const before = new Set((await boot(win)).tabs.map((t) => t.id));
+      await win.click('[data-testid="rail-new-session"]');
+      await win.click(`[data-testid="new-session-${fixture.slug}"]`);
+      return until(async () => (await boot(win)).tabs.find((t) => !before.has(t.id)), label);
+    };
+    const tab = await newTab('new fixture tab');
+    await until(() => main(app, (_e, id) => !!globalThis.__acc.views.get(id)?.view, tab.id), 'view live in the app');
+    await main(app, (_e, a) => globalThis.__acc.views.get(a.id).view.webContents.loadURL(a.url), { id: tab.id, url: `${base}/v3/signin/rejected` });
+    await win.waitForSelector('[data-testid="fallback-card"][data-kind="auth-blocked"]');
+    await win.click('[data-testid="auth-use-browser"]');
+
+    const first = await until(async () => (await launches())[0], 'browser launched');
+    const dataDirArg = `--user-data-dir=${path.join(userData, 'browser-profiles', `acc-${tab.profileId}`)}`;
+    assert(first.args.includes(dataDirArg), `profile's own browser data: ${first.args}`);
+    assert(first.args.includes(`--app=${base}/`), `refusal page swapped for the home page: ${first.args}`);
+    assert(first.args.includes('--no-first-run') && first.args.some((a) => a.startsWith('--window-size=')), `app window args: ${first.args}`);
+    assert(fs.existsSync(dataDirArg.slice('--user-data-dir='.length)), 'browser data folder created');
+    await win.waitForSelector('[data-testid="stage-0"][data-stage="browser"]');
+    assert((await boot(win)).providers.find((p) => p.id === fixture.id).capabilityOverride?.embedMode === 'browser', 'remembered for this AI');
+
+    // A new session for it opens straight in the browser, with no view inside the app.
+    const second = await newTab('browser-mode tab');
+    await until(async () => (await launches()).length === 2, 'second launch');
+    await win.waitForTimeout(500);
+    assert(!(await main(app, (_e, id) => !!globalThis.__acc.views.get(id)?.view, second.id)), 'no in-app view for a browser-mode tab');
+    await win.click('[data-testid="browser-open"]');
+    await until(async () => (await launches()).length === 3, 'open again from the card');
+
+    // The composer can't paste into another app's window, so it copies the prompt instead.
+    await win.click('[data-testid="drawer-tab-composer"]');
+    await win.fill('[data-testid="composer-body"]', 'Prompt for the browser window');
+    await win.click('[data-testid="composer-dispatch"]');
+    await until(async () => (await toasts(win)).includes('paste it in its'), 'copied toast');
+    assert((await main(app, ({ clipboard }) => clipboard.readText())) === 'Prompt for the browser window', 'prompt on the clipboard');
+
+    // And back inside the app.
+    await win.click('[data-testid="browser-use-app"]');
+    await until(() => main(app, (_e, id) => !!globalThis.__acc.views.get(id)?.view, second.id), 'back to a view in the app');
+    for (const t of [tab, second]) {
+      await win.locator(`[data-tab-id="${t.id}"]`).first().click();
+      await win.keyboard.press('Control+KeyW');
+      await until(async () => (await win.locator(`[data-tab-id="${t.id}"]`).count()) === 0, 'tab closed');
+    }
+  } finally {
+    await main(app, ({ clipboard }, text) => clipboard.writeText(text), original);
+  }
+});
+
 await step('layout, tabs, pins and notes survive a restart', async () => {
   // The restored backup was taken with Settings open; show a chat so the restart has one to wake.
   await win.locator('[data-testid="tab-row"]:visible').first().click();

@@ -3,6 +3,7 @@ import { createJSONStorage, persist, subscribeWithSelector, type StateStorage } 
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type BrowserInfo,
   type Clip,
   type Favorite,
   type Folder,
@@ -101,6 +102,8 @@ export interface AppState {
   clips: Clip[];
   settings: AppSettings;
   closedTabCount: number;
+  /** The Chrome/Edge/Brave that "browser window" mode uses; null when none is installed. */
+  browser: BrowserInfo | null;
 
   /* Layout (persisted) */
   sidebarOpen: boolean;
@@ -148,6 +151,7 @@ const initialState: AppState = {
   clips: [],
   settings: DEFAULT_SETTINGS,
   closedTabCount: 0,
+  browser: null,
   sidebarOpen: true,
   drawer: { open: false, tab: 'composer' },
   split: { enabled: false, ratio: 0.5 },

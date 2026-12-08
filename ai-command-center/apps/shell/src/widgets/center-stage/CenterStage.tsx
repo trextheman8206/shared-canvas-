@@ -1,9 +1,10 @@
 'use client';
 
-import { Globe, Moon, Pin, SquareArrowOutUpRight, TriangleAlert, X } from 'lucide-react';
+import { AppWindow, Globe, Moon, Pin, SquareArrowOutUpRight, TriangleAlert, X } from 'lucide-react';
 import { useRef, type CSSProperties } from 'react';
 import { deriveStageState, resolveEmbedMode, type ID } from '@acc/contracts';
 import { EMPTY_RUNTIME, SLOT_OF, getState, setState, useApp, type InternalPage, type PaneIndex } from '@/core/store';
+import { openInBrowser, useBrowserLabel } from '@/features/browser';
 import { pushOverlay } from '@/features/overlay';
 import { activateTab, hibernateTab, setSplitRatio, toggleKeepAlive, toggleSplit } from '@/features/tabs';
 import { toastError } from '@/features/toast';
@@ -45,6 +46,8 @@ function PaneHeader({ tabId, index }: { tabId: ID; index: PaneIndex }) {
   const profile = useApp((s) => s.profiles.find((p) => p.id === tab?.profileId));
   const split = useApp((s) => s.split.enabled);
   const focused = useApp((s) => s.focusedPane === index);
+  const hasBrowser = useApp((s) => s.browser !== null);
+  const browserLabel = useBrowserLabel();
   if (!tab) return null;
   return (
     <div
@@ -78,6 +81,16 @@ function PaneHeader({ tabId, index }: { tabId: ID; index: PaneIndex }) {
       <IconButton label="Hibernate tab" className="h-6 w-6" onClick={() => void hibernateTab(tabId)}>
         <Moon className="h-3.5 w-3.5" />
       </IconButton>
+      {hasBrowser ? (
+        <IconButton
+          label={`Open in its own ${browserLabel} window (for sign-ins and passkeys that won't work here)`}
+          className="h-6 w-6"
+          onClick={() => void openInBrowser(tabId)}
+          data-testid={`pane-browser-${index}`}
+        >
+          <AppWindow className="h-3.5 w-3.5" />
+        </IconButton>
+      ) : null}
       <IconButton label="Pop out into its own window" className="h-6 w-6" onClick={() => void host().openManagedWindow(tabId).catch(toastError)}>
         <SquareArrowOutUpRight className="h-3.5 w-3.5" />
       </IconButton>

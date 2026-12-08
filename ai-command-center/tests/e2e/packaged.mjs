@@ -211,6 +211,17 @@ await step('keyboard: Ctrl+K opens the palette, Esc closes it', async () => {
   await until(async () => (await shell.locator('[data-testid="command-palette"]').count()) === 0, 'palette closed');
 });
 
+await step('Gemini gets its browser-window card, and a hidden run never starts a browser', async () => {
+  await shell.click('[data-testid="rail-new-session"]');
+  await shell.click('[data-testid="new-session-gemini"]');
+  await shell.waitForSelector('[data-testid="stage-0"][data-stage="browser"]', { timeout: 10_000 });
+  await shell.waitForTimeout(1500);
+  // Only browser processes count (this PowerShell's own command line contains the path too).
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='msedge.exe' OR Name='chrome.exe' OR Name='brave.exe'" | Where-Object { $_.CommandLine -like '*${path.join(userData, 'browser-profiles').replaceAll("'", "''")}*' } | Measure-Object | Select-Object -ExpandProperty Count`;
+  const count = Number(execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { encoding: 'utf8' }).trim());
+  assert(count === 0, `${count} browser process(es) started by a hidden run`);
+});
+
 await browser?.close().catch(() => undefined);
 await stop(app);
 

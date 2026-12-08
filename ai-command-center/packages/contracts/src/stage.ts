@@ -10,6 +10,7 @@ export type StageState =
   | { kind: 'live' }
   | { kind: 'hibernated'; snapshotUrl: string | null }
   | { kind: 'external'; reason: 'provider-setting' | 'not-frameable' }
+  | { kind: 'browser' }
   | { kind: 'auth-blocked'; url: string }
   | {
       kind: 'load-failed';
@@ -33,6 +34,7 @@ export interface StageInputs {
 
 export function deriveStageState(i: StageInputs): StageState {
   if (i.embedMode === 'external') return { kind: 'external', reason: i.externalReason ?? 'provider-setting' };
+  if (i.embedMode === 'browser') return { kind: 'browser' };
   if (i.authBlockedUrl) return { kind: 'auth-blocked', url: i.authBlockedUrl };
   if (i.crashedReason) return { kind: 'crashed', reason: i.crashedReason };
   if (i.loadError) {
@@ -66,6 +68,8 @@ export function resolveEmbedMode(
 ): { mode: EmbedMode; reason?: 'provider-setting' | 'not-frameable' } {
   const caps = effectiveCapabilities(provider);
   if (caps.embedMode === 'external') return { mode: 'external', reason: 'provider-setting' };
+  // Only the desktop host can start a browser; the web build falls back to the launcher card.
+  if (caps.embedMode === 'browser') return host.nativeTopLevel ? { mode: 'browser' } : { mode: 'external', reason: 'provider-setting' };
   if (host.nativeTopLevel) return { mode: 'native' };
   if (preflight && preflight.reachable && preflight.frameable && !preflight.challenge) return { mode: 'iframe' };
   return { mode: 'external', reason: 'not-frameable' };

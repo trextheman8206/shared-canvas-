@@ -9,7 +9,18 @@ export type SortKey = string; // fractional index: reorder without renumbering
 
 /* ── Providers & profiles ─────────────────────────────────────────────── */
 
-export type EmbedMode = 'native' | 'iframe' | 'external';
+/**
+ * native: a view inside the app. iframe: web host only. external: a launcher card for the
+ * system browser. browser: a real Chrome/Edge app window with its own sign-ins per profile,
+ * for sites (Google) that refuse sign-in inside embedded browsers.
+ */
+export type EmbedMode = 'native' | 'iframe' | 'external' | 'browser';
+
+/** A Chromium browser found on this machine for "browser" mode. */
+export interface BrowserInfo {
+  name: 'Google Chrome' | 'Microsoft Edge' | 'Brave';
+  path: string;
+}
 export type AuthRestriction = 'google-embedded-signin' | 'user-reported';
 export type DispatchMode = 'paste' | 'insertText' | 'disabled';
 

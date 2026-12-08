@@ -171,7 +171,8 @@ export class ViewManager {
     const tab = this.d.repo.getTab(tabId);
     if (tab.closedAt !== null) throw new AccError('TAB_CLOSED', 'That tab was closed.');
     const provider = this.d.repo.getProvider(tab.providerId);
-    if (effectiveCapabilities(provider).embedMode === 'external') {
+    const mode = effectiveCapabilities(provider).embedMode;
+    if (mode === 'external' || mode === 'browser') {
       throw new AccError('EXTERNAL_PROVIDER', `${provider.name} opens outside the app.`);
     }
     const profile = this.d.repo.getProfile(tab.profileId);

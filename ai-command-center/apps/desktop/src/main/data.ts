@@ -46,7 +46,7 @@ const tags = z.array(z.string().max(40)).max(50);
 const text = (max: number) => z.string().max(max);
 
 const capabilities = z.object({
-  embedMode: z.enum(['native', 'iframe', 'external']),
+  embedMode: z.enum(['native', 'iframe', 'external', 'browser']),
   authRestricted: z.enum(['google-embedded-signin', 'user-reported']).nullable(),
   authPopupHosts: z.array(text(253)).max(50),
   authBlockedPatterns: z.array(text(500)).max(50),

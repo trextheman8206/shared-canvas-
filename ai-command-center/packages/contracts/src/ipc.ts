@@ -1,6 +1,7 @@
 import type {
   AppSettings,
   BackupInfo,
+  BrowserInfo,
   Clip,
   ClipInput,
   ClipPatch,
@@ -78,6 +79,10 @@ export interface IpcInvoke {
   'view.clipSelection': { req: { tabId: ID }; res: boolean };
   'shell.openExternal': { req: { url: string }; res: void };
   'clipboard.writeText': { req: { text: string }; res: void };
+  /** The Chrome/Edge/Brave install "browser" mode uses, or null if none was found. */
+  'browser.detect': { req: void; res: BrowserInfo | null };
+  /** Opens the tab's site in a real browser app window with that profile's own browser data. */
+  'browser.open': { req: { tabId: ID }; res: BrowserInfo };
   'preflight.run': { req: { url: string }; res: PreflightResult };
 
   'providers.save': { req: ProviderInput; res: Provider };
@@ -189,6 +194,8 @@ const INVOKE_RECORD: Record<InvokeChannel, true> = {
   'view.clipSelection': true,
   'shell.openExternal': true,
   'clipboard.writeText': true,
+  'browser.detect': true,
+  'browser.open': true,
   'preflight.run': true,
   'providers.save': true,
   'providers.delete': true,

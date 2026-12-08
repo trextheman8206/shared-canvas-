@@ -1,4 +1,5 @@
 import { matchShortcut, type BootstrapData, type Tab } from '@acc/contracts';
+import { detectBrowser } from '@/features/browser';
 import { installComposerSync } from '@/features/composer';
 import { applyViewEvent } from '@/features/events';
 import { runAction } from '@/features/actions';
@@ -49,6 +50,7 @@ export async function bootstrap(): Promise<void> {
 
   const data = await api('app.bootstrap');
   setState(dataState(data));
+  void detectBrowser();
   const tabs = getState().tabs;
 
   await useApp.persist.rehydrate();

@@ -201,6 +201,14 @@ describe('fallback engine', () => {
     expect(resolveEmbedMode({ nativeTopLevel: false }, provider)).toEqual({ mode: 'external', reason: 'not-frameable' });
     expect(resolveEmbedMode({ nativeTopLevel: true }, { ...provider, capabilityOverride: { embedMode: 'external' } }).mode).toBe('external');
   });
+  it('browser mode: a real browser window on desktop, the launcher card on the web', () => {
+    const gemini = BUILTIN_PROVIDERS.find((p) => p.slug === 'gemini')!;
+    const provider = { capabilities: gemini.capabilities, capabilityOverride: null, lastPreflight: null };
+    expect(resolveEmbedMode({ nativeTopLevel: true }, provider)).toEqual({ mode: 'browser' });
+    expect(resolveEmbedMode({ nativeTopLevel: false }, provider)).toEqual({ mode: 'external', reason: 'provider-setting' });
+    expect(resolveEmbedMode({ nativeTopLevel: true }, { ...provider, capabilityOverride: { embedMode: 'native' } }).mode).toBe('native');
+    expect(deriveStageState({ ...base, embedMode: 'browser', authBlockedUrl: 'https://accounts.google.com/x' })).toEqual({ kind: 'browser' });
+  });
 });
 
 describe('catalog & channels', () => {

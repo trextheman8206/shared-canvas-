@@ -1,9 +1,10 @@
 'use client';
 
-import { ExternalLink, ShieldAlert } from 'lucide-react';
+import { AppWindow, ExternalLink, ShieldAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { effectiveCapabilities, hostOf, normalizeHttpUrl, sameSite } from '@acc/contracts';
 import { useApp, type PaneIndex } from '@/core/store';
+import { useBrowserLabel } from '@/features/browser';
 import { openPage, openSession } from '@/features/tabs';
 import { showToast } from '@/features/toast';
 import { ProfileDot, ProviderIcon } from '@/entities/ProviderIcon';
@@ -17,6 +18,7 @@ export function NewSessionPage({ pane }: { pane: PaneIndex }) {
   const [profileId, setProfileId] = useState('');
   const [isolated, setIsolated] = useState(false);
   const [address, setAddress] = useState('');
+  const browserLabel = useBrowserLabel();
 
   useEffect(() => {
     setProfileId((cur) => cur || spaceDefault || profiles.find((p) => p.isDefault)?.id || profiles[0]?.id || '');
@@ -83,10 +85,18 @@ export function NewSessionPage({ pane }: { pane: PaneIndex }) {
                       <ExternalLink className="h-2.5 w-2.5" /> Opens outside
                     </span>
                   ) : null}
-                  {caps.authRestricted ? (
+                  {caps.embedMode === 'browser' ? (
+                    <span
+                      className="flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-[10px] text-accent"
+                      title="Its sign-in only works in a real browser, so it opens in its own window with this profile's own sign-ins."
+                    >
+                      <AppWindow className="h-2.5 w-2.5" /> Opens in a {browserLabel} window
+                    </span>
+                  ) : null}
+                  {caps.authRestricted && caps.embedMode !== 'browser' ? (
                     <span
                       className="flex items-center gap-1 rounded bg-warn/10 px-1.5 py-0.5 text-[10px] text-warn"
-                      title="Google may refuse sign-in inside embedded apps. If it does, the app offers your system browser."
+                      title="Google may refuse sign-in inside embedded apps. If it does, the app offers a real browser window instead."
                     >
                       <ShieldAlert className="h-2.5 w-2.5" /> Google sign-in may be refused
                     </span>

@@ -14,6 +14,7 @@ import {
 } from '@acc/contracts';
 import { focusedTab, getState, runtimeOf, setState, useApp } from '@/core/store';
 import { runAction } from '@/features/actions';
+import { browserLabel, openInBrowser, opensInBrowser, switchToBrowser } from '@/features/browser';
 import { applyTemplate } from '@/features/composer';
 import { backupNow, exportData, importData, restoreFromBackup } from '@/features/data';
 import { useOverlay } from '@/features/overlay';
@@ -82,6 +83,17 @@ function actions(): PaletteAction[] {
       { label: 'Reload', shortcut: 'nav.reload', run: () => runAction('nav.reload') },
       { label: 'Pop out into its own window', run: () => void host().openManagedWindow(tab.id).catch(toastError) },
       { label: 'Open in system browser', run: () => void host().openExternal(tab.url).catch(toastError) },
+      ...(getState().browser
+        ? (() => {
+            const provider = getState().providers.find((p) => p.id === tab.providerId);
+            const name = provider?.name ?? 'this AI';
+            const out: PaletteAction[] = [{ label: `Open ${name} in its own ${browserLabel()} window`, run: () => void openInBrowser(tab.id) }];
+            if (provider && !opensInBrowser(provider)) {
+              out.push({ label: `Always use ${name} in a ${browserLabel()} window (Google sign-in, passkeys)`, run: () => void switchToBrowser(provider.id, tab.id) });
+            }
+            return out;
+          })()
+        : []),
       { label: 'Zoom in', shortcut: 'zoom.in', run: () => runAction('zoom.in') },
       { label: 'Zoom out', shortcut: 'zoom.out', run: () => runAction('zoom.out') },
       { label: 'Reset zoom', shortcut: 'zoom.reset', run: () => runAction('zoom.reset') },
