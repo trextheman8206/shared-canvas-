@@ -1,6 +1,8 @@
 // Domain model shared by the Electron main process and the shell UI.
 // SQLite (main) is the source of truth; these are the shapes that cross IPC.
 
+import { DEFAULT_SHORTCUT_CONFIG, type ShortcutConfig } from './shortcuts';
+
 export type ID = string; // ULID: sortable by creation time
 export type EpochMs = number;
 export type SortKey = string; // fractional index: reorder without renumbering
@@ -257,6 +259,16 @@ export interface AppSettings {
   /** 'chromium' strips the Electron/app tokens from the user agent. Takes effect after restart. */
   userAgent: 'chromium' | 'electron-default';
   theme: 'dark';
+  shortcuts: ShortcutConfig;
+  backup: {
+    /** Folder for database backups; chosen in a system dialog, never typed by the UI. */
+    dir: string | null;
+    /** Back up once a day when the app runs. */
+    auto: boolean;
+    /** Newest backup per day is kept for this many days. */
+    keepDaily: number;
+    lastBackupAt: EpochMs | null;
+  };
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -265,6 +277,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   history: { retentionDays: 180, maxEntries: 5000 },
   userAgent: 'chromium',
   theme: 'dark',
+  shortcuts: DEFAULT_SHORTCUT_CONFIG,
+  backup: { dir: null, auto: true, keepDaily: 7, lastBackupAt: null },
 };
 
 /* ── Inputs ───────────────────────────────────────────────────────────── */
@@ -296,4 +310,84 @@ export interface TemplateInput {
   body: string;
   tags?: string[];
   favorite?: boolean;
+}
+
+export interface ClipInput {
+  bodyText: string;
+  bodyMd?: string | null;
+  sourceProviderId?: ID | null;
+  sourceProfileId?: ID | null;
+  sourceUrl?: string | null;
+  sourceTitle?: string | null;
+  captureMethod: CaptureMethod;
+  tags?: string[];
+  note?: string | null;
+}
+
+export type ClipPatch = Partial<Pick<Clip, 'tags' | 'note' | 'favorite' | 'bodyMd'>>;
+
+export type FavoriteKind = Favorite['kind'];
+
+/* ── Search ───────────────────────────────────────────────────────────── */
+
+export type SearchKind = 'note' | 'prompt' | 'history' | 'clip' | 'chat' | 'tab';
+
+export interface SearchHit {
+  kind: SearchKind;
+  refId: ID;
+  title: string;
+  /** Matched text with SEARCH_MARK_OPEN / SEARCH_MARK_CLOSE around the hits. */
+  snippet: string;
+  /** Full text, only for prompt history (so it can go back into the composer). */
+  body: string | null;
+}
+
+export const SEARCH_MARK_OPEN = '\u0002';
+export const SEARCH_MARK_CLOSE = '\u0003';
+
+/* ── Export, import, backup ───────────────────────────────────────────── */
+
+export const EXPORT_FORMAT = 'ai-command-center-export';
+
+/** JSON export. Never contains cookies, partitions or snapshots: those belong to the providers. */
+export interface ExportFileV1 {
+  format: typeof EXPORT_FORMAT;
+  version: 1;
+  exportedAt: EpochMs;
+  data: {
+    profiles: Profile[];
+    providers: Provider[];
+    spaces: Space[];
+    folders: Folder[];
+    tabs: Tab[];
+    pinnedChats: PinnedChat[];
+    favorites: Favorite[];
+    notes: Note[];
+    promptTemplates: PromptTemplate[];
+    promptHistory: PromptHistoryEntry[];
+    drafts: Draft[];
+    clips: Clip[];
+    settings: AppSettings;
+  };
+}
+
+export interface ImportResult {
+  added: number;
+  updated: number;
+  skipped: number;
+}
+
+export interface BackupInfo {
+  /** Opaque handle main keeps for the chosen file, so the UI never passes a path to restore. */
+  token: string;
+  fileName: string;
+  modifiedAt: EpochMs;
+  bytes: number;
+  counts: { tabs: number; notes: number; clips: number; templates: number };
+}
+
+export interface DataInfo {
+  userData: string;
+  dbBytes: number;
+  snapshotsBytes: number;
 }

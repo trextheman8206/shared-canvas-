@@ -1,28 +1,39 @@
 'use client';
 
-import { RefreshCw, Trash2 } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { Download, FolderOpen, HardDriveDownload, RefreshCw, RotateCcw, Trash2, Upload, X } from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
 import {
   PROFILE_COLORS,
   SHORTCUTS,
+  acceleratorFromKey,
+  bindingProblem,
   effectiveCapabilities,
-  formatShortcut,
+  findConflicts,
+  formatAccelerator,
   hostOf,
   normalizeHttpUrl,
+  shortcutKeys,
+  shortcutsUsing,
+  type DataInfo,
   type DispatchMode,
   type EmbedMode,
   type Provider,
+  type ShortcutDef,
+  type ShortcutId,
 } from '@acc/contracts';
-import { useApp } from '@/core/store';
+import { setState, useApp } from '@/core/store';
 import { createProfile, deleteProfile, deleteProvider, recheckProvider, saveProvider, updateSettings } from '@/features/catalog';
+import { backupNow, chooseBackupDir, clearSnapshots, exportData, importData, restoreFromBackup } from '@/features/data';
+import { bindShortcut, canPassThrough, disableShortcut, resetAllShortcuts, resetShortcut, setPassthrough } from '@/features/shortcuts';
 import { ProfileDot, ProviderIcon } from '@/entities/ProviderIcon';
+import { api } from '@/shared/api';
 import { timeAgo } from '@/shared/lib';
-import { Button, IconButton, Input, Select } from '@/shared/ui';
+import { Button, IconButton, Input, Kbd, Select } from '@/shared/ui';
 import { confirmAction } from '../dialogs/AppDialogs';
 
-function Section({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
+function Section({ title, description, children, id }: { title: string; description?: string; children: ReactNode; id?: string }) {
   return (
-    <section className="border-b border-border py-6">
+    <section className="scroll-mt-4 border-b border-border py-6" id={id}>
       <h2 className="text-[15px] font-semibold">{title}</h2>
       {description ? <p className="mt-1 max-w-2xl text-muted">{description}</p> : null}
       <div className="mt-3">{children}</div>
@@ -335,18 +346,233 @@ function PrivacySection() {
   );
 }
 
+function formatBytes(n: number): string {
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function DataSection() {
+  const backup = useApp((s) => s.settings.backup);
+  const [info, setInfo] = useState<DataInfo | null>(null);
+  const refresh = () => void api('data.info').then(setInfo).catch(() => undefined);
+  useEffect(refresh, []);
+  return (
+    <Section
+      title="Your data"
+      description="Everything stays on this computer. Exports and backups contain your workspace, notes, clips and prompts. They never contain sign-ins or cookies: those stay with each AI site."
+    >
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-56 text-muted">Export</span>
+          <Button onClick={() => void exportData('json')} data-testid="export-json">
+            <Download className="h-3.5 w-3.5" /> Everything as JSON…
+          </Button>
+          <Button onClick={() => void exportData('markdown')} data-testid="export-markdown">
+            <Download className="h-3.5 w-3.5" /> Notes, clips &amp; prompts as Markdown…
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-56 text-muted">Import</span>
+          <Button onClick={() => void importData()} data-testid="import-json">
+            <Upload className="h-3.5 w-3.5" /> Import a JSON export…
+          </Button>
+          <span className="text-[12px] text-faint">Merges by item; where both have an item, the newer copy wins.</span>
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-56 text-muted">Backup folder</span>
+            <span className="max-w-md truncate font-mono text-[12px]" title={backup.dir ?? ''} data-testid="backup-dir">
+              {backup.dir ?? 'Not chosen yet'}
+            </span>
+            <Button size="sm" onClick={() => void chooseBackupDir()}>
+              <FolderOpen className="h-3.5 w-3.5" /> Choose…
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-56 text-muted">Back up the database</span>
+            <Button onClick={() => void backupNow().then(refresh)} data-testid="backup-now">
+              <HardDriveDownload className="h-3.5 w-3.5" /> Back up now
+            </Button>
+            <span className="text-[12px] text-faint" data-testid="last-backup">
+              Last backup: {backup.lastBackupAt ? new Date(backup.lastBackupAt).toLocaleString() : 'never'}
+            </span>
+          </div>
+          <label className="flex items-center gap-2">
+            <span className="w-56 text-muted">Back up automatically every day</span>
+            <input type="checkbox" checked={backup.auto} onChange={(e) => void updateSettings({ backup: { auto: e.target.checked } })} />
+            <span className="text-[12px] text-faint">{backup.dir ? 'While the app runs.' : 'Once you choose a folder.'}</span>
+          </label>
+          <NumberField
+            key={`keep-${backup.keepDaily}`}
+            label="Keep daily backups for"
+            value={backup.keepDaily}
+            min={1}
+            max={365}
+            suffix="days (the newest copy of each day)"
+            onCommit={(v) => void updateSettings({ backup: { keepDaily: v } })}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-56 text-muted">Restore</span>
+            <Button variant="danger" onClick={() => void restoreFromBackup()} data-testid="restore-backup">
+              <RotateCcw className="h-3.5 w-3.5" /> Restore from a backup…
+            </Button>
+            <span className="text-[12px] text-faint">Shows what&apos;s in the backup and asks before replacing anything.</span>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-56 text-muted">On this computer</span>
+          <span className="text-[12px] text-muted">
+            Database {info ? formatBytes(info.dbBytes) : '…'} · Snapshots {info ? formatBytes(info.snapshotsBytes) : '…'}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => void clearSnapshots().then(refresh)} data-testid="clear-snapshots">
+            Clear snapshots
+          </Button>
+        </div>
+        {info ? <p className="select-text font-mono text-[11px] text-faint">{info.userData}</p> : null}
+      </div>
+    </Section>
+  );
+}
+
+const PRESS_KEYS = 'Press the new keys… (Esc cancels)';
+
+function ShortcutRow({ def }: { def: ShortcutDef }) {
+  const platform = useApp((s) => s.platform);
+  const overrides = useApp((s) => s.settings.shortcuts.overrides);
+  const toPage = useApp((s) => s.settings.shortcuts.passthrough.includes(def.id));
+  const [recording, setRecording] = useState(false);
+  const [pending, setPending] = useState<{ accel: string; owners: ShortcutId[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const keys = shortcutKeys(def.id, platform, overrides);
+  const custom = overrides[def.id] !== undefined;
+
+  const stop = () => {
+    setRecording(false);
+    setState({ recordingShortcut: false });
+  };
+  const start = () => {
+    setError(null);
+    setPending(null);
+    setRecording(true);
+    setState({ recordingShortcut: true });
+  };
+  const onKey = (e: React.KeyboardEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.key === 'Escape') return stop();
+    const accel = acceleratorFromKey({ code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey }, platform);
+    if (!accel) return; // a modifier on its own: keep listening
+    const problem = bindingProblem(accel, platform);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    stop();
+    const owners = shortcutsUsing(accel, platform, overrides, def.id);
+    if (owners.length) setPending({ accel, owners });
+    else void bindShortcut(def.id, accel);
+  };
+  const labelOf = (id: ShortcutId) => SHORTCUTS.find((s) => s.id === id)?.label ?? id;
+
+  return (
+    <div className="border-b border-border/50 py-1.5" data-testid={`shortcut-${def.id}`}>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-muted">{def.label}</span>
+        {recording ? (
+          <button
+            type="button"
+            autoFocus
+            onKeyDown={onKey}
+            onBlur={stop}
+            className="h-7 rounded-md border border-accent bg-accent/10 px-2 text-[12px] text-accent outline-none"
+            data-testid="shortcut-recorder"
+          >
+            {PRESS_KEYS}
+          </button>
+        ) : (
+          <>
+            {keys.length ? (
+              keys.map((k) => (
+                <Kbd key={k} className="text-[11px]">
+                  {formatAccelerator(k, platform)}
+                </Kbd>
+              ))
+            ) : (
+              <span className="text-[11px] text-faint">Off</span>
+            )}
+            {custom ? <span className="text-[10px] text-accent">custom</span> : null}
+            <Button size="sm" variant="ghost" onClick={start} data-testid="shortcut-change">
+              Change
+            </Button>
+            {keys.length ? (
+              <IconButton label={`Turn off "${def.label}"`} className="h-6 w-6" onClick={() => void disableShortcut(def.id)}>
+                <X className="h-3 w-3" />
+              </IconButton>
+            ) : null}
+            {custom ? (
+              <IconButton label="Back to the default" className="h-6 w-6" onClick={() => void resetShortcut(def.id)} data-testid="shortcut-reset">
+                <RotateCcw className="h-3 w-3" />
+              </IconButton>
+            ) : null}
+          </>
+        )}
+        {def.scope === 'global' && canPassThrough(def.id) ? (
+          <label className="flex w-32 shrink-0 items-center justify-end gap-1.5 text-[11px] text-faint" title="While an AI page has focus, give this key to the page instead">
+            <input type="checkbox" checked={toPage} onChange={(e) => void setPassthrough(def.id, e.target.checked)} />
+            AI pages get it
+          </label>
+        ) : (
+          <span className="w-32 shrink-0 text-right text-[11px] text-faint">{def.scope === 'composer' ? 'In the composer' : 'Always the app’s'}</span>
+        )}
+      </div>
+      {error ? <p className="mt-1 text-[12px] text-danger">{error}</p> : null}
+      {pending ? (
+        <div className="mt-1 flex flex-wrap items-center gap-2 rounded-md bg-warn/10 px-2 py-1 text-[12px] text-warn" data-testid="shortcut-conflict">
+          <span>
+            {formatAccelerator(pending.accel, platform)} is used by “{pending.owners.map(labelOf).join('”, “')}”.
+          </span>
+          <Button
+            size="sm"
+            onClick={() => {
+              void bindShortcut(def.id, pending.accel);
+              setPending(null);
+            }}
+            data-testid="shortcut-take"
+          >
+            Use it here instead
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => setPending(null)}>
+            Cancel
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function ShortcutsSection() {
   const platform = useApp((s) => s.platform);
+  const overrides = useApp((s) => s.settings.shortcuts.overrides);
+  const conflicts = findConflicts(platform, overrides);
   return (
-    <Section title="Keyboard shortcuts" description="These work even while an AI page has focus. Every other key goes to the page.">
-      <div className="grid max-w-3xl grid-cols-2 gap-x-8 gap-y-1">
+    <Section
+      id="settings-shortcuts"
+      title="Keyboard shortcuts"
+      description="These work even while an AI page has focus; every other key goes to the page. If a site needs one of these keys itself (many use Ctrl+K), tick “AI pages get it”. The always-on palette key stays with the app."
+    >
+      {conflicts.length ? (
+        <p className="mb-2 text-[12px] text-warn">
+          {conflicts.length} key(s) are bound twice; the first match wins. Change one of them to fix it.
+        </p>
+      ) : null}
+      <div className="max-w-3xl">
         {SHORTCUTS.map((s) => (
-          <div key={s.id} className="flex items-center justify-between border-b border-border/50 py-1">
-            <span className="text-muted">{s.label}</span>
-            <kbd className="rounded border border-border bg-panel-2 px-1.5 py-px font-mono text-[11px]">{formatShortcut(s.id, platform)}</kbd>
-          </div>
+          <ShortcutRow key={s.id} def={s} />
         ))}
       </div>
+      <Button className="mt-3" variant="ghost" onClick={() => void resetAllShortcuts()} data-testid="shortcuts-reset-all">
+        <RotateCcw className="h-3.5 w-3.5" /> Reset all shortcuts
+      </Button>
     </Section>
   );
 }
@@ -359,6 +585,7 @@ export function SettingsPage() {
         <ProvidersSection />
         <MemorySection />
         <PrivacySection />
+        <DataSection />
         <ShortcutsSection />
       </div>
     </div>

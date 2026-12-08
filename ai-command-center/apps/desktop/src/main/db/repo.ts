@@ -6,16 +6,27 @@ import {
   BUILTIN_PROVIDERS,
   DEFAULT_SETTINGS,
   PROFILE_COLORS,
+  SEARCH_MARK_CLOSE,
+  SEARCH_MARK_OPEN,
   SPACE_COLORS,
   chatKey,
   defaultCapabilities,
   normalizeHttpUrl,
+  normalizeOverrides,
   parseVariables,
   type AppSettings,
+  type Clip,
+  type ClipInput,
+  type ClipPatch,
   type DeepPartial,
   type Draft,
+  type ExportFileV1,
+  type Favorite,
+  type FavoriteKind,
+  type Folder,
   type HistoryAddInput,
   type ID,
+  type ImportResult,
   type Note,
   type NoteInput,
   type PinnedChat,
@@ -24,7 +35,10 @@ import {
   type PromptHistoryEntry,
   type PromptTemplate,
   type Provider,
+  type Platform,
   type ProviderInput,
+  type SearchHit,
+  type ShortcutConfig,
   type SitePermissionName,
   type Space,
   type Tab,
@@ -162,7 +176,8 @@ export class Repo {
   }
 
   getAppSettings(): AppSettings {
-    return deepMerge(DEFAULT_SETTINGS, this.getSetting<DeepPartial<AppSettings>>('app') ?? {});
+    // Cloned so callers can modify the result without touching the shared defaults.
+    return deepMerge(structuredClone(DEFAULT_SETTINGS), this.getSetting<DeepPartial<AppSettings>>('app') ?? {});
   }
 
   updateAppSettings(patch: DeepPartial<AppSettings>): AppSettings {
@@ -173,6 +188,15 @@ export class Repo {
     if (h.idleMinutes !== null) h.idleMinutes = clampInt(h.idleMinutes, 1, 24 * 60);
     next.history.retentionDays = clampInt(next.history.retentionDays, 1, 3650);
     next.history.maxEntries = clampInt(next.history.maxEntries, 50, 100_000);
+    next.backup.keepDaily = clampInt(next.backup.keepDaily, 1, 365);
+    this.setSetting('app', next);
+    return next;
+  }
+
+  /** Replaces the shortcut config wholesale; overrides equal to the defaults are dropped. */
+  setShortcuts(cfg: ShortcutConfig, platform: Platform): AppSettings {
+    const next = this.getAppSettings();
+    next.shortcuts = { overrides: normalizeOverrides(platform, cfg.overrides), passthrough: [...new Set(cfg.passthrough)] };
     this.setSetting('app', next);
     return next;
   }
@@ -208,6 +232,7 @@ export class Repo {
     const p = this.getProfile(id);
     if (p.isDefault) throw new AccError('PROFILE_DEFAULT', "The default profile can't be deleted.");
     this.db.delete(t.profiles).where(eq(t.profiles.id, id)).run();
+    this.pruneFavorites();
     return p;
   }
 
@@ -290,6 +315,7 @@ export class Repo {
       tx.delete(t.tabs).where(eq(t.tabs.providerId, id)).run();
       tx.delete(t.providers).where(eq(t.providers.id, id)).run();
     });
+    this.pruneFavorites();
     return tabRows.map((r) => r.id);
   }
 
@@ -419,20 +445,27 @@ export class Repo {
     this.db.update(t.tabs).set({ lastActiveAt: ts, lastVisibleAt: ts }).where(eq(t.tabs.id, id)).run();
   }
 
-  moveTab(id: ID, spaceId: ID, beforeId: ID | null): Tab {
+  /** Moves a tab into a space and folder (null = loose tabs), before `beforeId` or at the end. */
+  moveTab(id: ID, spaceId: ID, folderId: ID | null, beforeId: ID | null): Tab {
     this.getSpace(spaceId);
+    if (folderId && this.getFolder(folderId).spaceId !== spaceId) throw new AccError('INVALID', 'That folder is in another space.');
     const siblings = this.db
       .select({ id: t.tabs.id, k: t.tabs.sortKey })
       .from(t.tabs)
-      .where(and(eq(t.tabs.spaceId, spaceId), isNull(t.tabs.closedAt), ne(t.tabs.id, id)))
+      .where(
+        and(
+          eq(t.tabs.spaceId, spaceId),
+          folderId ? eq(t.tabs.folderId, folderId) : isNull(t.tabs.folderId),
+          isNull(t.tabs.closedAt),
+          ne(t.tabs.id, id),
+        ),
+      )
       .orderBy(asc(t.tabs.sortKey))
       .all();
-    const idx = beforeId ? siblings.findIndex((s) => s.id === beforeId) : -1;
+    // Loose tabs share the space-wide key sequence with new tabs, so append after the space's last key.
     const key =
-      idx >= 0
-        ? generateKeyBetween(siblings[idx - 1]?.k ?? null, siblings[idx]?.k ?? null)
-        : generateKeyBetween(siblings[siblings.length - 1]?.k ?? null, null);
-    this.db.update(t.tabs).set({ spaceId, sortKey: key, updatedAt: now() }).where(eq(t.tabs.id, id)).run();
+      !folderId && !beforeId ? generateKeyBetween(this.lastKeyInSpace(spaceId, id), null) : keyBefore(siblings, beforeId);
+    this.db.update(t.tabs).set({ spaceId, folderId, sortKey: key, updatedAt: now() }).where(eq(t.tabs.id, id)).run();
     return this.getTab(id);
   }
 
@@ -451,6 +484,10 @@ export class Repo {
     const key = generateKeyBetween(this.lastKeyInSpace(last.spaceId, last.id), null);
     this.db.update(t.tabs).set({ closedAt: null, sortKey: key, updatedAt: now() }).where(eq(t.tabs.id, last.id)).run();
     return this.getTab(last.id);
+  }
+
+  clearSnapshotPaths(): void {
+    this.db.update(t.tabs).set({ snapshotPath: null }).where(isNotNull(t.tabs.snapshotPath)).run();
   }
 
   closedTabCount(): number {
@@ -513,6 +550,7 @@ export class Repo {
 
   deletePinned(id: ID): void {
     this.db.delete(t.pinnedChats).where(eq(t.pinnedChats.id, id)).run();
+    this.pruneFavorites();
   }
 
   touchPinned(id: ID): void {
@@ -554,6 +592,7 @@ export class Repo {
 
   deleteNote(id: ID): void {
     this.db.delete(t.notes).where(eq(t.notes.id, id)).run();
+    this.pruneFavorites();
   }
 
   /* ── Prompt templates, history, drafts ─────────────────────────────── */
@@ -595,6 +634,7 @@ export class Repo {
 
   deleteTemplate(id: ID): void {
     this.db.delete(t.promptTemplates).where(eq(t.promptTemplates.id, id)).run();
+    this.pruneFavorites();
   }
 
   templateUsed(id: ID): void {
@@ -682,19 +722,383 @@ export class Repo {
       .run();
   }
 
-  /* ── Search (FTS5; UI arrives in Stage 3) ──────────────────────────── */
+  /* ── Folders ───────────────────────────────────────────────────────── */
 
-  search(query: string, limit = 50): Array<{ kind: string; refId: string; snippet: string }> {
+  listFolders(): Folder[] {
+    return this.db.select().from(t.folders).orderBy(asc(t.folders.sortKey)).all();
+  }
+
+  getFolder(id: ID): Folder {
+    const f = this.db.select().from(t.folders).where(eq(t.folders.id, id)).get();
+    if (!f) throw new AccError('NOT_FOUND', 'Folder not found.');
+    return f;
+  }
+
+  createFolder(spaceId: ID, name: string): Folder {
+    this.getSpace(spaceId);
+    const last =
+      this.db.select({ k: t.folders.sortKey }).from(t.folders).where(eq(t.folders.spaceId, spaceId)).orderBy(desc(t.folders.sortKey)).get()?.k ??
+      null;
+    const ts = now();
+    const row: Folder = {
+      id: ulid(),
+      spaceId,
+      name: name.trim().slice(0, 60) || 'New folder',
+      collapsed: false,
+      sortKey: generateKeyBetween(last, null),
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.db.insert(t.folders).values(row).run();
+    return row;
+  }
+
+  updateFolder(id: ID, patch: Partial<Pick<Folder, 'name' | 'collapsed'>>): Folder {
+    this.getFolder(id);
+    const set: Partial<Folder> = { updatedAt: now() };
+    if (patch.name !== undefined) set.name = patch.name.trim().slice(0, 60) || 'New folder';
+    if (patch.collapsed !== undefined) set.collapsed = patch.collapsed;
+    this.db.update(t.folders).set(set).where(eq(t.folders.id, id)).run();
+    return this.getFolder(id);
+  }
+
+  /** Dissolves the folder: its tabs move, in order, to the end of the space's loose tabs. */
+  deleteFolder(id: ID): Tab[] {
+    const folder = this.getFolder(id);
+    const moved: ID[] = [];
+    this.db.transaction((tx) => {
+      const inside = tx
+        .select({ id: t.tabs.id })
+        .from(t.tabs)
+        .where(and(eq(t.tabs.folderId, id), isNull(t.tabs.closedAt)))
+        .orderBy(asc(t.tabs.sortKey))
+        .all();
+      let key = this.lastKeyInSpace(folder.spaceId);
+      for (const row of inside) {
+        key = generateKeyBetween(key, null);
+        tx.update(t.tabs).set({ folderId: null, sortKey: key, updatedAt: now() }).where(eq(t.tabs.id, row.id)).run();
+        moved.push(row.id);
+      }
+      tx.delete(t.folders).where(eq(t.folders.id, id)).run();
+    });
+    return moved.map((tabId) => this.getTab(tabId));
+  }
+
+  moveFolder(id: ID, beforeId: ID | null): Folder {
+    const folder = this.getFolder(id);
+    const siblings = this.db
+      .select({ id: t.folders.id, k: t.folders.sortKey })
+      .from(t.folders)
+      .where(and(eq(t.folders.spaceId, folder.spaceId), ne(t.folders.id, id)))
+      .orderBy(asc(t.folders.sortKey))
+      .all();
+    this.db.update(t.folders).set({ sortKey: keyBefore(siblings, beforeId), updatedAt: now() }).where(eq(t.folders.id, id)).run();
+    return this.getFolder(id);
+  }
+
+  /* ── Favorites ─────────────────────────────────────────────────────── */
+
+  listFavorites(): Favorite[] {
+    return this.db.select().from(t.favorites).orderBy(asc(t.favorites.sortKey)).all();
+  }
+
+  addFavorite(kind: FavoriteKind, refId: ID, profileId: ID | null): Favorite {
+    if (kind === 'session') {
+      this.getProvider(refId);
+      if (!profileId) throw new AccError('INVALID', 'A session favorite needs a profile.');
+      this.getProfile(profileId);
+    } else {
+      profileId = null;
+      if (kind === 'pinned-chat' && !this.db.select({ id: t.pinnedChats.id }).from(t.pinnedChats).where(eq(t.pinnedChats.id, refId)).get()) {
+        throw new AccError('NOT_FOUND', 'Pinned chat not found.');
+      }
+      if (kind === 'prompt') this.getTemplate(refId);
+      if (kind === 'note') this.getNote(refId);
+    }
+    const existing = this.db
+      .select()
+      .from(t.favorites)
+      .where(
+        and(
+          eq(t.favorites.kind, kind),
+          eq(t.favorites.refId, refId),
+          profileId ? eq(t.favorites.profileId, profileId) : isNull(t.favorites.profileId),
+          isNull(t.favorites.spaceId),
+        ),
+      )
+      .get();
+    if (existing) return existing;
+    const last = this.db.select({ k: t.favorites.sortKey }).from(t.favorites).orderBy(desc(t.favorites.sortKey)).get()?.k ?? null;
+    const row: Favorite = { id: ulid(), kind, refId, profileId, spaceId: null, sortKey: generateKeyBetween(last, null), createdAt: now() };
+    this.db.insert(t.favorites).values(row).run();
+    return row;
+  }
+
+  removeFavorite(id: ID): void {
+    this.db.delete(t.favorites).where(eq(t.favorites.id, id)).run();
+  }
+
+  moveFavorite(id: ID, beforeId: ID | null): Favorite {
+    const fav = this.db.select().from(t.favorites).where(eq(t.favorites.id, id)).get();
+    if (!fav) throw new AccError('NOT_FOUND', 'Favorite not found.');
+    const siblings = this.db
+      .select({ id: t.favorites.id, k: t.favorites.sortKey })
+      .from(t.favorites)
+      .where(ne(t.favorites.id, id))
+      .orderBy(asc(t.favorites.sortKey))
+      .all();
+    const sortKey = keyBefore(siblings, beforeId);
+    this.db.update(t.favorites).set({ sortKey }).where(eq(t.favorites.id, id)).run();
+    return { ...fav, sortKey };
+  }
+
+  /** Favorites have no foreign keys (they point at several tables), so dangling ones are swept here. */
+  pruneFavorites(): void {
+    this.db.run(sql`DELETE FROM favorites WHERE
+      (kind = 'session' AND (ref_id NOT IN (SELECT id FROM providers) OR profile_id IS NULL OR profile_id NOT IN (SELECT id FROM profiles)))
+      OR (kind = 'pinned-chat' AND ref_id NOT IN (SELECT id FROM pinned_chats))
+      OR (kind = 'prompt' AND ref_id NOT IN (SELECT id FROM prompt_templates))
+      OR (kind = 'note' AND ref_id NOT IN (SELECT id FROM notes))`);
+  }
+
+  /* ── Clips ─────────────────────────────────────────────────────────── */
+
+  listClips(limit = 1000): Clip[] {
+    return this.db.select().from(t.clips).orderBy(desc(t.clips.createdAt)).limit(limit).all();
+  }
+
+  getClip(id: ID): Clip {
+    const c = this.db.select().from(t.clips).where(eq(t.clips.id, id)).get();
+    if (!c) throw new AccError('NOT_FOUND', 'Clip not found.');
+    return c;
+  }
+
+  saveClip(input: ClipInput): Clip {
+    const bodyText = input.bodyText.replace(/\s+$/, '');
+    if (!bodyText.trim()) throw new AccError('INVALID', 'Nothing to save: the selection was empty.');
+    const providerId = input.sourceProviderId;
+    const profileId = input.sourceProfileId;
+    const sourceUrl = input.sourceUrl ? normalizeHttpUrl(input.sourceUrl) : null;
+    const ts = now();
+    const row: Clip = {
+      id: ulid(),
+      bodyText,
+      bodyMd: input.bodyMd?.trim() ? input.bodyMd : null,
+      sourceProviderId:
+        providerId && this.db.select({ id: t.providers.id }).from(t.providers).where(eq(t.providers.id, providerId)).get() ? providerId : null,
+      sourceProfileId:
+        profileId && this.db.select({ id: t.profiles.id }).from(t.profiles).where(eq(t.profiles.id, profileId)).get() ? profileId : null,
+      sourceUrl,
+      sourceTitle: input.sourceTitle?.slice(0, 300) ?? null,
+      chatKey: sourceUrl ? chatKey(sourceUrl) : null,
+      captureMethod: input.captureMethod,
+      tags: normalizeTags(input.tags ?? []),
+      note: input.note?.trim() ? input.note : null,
+      favorite: false,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.db.insert(t.clips).values(row).run();
+    return row;
+  }
+
+  updateClip(id: ID, patch: ClipPatch): Clip {
+    this.getClip(id);
+    const set: Partial<Clip> = { updatedAt: now() };
+    if (patch.tags !== undefined) set.tags = normalizeTags(patch.tags);
+    if (patch.note !== undefined) set.note = patch.note?.trim() ? patch.note : null;
+    if (patch.favorite !== undefined) set.favorite = patch.favorite;
+    if (patch.bodyMd !== undefined) set.bodyMd = patch.bodyMd?.trim() ? patch.bodyMd : null;
+    this.db.update(t.clips).set(set).where(eq(t.clips.id, id)).run();
+    return this.getClip(id);
+  }
+
+  deleteClip(id: ID): void {
+    this.db.delete(t.clips).where(eq(t.clips.id, id)).run();
+  }
+
+  /* ── Search (FTS5) ─────────────────────────────────────────────────── */
+
+  search(query: string, limit = 50): SearchHit[] {
     const terms = query
       .split(/\s+/)
       .map((w) => w.replace(/["*]/g, '').trim())
       .filter(Boolean)
+      .slice(0, 12)
       .map((w) => `"${w}"*`);
     if (!terms.length) return [];
-    return this.db.all<{ kind: string; refId: string; snippet: string }>(
-      sql`SELECT kind, ref_id AS refId, snippet(search_fts, 1, '[', ']', '…', 12) AS snippet
-          FROM search_fts WHERE search_fts MATCH ${terms.join(' ')}
-          ORDER BY bm25(search_fts, 5.0, 1.0, 2.0) LIMIT ${limit}`,
-    );
+    try {
+      return this.db.all<SearchHit>(
+        sql`SELECT kind, ref_id AS refId, title,
+              snippet(search_fts, -1, ${SEARCH_MARK_OPEN}, ${SEARCH_MARK_CLOSE}, '…', 16) AS snippet,
+              CASE WHEN kind = 'history' THEN body ELSE NULL END AS body
+            FROM search_fts WHERE search_fts MATCH ${terms.join(' ')}
+            ORDER BY bm25(search_fts, 5.0, 1.0, 2.0) LIMIT ${limit}`,
+      );
+    } catch {
+      return []; // a query FTS can't parse matches nothing
+    }
   }
+
+  /* ── Export / import ───────────────────────────────────────────────── */
+
+  /** Everything the user made. Cookies and site data live in Chromium partitions and are never included. */
+  exportData(): ExportFileV1['data'] {
+    return {
+      profiles: this.listProfiles(),
+      providers: this.listProviders(),
+      spaces: this.listSpaces(),
+      folders: this.listFolders(),
+      tabs: this.listOpenTabs().map((tab) => ({ ...tab, snapshotPath: null })),
+      pinnedChats: this.listPinned(),
+      favorites: this.listFavorites(),
+      notes: this.db.select().from(t.notes).orderBy(asc(t.notes.createdAt)).all(),
+      promptTemplates: this.listTemplates(),
+      promptHistory: this.db.select().from(t.promptHistory).orderBy(asc(t.promptHistory.createdAt)).all(),
+      drafts: this.db.select().from(t.drafts).all(),
+      clips: this.db.select().from(t.clips).orderBy(asc(t.clips.createdAt)).all(),
+      settings: this.getAppSettings(),
+    };
+  }
+
+  /**
+   * Merges an export into this database. Rows are matched by id; an existing row is replaced only
+   * when the imported copy is newer. Built-in providers are matched by slug, because each install
+   * gives them its own ids. Rows that point at things that don't exist here are skipped.
+   * Settings are not imported.
+   */
+  importData(data: ImportData): ImportResult {
+    const res: ImportResult = { added: 0, updated: 0, skipped: 0 };
+    this.db.transaction((tx) => {
+      const ids = (rows: Array<{ id: ID }>) => new Set(rows.map((r) => r.id));
+      const has = (table: AnyTable, id: ID | null | undefined): boolean =>
+        !!id && !!tx.select({ id: table.id }).from(table as never).where(eq(table.id, id)).get();
+
+      const upsert = <R extends { id: ID }>(table: AnyTable, rows: R[], stamp: ((r: R) => number) | null, prepare: (r: R) => R | null) => {
+        for (const raw of rows) {
+          const row = prepare(raw);
+          if (!row) {
+            res.skipped++;
+            continue;
+          }
+          try {
+            const cur = tx.select().from(table as never).where(eq(table.id, row.id)).get() as R | undefined;
+            if (!cur) {
+              tx.insert(table as never).values(row as never).run();
+              res.added++;
+            } else if (stamp && stamp(row) > stamp(cur)) {
+              tx.update(table as never).set(row as never).where(eq(table.id, row.id)).run();
+              res.updated++;
+            } else res.skipped++;
+          } catch {
+            res.skipped++; // e.g. a unique pinned chat that already exists under another id
+          }
+        }
+      };
+
+      // Providers: built-ins map by slug; custom ones import unless their slug is taken.
+      const local = tx.select().from(t.providers).all();
+      const bySlug = new Map(local.map((p) => [p.slug, p.id]));
+      const localIds = ids(local);
+      const providerMap = new Map<ID, ID>();
+      for (const p of data.providers) {
+        const mapped = localIds.has(p.id) ? p.id : bySlug.get(p.slug);
+        if (mapped) providerMap.set(p.id, mapped);
+      }
+      const mapProvider = (id: ID | null) => (id ? (providerMap.get(id) ?? null) : null);
+
+      // Keep exactly one default profile: the local one wins.
+      const localProfiles = tx.select({ id: t.profiles.id, isDefault: t.profiles.isDefault }).from(t.profiles).all();
+      const localDefault = localProfiles.find((p) => p.isDefault)?.id ?? null;
+      const localProfileIds = ids(localProfiles);
+      upsert(t.profiles, data.profiles, (r) => r.updatedAt, (r) => ({
+        ...r,
+        partition: `persist:acc-${r.id}`,
+        isDefault: localProfileIds.has(r.id) ? r.id === localDefault : !localDefault && r.isDefault,
+      }));
+
+      upsert(t.providers, data.providers.filter((p) => p.kind === 'custom' && !providerMap.has(p.id)), null, (r) => {
+        if (bySlug.has(r.slug)) return null;
+        providerMap.set(r.id, r.id);
+        return { ...r, lastPreflight: null };
+      });
+
+      upsert(t.spaces, data.spaces, (r) => r.updatedAt, (r) => ({
+        ...r,
+        defaultProfileId: has(t.profiles, r.defaultProfileId) ? r.defaultProfileId : null,
+      }));
+      upsert(t.folders, data.folders, (r) => r.updatedAt, (r) => (has(t.spaces, r.spaceId) ? r : null));
+      upsert(t.tabs, data.tabs, (r) => r.updatedAt, (r) => {
+        const providerId = mapProvider(r.providerId);
+        if (!providerId || !has(t.profiles, r.profileId) || !has(t.spaces, r.spaceId)) return null;
+        return { ...r, providerId, folderId: has(t.folders, r.folderId) ? r.folderId : null, snapshotPath: null, closedAt: null };
+      });
+      upsert(t.pinnedChats, data.pinnedChats, null, (r) => {
+        const providerId = mapProvider(r.providerId);
+        if (!providerId || !has(t.profiles, r.profileId)) return null;
+        return { ...r, providerId, spaceId: has(t.spaces, r.spaceId) ? r.spaceId : null };
+      });
+      upsert(t.notes, data.notes, (r) => r.updatedAt, (r) => ({
+        ...r,
+        providerId: mapProvider(r.providerId),
+        spaceId: has(t.spaces, r.spaceId) ? r.spaceId : null,
+      }));
+      upsert(t.promptTemplates, data.promptTemplates, (r) => r.updatedAt, (r) => r);
+      upsert(t.promptHistory, data.promptHistory, null, (r) => ({
+        ...r,
+        templateId: has(t.promptTemplates, r.templateId) ? r.templateId : null,
+      }));
+      upsert(t.drafts, data.drafts, (r) => r.updatedAt, (r) => r);
+      upsert(t.clips, data.clips, (r) => r.updatedAt, (r) => ({
+        ...r,
+        sourceProviderId: mapProvider(r.sourceProviderId),
+        sourceProfileId: has(t.profiles, r.sourceProfileId) ? r.sourceProfileId : null,
+      }));
+      upsert(t.favorites, data.favorites, null, (r) => {
+        const refId = r.kind === 'session' ? mapProvider(r.refId) : r.refId;
+        return refId ? { ...r, refId, spaceId: null } : null;
+      });
+    });
+    this.pruneFavorites();
+    return res;
+  }
+}
+
+/* ── Helpers ────────────────────────────────────────────────────────── */
+
+type AnyTable =
+  | typeof t.profiles
+  | typeof t.providers
+  | typeof t.spaces
+  | typeof t.folders
+  | typeof t.tabs
+  | typeof t.pinnedChats
+  | typeof t.favorites
+  | typeof t.notes
+  | typeof t.promptTemplates
+  | typeof t.promptHistory
+  | typeof t.drafts
+  | typeof t.clips;
+
+export type ImportData = Omit<ExportFileV1['data'], 'settings'>;
+
+/** Fractional key that places an item before `beforeId` among ordered siblings, or at the end. */
+function keyBefore(siblings: Array<{ id: ID; k: string }>, beforeId: ID | null): string {
+  const idx = beforeId ? siblings.findIndex((s) => s.id === beforeId) : -1;
+  return idx >= 0
+    ? generateKeyBetween(siblings[idx - 1]?.k ?? null, siblings[idx]?.k ?? null)
+    : generateKeyBetween(siblings[siblings.length - 1]?.k ?? null, null);
+}
+
+export function normalizeTags(tags: string[]): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of tags) {
+    const tag = raw.trim().replace(/^#+/, '').replace(/\s+/g, '-').slice(0, 40);
+    if (!tag || seen.has(tag.toLowerCase())) continue;
+    seen.add(tag.toLowerCase());
+    out.push(tag);
+    if (out.length >= 20) break;
+  }
+  return out;
 }

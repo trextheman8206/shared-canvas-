@@ -22,63 +22,121 @@ npm run app
 `npm run app` builds the UI and the Electron main process, then opens the app. Data lives in
 `%APPDATA%\AI Command Center` (SQLite database `acc.sqlite`, sign-in partitions, snapshots).
 
+## Build the installer
+
+```powershell
+npm run dist
+```
+
+This writes `apps/desktop/release/AI-Command-Center-Setup-<version>.exe`: an NSIS installer for the
+current user (no admin needed). It lets you pick the folder and adds Start menu and desktop
+shortcuts. Uninstalling keeps your data. The installer isn't code-signed, so Windows SmartScreen
+asks first: choose **More info → Run anyway**.
+
+The app is locked down with Electron fuses. It can't be run as plain Node (`ELECTRON_RUN_AS_NODE`),
+it ignores `NODE_OPTIONS` and `--inspect`, and it loads only its own `app.asar`, which it checks
+against a hash built into the exe. Cookies are encrypted on disk with Windows DPAPI. The installed
+app also ignores the developer switches (`ACC_SHELL_URL`, `ACC_SHELL_DIR`, `ACC_TEST`).
+
 ## Test it
 
 ```powershell
-npm test          # unit tests (shortcuts, preflight, templates, fallback engine, memory policy)
+npm test               # unit tests (shortcuts, preflight, templates, fallback engine, memory policy,
+                       # folders, favorites, clips, search, export/import, backup rotation)
 npm run typecheck
 npm run build
-npm run e2e       # drives the real app in a hidden window against a local fixture site
+npm run e2e            # drives the real app in a hidden window against a local fixture site
+npm run e2e:packaged   # after `npm run dist`: checks the packaged app and its fuses, hidden
 ```
 
-The end-to-end test opens nothing on screen. It checks: sessions open as native views over the
-right rectangle, two profiles get separate cookie jars, split view, the palette's
-snapshot-swap, reserved shortcuts while a page has focus, prompt paste (without Enter),
-hibernate/wake, the memory guard, the fallback cards (including auto-retry when a local server
-comes up), notes saved against a chat, and that everything survives a restart. Screenshots land
-in `tests/e2e/out/`.
+Neither end-to-end test opens anything on screen.
+
+`npm run e2e` checks:
+- sessions open as native views over the right rectangle
+- two profiles get separate cookie jars
+- split view, and the palette's snapshot swap
+- reserved shortcuts still work while a page has focus
+- prompt paste (without Enter)
+- hibernate/wake and the memory guard
+- the fallback cards, including auto-retry when a local server comes up
+- notes saved against a chat
+- clips taken from a page as Markdown, with the clipboard put back
+- global search
+- folders and favorites, plus keyboard moves in the tab tree
+- shortcut rebinding, conflicts and handing a key to the page
+- export, import, backup and restore
+- everything survives a restart
+
+`npm run e2e:packaged` starts the built exe over Chromium's DevTools port. It checks what's inside
+the package, the fuse settings, a fresh start from the asar and opening an AI page. It also checks
+that `NODE_OPTIONS`, `ELECTRON_RUN_AS_NODE` and a tampered `app.asar` are all refused.
+
+Screenshots land in `tests/e2e/out/`.
 
 ## Layout
 
 ```
-packages/contracts   shared types, IPC contract, shortcut table, provider catalog,
-                     pure logic (preflight classification, fallback engine, templates)
+packages/contracts   shared types, IPC contract, shortcut table and rebinding rules, provider
+                     catalog, pure logic (preflight classification, fallback engine, templates)
 apps/desktop         Electron main: SQLite (better-sqlite3 + Drizzle, FTS5), ViewManager
-                     (WebContentsView per tab), Memory Guard, popups/permissions, preflight, IPC
+                     (WebContentsView per tab), Memory Guard, popups/permissions, preflight,
+                     export/import/backup (data.ts), IPC; electron-builder config in package.json
 apps/shell           Next.js (static export) UI: Zustand store, feature-sliced
                      core / features / entities / widgets / shared
-tests/e2e            hidden-window Playwright smoke test
+tests/e2e            hidden-window Playwright smoke tests (dev build and packaged app)
 ```
 
-## What's in Stage 2
+## What's in Stage 3
 
-- **Shell:** top bar (session switcher, nav, URL pill, split, profile badge, palette), Discord-style
-  space rail, Arc-style sidebar (tabs, pinned chats, drag to reorder), split view with a
-  draggable divider, right drawer, command palette (Ctrl+K), full keyboard map.
-- **Provider registry:** 8 built-ins plus custom providers, preflight on add, per-provider
-  "open in app / outside" and paste-mode overrides, enable/disable.
-- **Tab manager:** profiles with isolated cookie partitions (optional per-tab isolation),
-  spaces, open/close/reopen, pin chats, keep-awake, and hibernation: background → hibernated
-  with snapshots, plus idle / live-count / memory-budget rules.
-- **Preflight & fallback:** header classification (XFO, CSP frame-ancestors, bot challenges),
-  reachability, and a card for every failure (external, sign-in refused, load failed with
-  auto-retry for local servers, crashed), so there's never a blank pane.
-- **Drawer:** prompt composer with `{{variables}}`, templates, per-space drafts, paste into one or
-  both panes, copy, stage, automatic local history; context notes in Markdown per chat / space /
-  global. Also a Prompt Library page, a Notes page and a Settings page.
+- **Clips:** select text on an AI page, then right-click → *Save selection to Clips*, or press
+  Ctrl+Shift+S. Formatting such as bold, lists, tables and code blocks is kept as Markdown, and
+  your clipboard is put back afterwards. The Clips tab in the drawer (Ctrl+Shift+3) has a filter
+  box, tags, notes and stars. From a clip you can copy it, send it to the composer or jump back to
+  the chat it came from.
+- **Search everything:** Ctrl+Shift+F searches notes, clips, prompts, prompt history, pinned chats
+  and open tabs, with the matches highlighted. You can also start it from the normal palette.
+- **Favorites and folders:** a favorites grid at the top of the sidebar, starred from a tab or a
+  pinned chat. Folders can be dragged, renamed and collapsed, and you can drag tabs between them.
+  Alt+1…9 counts only the tabs you can see.
+- **Shortcut editor (Settings):** rebind, turn off or reset any shortcut. Taking a key that
+  another shortcut uses asks first. *AI pages get it* hands a key such as Ctrl+K to the site
+  itself; Ctrl+Shift+K always stays with the app.
+- **Your data (Settings):**
+  - Export everything as JSON, or notes, clips and prompts as Markdown files.
+  - Import a JSON export: it merges by id, and the newer copy of an item wins.
+  - One-click backup of the database, plus an automatic daily backup once you choose a folder.
+    It keeps the newest copy per day for 7 days by default.
+  - Restore shows what's in the backup and asks first. It saves a safety copy, then restarts the
+    app.
+  - Sign-ins, cookies and page snapshots are never exported.
+- **Accessibility:** the sidebar is an ARIA tree. One tab stop gets you in; then the arrow keys,
+  Home/End, Enter, F2 (rename) and Delete work.
+- **Installer:** the NSIS build with Electron fuses described above.
 
-## Not yet (Stage 3 and Phase 2)
+## Not yet (Phase 2)
 
-Saved clips UI (the table exists), global full-text search UI (the FTS5 index already fills),
-favorites grid, folders, shortcut rebinding, JSON/Markdown export and backup, an installer with
-Electron fuses, the web build with the companion extension, and the Tauri adapter.
+The web build with the companion extension, the Tauri adapter, macOS/Linux builds, code signing
+and auto-update.
 
-## Stage 2 notes and changes from the design
+## Notes and changes from the design
 
+Stage 3:
+- *AI pages get it* applies to all AI pages at once, not to one provider at a time.
+- A JSON import brings back your workspace, notes, clips and prompts, but not settings. Settings
+  hold things that belong to one machine, such as the backup folder.
+- Backups are plain SQLite copies named `acc-YYYYMMDD-HHmmss.sqlite`. Pruning only touches files
+  with that name.
+- Restore never takes a file path from the UI. Main opens the file dialog, checks the backup
+  (`quick_check`, schema version) and hands the UI a one-time token.
+- The safety copy goes to `%APPDATA%\AI Command Center\backups\before-restore-*.sqlite`.
+- electron-builder needs an exact Electron version, so `electron` is pinned (45.6.1). Only
+  better-sqlite3 ships in `node_modules`; everything else is bundled by esbuild.
+
+Stage 2:
 - npm workspaces instead of pnpm (pnpm isn't installed here; nothing depends on it).
 - better-sqlite3 13 ships a Node-API binary that works in Electron as-is, so there's no native
   rebuild step.
-- Electron 45's clipboard API is async (W3C-style); prompt paste saves and restores the
+- Electron 45's clipboard API is async (W3C-style); prompt paste and clips save and restore the
   clipboard with it.
 - Bounds sync uses an animation frame with a 50 ms timer fallback, because Chromium may not run
   frames for a hidden or fully covered window.

@@ -4,6 +4,7 @@ import {
   NEW_SESSION_PAGE,
   focusedTab,
   getState,
+  orderedTabs,
   paneTabId,
   patchRuntime,
   patchTab,
@@ -13,6 +14,7 @@ import {
   tabsInSpace,
   visiblePanes,
   type AppState,
+  type DrawerTab,
   type InternalPage,
   type PaneContent,
   type PaneIndex,
@@ -182,19 +184,10 @@ export async function toggleKeepAlive(tabId: ID): Promise<void> {
   }
 }
 
-export async function moveTab(tabId: ID, beforeId: ID | null): Promise<void> {
-  const s = getState();
-  try {
-    const tab = await api('tabs.move', { id: tabId, spaceId: s.activeSpaceId, beforeId });
-    patchTab(tabId, { sortKey: tab.sortKey, spaceId: tab.spaceId });
-  } catch (err) {
-    toastError(err);
-  }
-}
-
+/** Alt+1…9: counts tabs as the sidebar shows them (tabs inside collapsed folders are skipped). */
 export function activateByIndex(n: number | 'last'): void {
   const s = getState();
-  const list = tabsInSpace(s, s.activeSpaceId);
+  const list = orderedTabs(s, s.activeSpaceId, true);
   const tab = n === 'last' ? list[list.length - 1] : list[n - 1];
   if (tab) activateTab(tab.id);
 }
@@ -289,7 +282,7 @@ export function setSplitRatio(ratio: number): void {
   setState((s) => ({ split: { ...s.split, ratio: Math.min(0.75, Math.max(0.25, snapped)) } }));
 }
 
-export function toggleDrawer(tab?: 'composer' | 'notes'): void {
+export function toggleDrawer(tab?: DrawerTab): void {
   setState((s) => {
     if (tab && (!s.drawer.open || s.drawer.tab !== tab)) return { drawer: { open: true, tab } };
     return { drawer: { ...s.drawer, open: !s.drawer.open } };

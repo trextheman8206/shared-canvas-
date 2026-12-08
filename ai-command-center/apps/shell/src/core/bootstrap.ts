@@ -1,4 +1,4 @@
-import { matchShortcut, type Tab } from '@acc/contracts';
+import { matchShortcut, type BootstrapData, type Tab } from '@acc/contracts';
 import { installComposerSync } from '@/features/composer';
 import { applyViewEvent } from '@/features/events';
 import { runAction } from '@/features/actions';
@@ -9,33 +9,47 @@ import { EMPTY_RUNTIME, NEW_SESSION_PAGE, getState, setState, tabsInSpace, useAp
 
 let started = false;
 
+function dataState(data: BootstrapData) {
+  const tabs: Record<string, Tab> = Object.fromEntries(data.tabs.map((t) => [t.id, t]));
+  const prev = getState().runtime;
+  const runtime = Object.fromEntries(
+    data.tabs.map((t) => [
+      t.id,
+      prev[t.id] ?? { ...EMPTY_RUNTIME, snapshotUrl: t.snapshotPath ? `acc-snapshot://snap/${t.id}.jpg?v=${t.updatedAt}` : null },
+    ]),
+  );
+  return {
+    platform: data.platform,
+    profiles: data.profiles,
+    providers: data.providers,
+    spaces: data.spaces,
+    folders: data.folders,
+    tabs,
+    runtime,
+    pinned: data.pinnedChats,
+    favorites: data.favorites,
+    templates: data.templates,
+    history: data.history,
+    notes: data.notes,
+    clips: data.clips,
+    settings: data.settings,
+    closedTabCount: data.closedTabCount,
+  };
+}
+
+/** Re-reads everything from main after a bulk change (an import), keeping the layout and live views. */
+export async function reloadData(): Promise<void> {
+  setState(dataState(await api('app.bootstrap')));
+}
+
 /** Loads data from main, restores the persisted layout and wires events and shortcuts. */
 export async function bootstrap(): Promise<void> {
   if (started) return;
   started = true;
 
   const data = await api('app.bootstrap');
-  const tabs: Record<string, Tab> = Object.fromEntries(data.tabs.map((t) => [t.id, t]));
-  const runtime = Object.fromEntries(
-    data.tabs.map((t) => [
-      t.id,
-      { ...EMPTY_RUNTIME, snapshotUrl: t.snapshotPath ? `acc-snapshot://snap/${t.id}.jpg?v=${t.updatedAt}` : null },
-    ]),
-  );
-  setState({
-    platform: data.platform,
-    profiles: data.profiles,
-    providers: data.providers,
-    spaces: data.spaces,
-    tabs,
-    runtime,
-    pinned: data.pinnedChats,
-    templates: data.templates,
-    history: data.history,
-    notes: data.notes,
-    settings: data.settings,
-    closedTabCount: data.closedTabCount,
-  });
+  setState(dataState(data));
+  const tabs = getState().tabs;
 
   await useApp.persist.rehydrate();
 
@@ -60,10 +74,13 @@ export async function bootstrap(): Promise<void> {
   window.addEventListener(
     'keydown',
     (e) => {
+      const st = getState();
+      if (st.recordingShortcut) return; // the shortcut editor wants this key
       const id = matchShortcut(
         { code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey },
-        getState().platform,
+        st.platform,
         'global',
+        st.settings.shortcuts.overrides,
       );
       if (!id) return;
       e.preventDefault();

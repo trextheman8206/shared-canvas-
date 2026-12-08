@@ -62,6 +62,20 @@ export type ViewEvent =
   | { type: 'shortcut'; tabId: ID | null; actionId: ShortcutId }
   /** A provider page asked to open a link in a new tab; the shell decides where. */
   | { type: 'open-request'; tabId: ID; url: string; providerId: ID | null; profileId: ID }
+  /**
+   * The user asked to save text they selected on a page (context menu or shortcut). `html` is
+   * what the page put on the clipboard for that selection, when it offered any.
+   */
+  | {
+      type: 'clip-request';
+      tabId: ID;
+      text: string;
+      html: string | null;
+      url: string;
+      title: string;
+      method: 'context-menu' | 'shortcut';
+      withNote: boolean;
+    }
   | { type: 'memory'; liveViews: number; usedMB: number; samples: Array<{ tabId: ID; workingSetMB: number }> }
   | { type: 'zoom'; tabId: ID; factor: number };
 

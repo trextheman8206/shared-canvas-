@@ -21,7 +21,10 @@ function page(title) {
   return `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title>
 <style>body{margin:0;font:15px system-ui;background:#f4f1ea;color:#222}main{padding:32px}textarea{width:90%;height:160px;font:14px monospace}</style>
 </head><body><main><h1>${title}</h1><p>Fixture AI page served on 127.0.0.1.</p>
-<textarea id="composer" autofocus placeholder="Message the fixture AI"></textarea></main></body></html>`;
+<div id="answer"><p>The answer is <strong>forty-two</strong>.</p><pre><code>print("hi")</code></pre></div>
+<textarea id="composer" autofocus placeholder="Message the fixture AI"></textarea></main>
+<script>window.__keys = []; addEventListener('keydown', (e) => window.__keys.push((e.ctrlKey ? 'Ctrl+' : '') + e.code));</script>
+</body></html>`;
 }
 
 const server = http.createServer((req, res) => {
@@ -117,8 +120,24 @@ async function shot(win, name) {
     }
   }, snaps);
   await win.waitForTimeout(150);
-  await win.screenshot({ path: path.join(outDir, `${name}.png`) });
-  await win.evaluate(() => document.querySelectorAll('img[data-e2e]').forEach((i) => i.remove()));
+  // A hidden window sometimes has no fresh frame to hand over; ask for a full repaint and retry once.
+  // Screenshots are for people to look at, not assertions, so a missing one never fails the step.
+  try {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await app.evaluate(() => globalThis.__acc.win.webContents.invalidate());
+        await win.screenshot({ path: path.join(outDir, `${name}.png`), timeout: 8_000 });
+        break;
+      } catch (err) {
+        if (attempt === 1) {
+          console.log(`        (screenshot ${name} skipped: ${String(err?.message ?? err).split('\n')[0]})`);
+          break;
+        }
+      }
+    }
+  } finally {
+    await win.evaluate(() => document.querySelectorAll('img[data-e2e]').forEach((i) => i.remove()));
+  }
 }
 
 /* ── Scenario ──────────────────────────────────────────────────────── */
@@ -348,7 +367,236 @@ await step('context note attaches to the focused chat and saves', async () => {
   await shot(win, '05-notes');
 });
 
+/* ── Stage 3 ───────────────────────────────────────────────────────── */
+
+const selectIn = (id, selector) =>
+  main(app, async (_e, a) => {
+    const wc = globalThis.__acc.views.get(a.id).view.webContents;
+    await wc.executeJavaScript(
+      `(() => { const r = document.createRange(); r.selectNodeContents(document.querySelector(${JSON.stringify(a.selector)})); const s = getSelection(); s.removeAllRanges(); s.addRange(r); })()`,
+    );
+  }, { id, selector });
+const keyInPage = (id, keyCode, modifiers) =>
+  main(app, (_e, a) => {
+    const wc = globalThis.__acc.views.get(a.id).view.webContents;
+    wc.focus();
+    wc.sendInputEvent({ type: 'keyDown', keyCode: a.keyCode, modifiers: a.modifiers });
+    wc.sendInputEvent({ type: 'keyUp', keyCode: a.keyCode, modifiers: a.modifiers });
+  }, { id, keyCode, modifiers });
+let shortcutClip;
+
+await step('Ctrl+Shift+S in a page saves the selection as a Markdown clip and puts the clipboard back', async () => {
+  await win.locator(`[data-tab-id="${personalTabId}"]`).first().click();
+  await until(() => main(app, (_e, id) => !!globalThis.__acc.views.get(id)?.attached, personalTabId), 'personal view live');
+  const prior = await main(app, ({ clipboard }) => clipboard.readText());
+  try {
+    await main(app, async ({ clipboard }) => clipboard.writeText('what the user had copied'));
+    await selectIn(personalTabId, '#answer');
+    await keyInPage(personalTabId, 'S', ['control', 'shift']);
+    shortcutClip = await until(async () => (await boot(win)).clips.find((c) => c.bodyText.includes('forty-two')), 'clip saved');
+    assert(shortcutClip.captureMethod === 'shortcut' && shortcutClip.chatKey === `${base}/chat/abc`, JSON.stringify(shortcutClip));
+    assert(shortcutClip.bodyMd?.includes('**forty-two**') && shortcutClip.bodyMd.includes('```'), `markdown: ${JSON.stringify(shortcutClip.bodyMd)}`);
+    const after = await main(app, ({ clipboard }) => clipboard.readText());
+    assert(after === 'what the user had copied', `clipboard not restored: ${JSON.stringify(after)}`);
+  } finally {
+    await main(app, async ({ clipboard }, text) => clipboard.writeText(text), prior);
+  }
+});
+
+await step('clips panel: tags and a note save, and the context-menu path focuses the note', async () => {
+  await win.keyboard.press('Control+Shift+Digit3');
+  const card = win.locator(`[data-clip-id="${shortcutClip.id}"]`);
+  await card.click();
+  await win.fill('[data-testid="clip-tags-input"]', 'answers, #demo');
+  await win.locator('[data-testid="clip-tags-input"]').press('Enter');
+  await win.fill('[data-testid="clip-note"]', 'verify with a second model');
+  await win.locator('[data-testid="clip-tags-input"]').focus();
+  await until(async () => {
+    const c = (await boot(win)).clips.find((x) => x.id === shortcutClip.id);
+    return c?.note === 'verify with a second model' && c.tags.join() === 'answers,demo';
+  }, 'tags and note saved');
+  await shot(win, '06-clips');
+  // "Save selection to Clips with a note…" from the page's context menu runs this path.
+  await selectIn(personalTabId, 'h1');
+  await main(app, (_e, id) => globalThis.__acc.views.clipSelection(id, 'context-menu', true, ''), personalTabId);
+  await until(async () => (await boot(win)).clips.some((c) => c.captureMethod === 'context-menu' && c.bodyText.startsWith('Chat abc')), 'context-menu clip');
+  await until(async () => (await win.evaluate(() => document.activeElement?.getAttribute('data-testid'))) === 'clip-note', 'note editor focused');
+});
+
+await step('global search (Ctrl+Shift+F) finds notes and clips and opens the hit', async () => {
+  await win.keyboard.press('Control+Shift+KeyF');
+  await win.waitForSelector('[data-testid="command-palette"][data-mode="search"]');
+  await win.fill('[data-testid="palette-input"]', 'grounding');
+  await win.locator('[data-testid="search-hit"][data-kind="note"]').first().waitFor();
+  await win.fill('[data-testid="palette-input"]', 'second model');
+  await win.locator('[data-testid="search-hit"][data-kind="clip"]').first().waitFor();
+  assert((await win.locator('[data-testid="search-hit"] mark').count()) >= 1, 'hits are highlighted');
+  await win.screenshot({ path: path.join(outDir, '07-search.png') });
+  await win.keyboard.press('Enter');
+  await win.locator(`[data-clip-id="${shortcutClip.id}"] [data-testid="clip-note"]`).waitFor();
+});
+
+await step('folders: drag a tab in, collapse hides it from Alt+N, arrow keys expand it', async () => {
+  await win.click('[data-testid="new-folder"]');
+  await win.fill('[data-testid="folder-name-input"]', 'Research');
+  await win.keyboard.press('Enter');
+  const folderRow = win.locator('[data-testid="folder-row"]', { hasText: 'Research' });
+  await folderRow.waitFor();
+  await win.locator(`[data-tab-id="${workTabId}"]`).first().dragTo(folderRow);
+  await until(async () => (await boot(win)).tabs.find((t) => t.id === workTabId)?.folderId, 'tab moved into the folder');
+  await folderRow.click(); // collapse
+  await until(async () => (await win.locator(`[data-tab-id="${workTabId}"]`).count()) === 0, 'collapsed folder hides its tab');
+  assert((await win.locator(`[data-tab-id="${personalTabId}"]`).first().textContent()).includes('1'), 'loose tabs renumber from 1');
+  await folderRow.focus();
+  await win.keyboard.press('ArrowRight');
+  await until(async () => (await folderRow.getAttribute('aria-expanded')) === 'true', 'ArrowRight expands');
+  await win.keyboard.press('ArrowDown');
+  assert((await win.evaluate(() => document.activeElement?.getAttribute('data-tab-id'))) === workTabId, 'ArrowDown moves into the folder');
+  await shot(win, '08-folders');
+});
+
+await step('favorites: star a session, its tile brings that session back', async () => {
+  const row = win.locator(`[data-tab-id="${personalTabId}"]`).first();
+  await row.hover();
+  await row.getByRole('button', { name: 'Add this session to favorites' }).click();
+  const tile = win.locator('[data-testid="favorite-tile"]');
+  await tile.first().waitFor();
+  await win.locator(`[data-tab-id="${workTabId}"]`).first().click();
+  await until(() => main(app, (_e, id) => globalThis.__acc.views.slotState()['pane-0'] === id, workTabId), 'work tab shown');
+  await tile.first().click();
+  await until(() => main(app, (_e, id) => globalThis.__acc.views.slotState()['pane-0'] === id, personalTabId), 'favorite opened the personal session');
+});
+
+await step('rebinding: new key works in the shell and in pages, conflicts are caught, keys can go to pages', async () => {
+  await win.click('[data-testid="rail-settings"]');
+  const row = win.locator('[data-testid="shortcut-split.toggle"]');
+  await row.locator('[data-testid="shortcut-change"]').click();
+  await win.keyboard.press('Control+Shift+KeyY');
+  await until(async () => (await boot(win)).settings.shortcuts.overrides['split.toggle']?.[0] === 'Mod+Shift+KeyY', 'override saved');
+  // Taking a key another shortcut uses asks first, and the palette doesn't open while recording.
+  await row.locator('[data-testid="shortcut-change"]').click();
+  await win.keyboard.press('Control+KeyK');
+  await win.waitForSelector('[data-testid="shortcut-conflict"]');
+  assert((await win.locator('[data-testid="command-palette"]').count()) === 0, 'palette must not open while recording');
+  await row.getByRole('button', { name: 'Cancel' }).click();
+  const splitOn = async () => (await win.locator('[data-testid="split-toggle"]').getAttribute('aria-pressed')) === 'true';
+  const before = await splitOn();
+  await win.keyboard.press('Control+Backslash');
+  await win.waitForTimeout(200);
+  assert((await splitOn()) === before, 'the old key no longer toggles split');
+  await win.click('[data-testid="pane-header-0"]').catch(() => undefined);
+  await win.locator(`[data-tab-id="${personalTabId}"]`).first().click();
+  await keyInPage(personalTabId, 'Y', ['control', 'shift']);
+  await until(async () => (await splitOn()) !== before, 'the new key works inside the AI page');
+  if (await splitOn()) await win.keyboard.press('Control+Shift+KeyY');
+  // Hand Ctrl+K to AI pages: the page gets it, the palette stays shut; the always-on key still works.
+  await win.click('[data-testid="rail-settings"]');
+  await win.locator('[data-testid="shortcut-palette.open"]').getByRole('checkbox').check();
+  await until(async () => (await boot(win)).settings.shortcuts.passthrough.includes('palette.open'), 'passthrough saved');
+  await win.locator(`[data-tab-id="${personalTabId}"]`).first().click();
+  await until(() => main(app, (_e, id) => globalThis.__acc.views.slotState()['pane-0'] === id, personalTabId), 'personal tab shown');
+  await keyInPage(personalTabId, 'K', ['control']);
+  const keys = await until(
+    () => main(app, (_e, id) => globalThis.__acc.views.get(id).view.webContents.executeJavaScript('window.__keys.includes("Ctrl+KeyK")'), personalTabId),
+    'page received Ctrl+K',
+  );
+  assert(keys && (await win.locator('[data-testid="command-palette"]').count()) === 0, 'palette stayed shut');
+  await keyInPage(personalTabId, 'K', ['control', 'shift']);
+  await win.waitForSelector('[data-testid="command-palette"]');
+  await win.keyboard.press('Escape');
+  await win.click('[data-testid="rail-settings"]');
+  await win.click('[data-testid="shortcuts-reset-all"]');
+  await until(async () => {
+    const s = (await boot(win)).settings.shortcuts;
+    return Object.keys(s.overrides).length === 0 && s.passthrough.length === 0;
+  }, 'shortcuts reset');
+});
+
+await step('export JSON + Markdown, back up, import merges a deleted note back', async () => {
+  const dataDir = path.join(userData, 'e2e-data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  // System dialogs answer from a queue the test fills.
+  await main(app, ({ dialog }) => {
+    globalThis.__answers = [];
+    const next = () => globalThis.__answers.shift() ?? null;
+    dialog.showSaveDialog = async () => {
+      const p = next();
+      return p ? { canceled: false, filePath: p } : { canceled: true, filePath: '' };
+    };
+    dialog.showOpenDialog = async () => {
+      const p = next();
+      return p ? { canceled: false, filePaths: [p] } : { canceled: true, filePaths: [] };
+    };
+  });
+  const answer = (p) => main(app, (_e, v) => globalThis.__answers.push(v), p);
+
+  await win.click('[data-testid="rail-settings"]');
+  const jsonFile = path.join(dataDir, 'export.json');
+  await answer(jsonFile);
+  await win.click('[data-testid="export-json"]');
+  const doc = await until(() => {
+    try {
+      return JSON.parse(fs.readFileSync(jsonFile, 'utf8')); // may still be being written
+    } catch {
+      return null;
+    }
+  }, 'json written');
+  assert(doc.format === 'ai-command-center-export' && doc.version === 1, 'format header');
+  assert(doc.data.clips.length >= 2 && doc.data.notes.length === 1 && doc.data.folders.length === 1, 'contents');
+  assert(!JSON.stringify(doc).includes('acc_test'), 'no cookies in the export');
+
+  await answer(dataDir);
+  await win.click('[data-testid="export-markdown"]');
+  // README.md is written last, so its presence means the export is complete.
+  const mdRoot = await until(
+    () => fs.readdirSync(dataDir).find((n) => n.startsWith('ai-command-center-export-') && fs.existsSync(path.join(dataDir, n, 'README.md'))),
+    'markdown export finished',
+  );
+  const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]));
+  const files = walk(path.join(dataDir, mdRoot)).map((f) => ({ rel: path.relative(path.join(dataDir, mdRoot), f).replaceAll('\\', '/'), text: fs.readFileSync(f, 'utf8') }));
+  assert(files.some((f) => f.rel.startsWith('notes/chats/') && f.text.includes('grounding test') && f.text.startsWith('---\nid: ')), 'note file');
+  assert(files.some((f) => /^clips\/\d{4}-\d{2}\//.test(f.rel) && f.text.includes('**forty-two**')), 'clip file');
+  assert(files.filter((f) => f.rel.startsWith('prompts/')).length === 3, 'prompt files');
+
+  const backupDir = path.join(dataDir, 'backups');
+  await answer(backupDir); // first backup asks for a folder
+  await win.click('[data-testid="backup-now"]');
+  await until(async () => (await win.locator('[data-testid="last-backup"]').textContent())?.includes('never') === false, 'last backup shown');
+  const backups = fs.readdirSync(backupDir).filter((n) => /^acc-\d{8}-\d{6}\.sqlite$/.test(n));
+  assert(backups.length === 1, `backups: ${backups}`);
+  assert((await boot(win)).settings.backup.dir === backupDir, 'backup folder remembered');
+
+  const note = (await boot(win)).notes[0];
+  await win.evaluate((id) => window.acc.invoke('notes.delete', { id }), note.id);
+  await answer(jsonFile);
+  await win.click('[data-testid="import-json"]');
+  await until(async () => (await toasts(win)).includes('Imported:'), 'import toast');
+  assert((await boot(win)).notes.some((n) => n.id === note.id), 'note is back after import');
+});
+
+await step('restore from a backup replaces the data after confirming, then the app restarts', async () => {
+  const before = (await boot(win)).clips.length;
+  for (const c of (await boot(win)).clips) await win.evaluate((id) => window.acc.invoke('clips.delete', { id }), c.id);
+  assert((await boot(win)).clips.length === 0, 'clips deleted');
+  const backupDir = path.join(userData, 'e2e-data', 'backups');
+  const file = path.join(backupDir, fs.readdirSync(backupDir).find((n) => n.endsWith('.sqlite')));
+  await main(app, (_e, f) => globalThis.__answers.push(f), file);
+  await win.click('[data-testid="restore-backup"]');
+  const dialogText = await win.getByRole('dialog').textContent();
+  assert(dialogText.includes(`${before} clip(s)`), `dialog shows what's in the backup: ${dialogText}`);
+  const exited = new Promise((r) => app.process().once('exit', r));
+  await win.click('[data-testid="confirm-button"]');
+  await Promise.race([exited, new Promise((_, rej) => setTimeout(() => rej(new Error('app did not exit')), 10_000))]);
+  ({ app, win } = await launch());
+  const data = await boot(win);
+  assert(data.clips.length === before, `clips restored: ${data.clips.length} of ${before}`);
+  assert(fs.readdirSync(path.join(userData, 'backups')).some((n) => n.startsWith('before-restore-')), 'safety copy kept');
+});
+
 await step('layout, tabs, pins and notes survive a restart', async () => {
+  // The restored backup was taken with Settings open; show a chat so the restart has one to wake.
+  await win.locator('[data-testid="tab-row"]:visible').first().click();
+  await until(async () => (await win.locator('[data-testid="tab-row"][data-state="active"]').count()) >= 1, 'a tab shows before restart');
   await win.waitForTimeout(800); // let debounced layout writes land
   await app.close();
   ({ app, win } = await launch());

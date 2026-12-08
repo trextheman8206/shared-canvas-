@@ -34,6 +34,30 @@ export class SnapshotStore {
     await fs.promises.rm(file, { force: true });
   }
 
+  /** Deletes every snapshot file; returns how many were removed. */
+  async clearAll(): Promise<number> {
+    const names = await fs.promises.readdir(this.dir).catch(() => [] as string[]);
+    let removed = 0;
+    for (const name of names) {
+      if (!ID_RE.test(name.replace(/\.jpg$/, '')) || !name.endsWith('.jpg')) continue;
+      await fs.promises.rm(path.join(this.dir, name), { force: true });
+      removed++;
+    }
+    return removed;
+  }
+
+  bytes(): number {
+    let total = 0;
+    for (const name of fs.existsSync(this.dir) ? fs.readdirSync(this.dir) : []) {
+      try {
+        total += fs.statSync(path.join(this.dir, name)).size;
+      } catch {
+        // removed meanwhile
+      }
+    }
+    return total;
+  }
+
   resolveRequest(urlPath: string): string | null {
     const name = path.basename(decodeURIComponent(urlPath));
     const id = name.replace(/\.jpg$/, '');

@@ -3,12 +3,20 @@ import {
   BUILTIN_PROVIDERS,
   INVOKE_CHANNELS,
   chatKey,
+  acceleratorFromKey,
+  bindingProblem,
   deriveStageState,
   detectChallenge,
   evaluateFraming,
+  findConflicts,
   formatShortcut,
   isLoopbackUrl,
+  isValidAccelerator,
   matchShortcut,
+  normalizeOverrides,
+  rebind,
+  shortcutsUsing,
+  type ShortcutOverrides,
   normalizeHttpUrl,
   parseFrameAncestors,
   parseVariables,
@@ -52,6 +60,45 @@ describe('shortcuts', () => {
     expect(formatShortcut('palette.openAlways', 'win32')).toBe('Ctrl+Shift+K');
     expect(formatShortcut('split.toggle', 'win32')).toBe('Ctrl+\\');
     expect(formatShortcut('palette.open', 'darwin')).toBe('⌘K');
+  });
+  it('ships without conflicts on any platform', () => {
+    for (const p of ['win32', 'darwin', 'linux'] as const) expect(findConflicts(p)).toEqual([]);
+  });
+});
+
+describe('shortcut rebinding', () => {
+  it('records accelerators from key presses', () => {
+    expect(acceleratorFromKey(key('KeyY', { ctrl: true, shift: true }), 'win32')).toBe('Mod+Shift+KeyY');
+    expect(acceleratorFromKey(key('KeyY', { meta: true, alt: true }), 'darwin')).toBe('Mod+Alt+KeyY');
+    expect(acceleratorFromKey(key('ShiftLeft', { shift: true }), 'win32')).toBeNull();
+  });
+  it('rejects bindings that would eat typing', () => {
+    expect(bindingProblem('Shift+KeyA', 'win32')).toMatch(/Ctrl, Alt/);
+    expect(bindingProblem('KeyA', 'win32')).toMatch(/Ctrl, Alt/);
+    expect(bindingProblem('F7', 'win32')).toBeNull();
+    expect(bindingProblem('Mod+Shift+KeyY', 'win32')).toBeNull();
+    expect(bindingProblem('Mod+Shift+Shift', 'win32')).not.toBeNull();
+    expect(isValidAccelerator('Mod+Mod+KeyA')).toBe(false);
+    expect(isValidAccelerator('Hyper+KeyA')).toBe(false);
+  });
+  it('applies overrides to matching and labels', () => {
+    const o: ShortcutOverrides = { 'split.toggle': ['Mod+Shift+KeyY'] };
+    expect(matchShortcut(key('KeyY', { ctrl: true, shift: true }), 'win32', 'global', o)).toBe('split.toggle');
+    expect(matchShortcut(key('Backslash', { ctrl: true }), 'win32', 'global', o)).toBeNull();
+    expect(formatShortcut('split.toggle', 'win32', o)).toBe('Ctrl+Shift+Y');
+    expect(formatShortcut('split.toggle', 'win32', { 'split.toggle': [] })).toBe('');
+  });
+  it('rebinding takes the key away from its previous owner', () => {
+    const o = rebind('win32', {}, 'split.toggle', 'Mod+KeyK');
+    expect(o['split.toggle']).toEqual(['Mod+KeyK']);
+    expect(o['palette.open']).toEqual([]);
+    expect(findConflicts('win32', o)).toEqual([]);
+    expect(shortcutsUsing('Mod+KeyK', 'win32', {})).toEqual(['palette.open']);
+  });
+  it('detects conflicts across scopes and normalizes defaults away', () => {
+    const o: ShortcutOverrides = { 'drawer.toggle': ['Mod+KeyS'] };
+    expect(findConflicts('win32', o)).toEqual([{ accel: 'Mod+KeyS', ids: ['drawer.toggle', 'composer.stage'] }]);
+    expect(normalizeOverrides('win32', { 'split.toggle': ['Mod+Backslash'], 'tab.new': ['F9'] })).toEqual({ 'tab.new': ['F9'] });
   });
 });
 

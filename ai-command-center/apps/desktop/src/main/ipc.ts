@@ -1,7 +1,12 @@
-import { app, clipboard, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { app, clipboard, dialog, ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import { z } from 'zod';
 import {
   AccError,
+  SHORTCUTS,
+  isValidAccelerator,
   normalizeHttpUrl,
   type AppSettings,
   type BootstrapData,
@@ -13,7 +18,9 @@ import {
   type IpcSend,
   type Platform,
   type SendChannel,
+  type ShortcutId,
 } from '@acc/contracts';
+import { fileStamp, inspectBackupFile, parseImport, writeJsonExport, writeMarkdownExport, fileBytes } from './data';
 import type { Repo } from './db/repo';
 import { runPreflight } from './preflight';
 import type { MemoryGuard } from './views/memory-guard';
@@ -28,6 +35,13 @@ export interface IpcDeps {
   guard: MemoryGuard;
   sessions: SessionRegistry;
   snapshots: SnapshotStore;
+  win: BrowserWindow;
+  platform: Platform;
+  dbFile: string;
+  /** Backs up the live database into `dir` and prunes old copies; returns the new file. */
+  backup: (dir: string) => Promise<string>;
+  /** Swaps in a backup and restarts the app. */
+  restore: (file: string) => Promise<void>;
   /** Origins allowed to call IPC: app://shell/ and, in dev, the next dev server. */
   allowedPrefixes: string[];
 }
@@ -76,6 +90,35 @@ const settingsPatch = z
     dispatch: z.object({ restoreClipboard: z.boolean() }).partial(),
     history: z.object({ retentionDays: z.number().int().min(1), maxEntries: z.number().int().min(50) }).partial(),
     userAgent: z.enum(['chromium', 'electron-default']),
+    // The backup folder is only ever set from a system dialog (data.chooseBackupDir).
+    backup: z.object({ auto: z.boolean(), keepDaily: z.number().int().min(1).max(365) }).partial(),
+  })
+  .partial();
+
+const shortcutId = z.enum(SHORTCUTS.map((s) => s.id) as [ShortcutId, ...ShortcutId[]]);
+const shortcutConfig = z.object({
+  overrides: z.partialRecord(shortcutId, z.array(z.string().max(60).refine(isValidAccelerator, 'Invalid shortcut.')).max(4)),
+  passthrough: z.array(shortcutId).max(SHORTCUTS.length),
+});
+
+const tags = z.array(z.string().max(40)).max(50);
+const clipInput = z.object({
+  bodyText: z.string().min(1).max(1_000_000),
+  bodyMd: z.string().max(1_000_000).nullable().optional(),
+  sourceProviderId: id.nullable().optional(),
+  sourceProfileId: id.nullable().optional(),
+  sourceUrl: httpUrl.nullable().optional(),
+  sourceTitle: z.string().max(1000).nullable().optional(),
+  captureMethod: z.enum(['context-menu', 'shortcut', 'clipboard', 'manual']),
+  tags: tags.optional(),
+  note: z.string().max(100_000).nullable().optional(),
+});
+const clipPatch = z
+  .object({
+    tags,
+    note: z.string().max(100_000).nullable(),
+    favorite: z.boolean(),
+    bodyMd: z.string().max(1_000_000).nullable(),
   })
   .partial();
 
@@ -124,11 +167,14 @@ export function registerIpc(d: IpcDeps): void {
     profiles: repo.listProfiles(),
     providers: repo.listProviders(),
     spaces: repo.listSpaces(),
+    folders: repo.listFolders(),
     tabs: repo.listOpenTabs(),
     pinnedChats: repo.listPinned(),
+    favorites: repo.listFavorites(),
     templates: repo.listTemplates(),
     history: repo.listHistory(50),
     notes: repo.listNotes(),
+    clips: repo.listClips(1000),
     settings: repo.getAppSettings(),
     closedTabCount: repo.closedTabCount(),
   }));
@@ -139,6 +185,11 @@ export function registerIpc(d: IpcDeps): void {
   handle('settings.update', settingsPatch, (patch) => {
     const next: AppSettings = repo.updateAppSettings(patch as DeepPartial<AppSettings>);
     d.guard.schedule();
+    return next;
+  });
+  handle('settings.setShortcuts', shortcutConfig, (cfg) => {
+    const next = repo.setShortcuts(cfg, d.platform);
+    views.setShortcutConfig(next.shortcuts);
     return next;
   });
 
@@ -159,6 +210,7 @@ export function registerIpc(d: IpcDeps): void {
   handle('view.captureSlots', none, () => views.captureSlots());
   handle('view.popout', z.object({ tabId: id }), ({ tabId }) => views.popout(tabId));
   handle('view.resolveAuth', z.object({ tabId: id }), ({ tabId }) => views.resolveAuth(tabId));
+  handle('view.clipSelection', z.object({ tabId: id }), ({ tabId }) => views.clipSelection(tabId, 'shortcut'));
   handle('shell.openExternal', z.object({ url: z.string().max(4096) }), ({ url }) => {
     if (!safeExternal(url)) throw new AccError('INVALID', 'Only http(s) and mailto links can be opened.');
     openExternal(url);
@@ -249,8 +301,35 @@ export function registerIpc(d: IpcDeps): void {
     d.guard.schedule();
     return tab;
   });
-  handle('tabs.move', z.object({ id, spaceId: id, beforeId: id.nullable() }), ({ id: tabId, spaceId, beforeId }) =>
-    repo.moveTab(tabId, spaceId, beforeId),
+  handle('tabs.move', z.object({ id, spaceId: id, folderId: id.nullable(), beforeId: id.nullable() }), ({ id: tabId, spaceId, folderId, beforeId }) =>
+    repo.moveTab(tabId, spaceId, folderId, beforeId),
+  );
+
+  /* Folders */
+  handle('folders.create', z.object({ spaceId: id, name: z.string().max(60) }), ({ spaceId, name }) => repo.createFolder(spaceId, name));
+  handle(
+    'folders.update',
+    z.object({ id, patch: z.object({ name: z.string().max(60), collapsed: z.boolean() }).partial() }),
+    ({ id: folderId, patch }) => repo.updateFolder(folderId, patch),
+  );
+  handle('folders.delete', z.object({ id }), ({ id: folderId }) => repo.deleteFolder(folderId));
+  handle('folders.move', z.object({ id, beforeId: id.nullable() }), ({ id: folderId, beforeId }) => repo.moveFolder(folderId, beforeId));
+
+  /* Favorites */
+  handle(
+    'favorites.add',
+    z.object({ kind: z.enum(['session', 'pinned-chat', 'prompt', 'note']), refId: id, profileId: id.nullable() }),
+    ({ kind, refId, profileId }) => repo.addFavorite(kind, refId, profileId),
+  );
+  handle('favorites.remove', z.object({ id }), ({ id: favId }) => repo.removeFavorite(favId));
+  handle('favorites.move', z.object({ id, beforeId: id.nullable() }), ({ id: favId, beforeId }) => repo.moveFavorite(favId, beforeId));
+
+  /* Clips & search */
+  handle('clips.save', clipInput, (input) => repo.saveClip(input));
+  handle('clips.update', z.object({ id, patch: clipPatch }), ({ id: clipId, patch }) => repo.updateClip(clipId, patch));
+  handle('clips.delete', z.object({ id }), ({ id: clipId }) => repo.deleteClip(clipId));
+  handle('search.query', z.object({ q: z.string().max(500), limit: z.number().int().min(1).max(200).optional() }), ({ q, limit }) =>
+    repo.search(q, limit ?? 60),
   );
   handle('tabs.close', z.object({ id }), ({ id: tabId }) => {
     views.destroy(tabId);
@@ -310,4 +389,99 @@ export function registerIpc(d: IpcDeps): void {
     z.object({ id, body: z.string().max(200_000), templateId: id.nullable(), variables: strMap, updatedAt: z.number() }),
     (draft) => repo.saveDraft(draft),
   );
+
+  /* Data: export, import, backup, restore. Paths only ever come from system dialogs. */
+  const win = d.win;
+  handle('data.export', z.object({ format: z.enum(['json', 'markdown']) }), async ({ format }) => {
+    if (format === 'json') {
+      const r = await dialog.showSaveDialog(win, {
+        title: 'Export to JSON',
+        defaultPath: path.join(app.getPath('documents'), `ai-command-center-${fileStamp()}.json`),
+        filters: [{ name: 'JSON', extensions: ['json'] }],
+      });
+      if (r.canceled || !r.filePath) return null;
+      await writeJsonExport(repo, r.filePath);
+      return { path: r.filePath, files: 1 };
+    }
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Export notes, clips and prompts as Markdown into…',
+      defaultPath: app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    const dir = r.filePaths[0];
+    if (r.canceled || !dir) return null;
+    const out = await writeMarkdownExport(repo, dir);
+    return { path: out.root, files: out.files };
+  });
+
+  handle('data.import', none, async () => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Import an AI Command Center export',
+      defaultPath: app.getPath('documents'),
+      filters: [{ name: 'JSON', extensions: ['json'] }],
+      properties: ['openFile'],
+    });
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    const stat = await fs.promises.stat(file);
+    if (stat.size > 200 * 1024 * 1024) throw new AccError('TOO_LARGE', 'That file is too large to be an export.');
+    return repo.importData(parseImport(await fs.promises.readFile(file, 'utf8')));
+  });
+
+  const chooseBackupDir = async (): Promise<AppSettings | null> => {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose a folder for backups',
+      defaultPath: repo.getAppSettings().backup.dir ?? app.getPath('documents'),
+      properties: ['openDirectory', 'createDirectory'],
+    });
+    const dir = r.filePaths[0];
+    if (r.canceled || !dir) return null;
+    return repo.updateAppSettings({ backup: { dir } });
+  };
+  handle('data.chooseBackupDir', none, chooseBackupDir);
+  handle('data.backup', none, async () => {
+    let dir = repo.getAppSettings().backup.dir;
+    if (!dir) dir = (await chooseBackupDir())?.backup.dir ?? null;
+    if (!dir) return null;
+    const file = await d.backup(dir);
+    return { path: file };
+  });
+
+  // The UI never sends a path for restore: it gets a token for the file the user picked here.
+  const restoreTokens = new Map<string, string>();
+  handle('data.inspectBackup', none, async () => {
+    const settings = repo.getAppSettings();
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Restore from a backup',
+      defaultPath: settings.backup.dir ?? app.getPath('documents'),
+      filters: [{ name: 'AI Command Center backup', extensions: ['sqlite'] }],
+      properties: ['openFile'],
+    });
+    const file = r.filePaths[0];
+    if (r.canceled || !file) return null;
+    if (path.resolve(file) === path.resolve(d.dbFile)) throw new AccError('INVALID_BACKUP', 'That is the live database, not a backup.');
+    const info = inspectBackupFile(file);
+    restoreTokens.clear();
+    const token = randomUUID();
+    restoreTokens.set(token, file);
+    return { token, ...info };
+  });
+  handle('data.restore', z.object({ token: z.string().uuid() }), async ({ token }) => {
+    const file = restoreTokens.get(token);
+    if (!file) throw new AccError('EXPIRED', 'Pick the backup file again.');
+    restoreTokens.clear();
+    await d.restore(file);
+  });
+
+  handle('data.info', none, () => ({
+    userData: app.getPath('userData'),
+    dbBytes: fileBytes(d.dbFile, `${d.dbFile}-wal`),
+    snapshotsBytes: d.snapshots.bytes(),
+  }));
+  handle('data.clearSnapshots', none, async () => {
+    const removed = await d.snapshots.clearAll();
+    repo.clearSnapshotPaths();
+    views.forgetSnapshots();
+    return { removed };
+  });
 }

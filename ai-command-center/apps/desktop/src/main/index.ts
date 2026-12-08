@@ -2,6 +2,7 @@ import { BrowserWindow, Menu, app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ViewEvent } from '@acc/contracts';
+import { backupTo, fileStamp, inspectBackupFile, replaceDatabase } from './data';
 import { openDatabase } from './db/client';
 import { Repo } from './db/repo';
 import { SHELL_ORIGIN, env, preloadPath, shellDir, snapshotsDir } from './env';
@@ -55,9 +56,11 @@ async function main(): Promise<void> {
 
   const userData = app.getPath('userData');
   fs.mkdirSync(userData, { recursive: true });
-  const { db, sqlite } = openDatabase(path.join(userData, 'acc.sqlite'));
+  const dbFile = path.join(userData, 'acc.sqlite');
+  const { db, sqlite } = openDatabase(dbFile);
   const repo = new Repo(db);
   repo.seed();
+  repo.pruneFavorites();
 
   const snapshots = new SnapshotStore(snapshotsDir());
   for (const file of repo.purgeClosedTabs(7 * 86_400_000)) void snapshots.remove(file);
@@ -90,10 +93,61 @@ async function main(): Promise<void> {
   });
   guard = new MemoryGuard(views, repo, emit);
   guard.start();
+  views.setShortcutConfig(repo.getAppSettings().shortcuts);
+
+  const backup = async (dir: string): Promise<string> => {
+    const file = await backupTo(sqlite, dir, repo.getAppSettings().backup.keepDaily);
+    repo.updateAppSettings({ backup: { lastBackupAt: Date.now() } });
+    return file;
+  };
+
+  let restoring = false;
+  const restore = async (file: string): Promise<void> => {
+    inspectBackupFile(file);
+    // A safety copy of the current data first, outside the user's backup rotation.
+    const safety = path.join(userData, 'backups', `before-restore-${fileStamp()}.sqlite`);
+    fs.mkdirSync(path.dirname(safety), { recursive: true });
+    await sqlite.backup(safety);
+    restoring = true;
+    guard?.stop();
+    setTimeout(() => {
+      try {
+        sqlite.close();
+        replaceDatabase(dbFile, file);
+      } catch (err) {
+        console.error('Restore failed; the previous database is kept.', err);
+      }
+      if (!env.test) app.relaunch(); // tests relaunch the app themselves
+      app.exit(0);
+    }, 100);
+  };
+
+  // Daily automatic backup, once a backup folder has been chosen.
+  const autoBackup = async (): Promise<void> => {
+    const s = repo.getAppSettings().backup;
+    if (restoring || !s.auto || !s.dir || (s.lastBackupAt && Date.now() - s.lastBackupAt < 23 * 3_600_000)) return;
+    await backup(s.dir).catch((err) => console.error('Automatic backup failed:', err));
+  };
+  if (!env.test) {
+    setTimeout(() => void autoBackup(), 60_000).unref();
+    setInterval(() => void autoBackup(), 3_600_000).unref();
+  }
 
   const allowedPrefixes = [`${SHELL_ORIGIN}/`];
   if (env.shellUrl) allowedPrefixes.push(new URL(env.shellUrl).origin + '/');
-  registerIpc({ repo, views, guard, sessions, snapshots, allowedPrefixes });
+  registerIpc({
+    repo,
+    views,
+    guard,
+    sessions,
+    snapshots,
+    win,
+    platform: process.platform === 'darwin' ? 'darwin' : process.platform === 'win32' ? 'win32' : 'linux',
+    dbFile,
+    backup,
+    restore,
+    allowedPrefixes,
+  });
 
   if (env.test) {
     // Test hook only: lets the e2e script inspect main-process state.
@@ -102,6 +156,6 @@ async function main(): Promise<void> {
 
   win.on('closed', () => {
     guard?.stop();
-    sqlite.close();
+    if (!restoring && sqlite.open) sqlite.close();
   });
 }

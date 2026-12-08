@@ -39,6 +39,7 @@ function ToastView() {
 
 export function TopBar() {
   const platform = useApp((s) => s.platform);
+  const overrides = useApp((s) => s.settings.shortcuts.overrides);
   const tabId = useApp((s) => paneTabId(s, s.focusedPane));
   const tab = useApp((s) => (tabId ? s.tabs[tabId] : undefined));
   const rt = useApp((s) => (tabId ? s.runtime[tabId] : undefined));
@@ -51,14 +52,14 @@ export function TopBar() {
 
   return (
     <header className="flex h-11 shrink-0 items-center gap-1 border-b border-border bg-panel px-2">
-      <IconButton label={`Toggle sidebar (${formatShortcut('sidebar.toggle', platform)})`} active={sidebarOpen} onClick={toggleSidebar}>
+      <IconButton label={`Toggle sidebar (${formatShortcut('sidebar.toggle', platform, overrides)})`} active={sidebarOpen} onClick={toggleSidebar}>
         <PanelLeft className="h-4 w-4" />
       </IconButton>
 
       <button
         type="button"
         data-testid="quick-switcher"
-        onClick={() => setState({ palette: { open: true, mode: 'sessions' } })}
+        onClick={() => setState({ palette: { open: true, mode: 'sessions', query: '' } })}
         className="ml-1 flex h-7 max-w-[260px] items-center gap-2 rounded-md px-2 hover:bg-panel-3"
         title="Switch AI session"
       >
@@ -82,7 +83,7 @@ export function TopBar() {
           type="button"
           onClick={() => setState({ dialog: { kind: 'open-url' } })}
           className="ml-1 flex h-7 min-w-0 max-w-[280px] items-center gap-1.5 rounded-md border border-border bg-panel-2 px-2 text-[12px] text-muted hover:text-text"
-          title={`${tab.url}\nClick to open a URL in this session (${formatShortcut('tab.openUrl', platform)})`}
+          title={`${tab.url}\nClick to open a URL in this session (${formatShortcut('tab.openUrl', platform, overrides)})`}
           data-testid="domain-pill"
         >
           {secure ? <Lock className="h-3 w-3 shrink-0" /> : <Globe className="h-3 w-3 shrink-0" />}
@@ -94,7 +95,7 @@ export function TopBar() {
         <ToastView />
       </div>
 
-      <IconButton label={`Split view (${formatShortcut('split.toggle', platform)})`} active={split} onClick={toggleSplit} data-testid="split-toggle">
+      <IconButton label={`Split view (${formatShortcut('split.toggle', platform, overrides)})`} active={split} onClick={toggleSplit} data-testid="split-toggle">
         <Columns2 className="h-4 w-4" />
       </IconButton>
       {profile ? (
@@ -105,15 +106,15 @@ export function TopBar() {
       ) : null}
       <button
         type="button"
-        onClick={() => setState({ palette: { open: true, mode: 'all' } })}
+        onClick={() => setState({ palette: { open: true, mode: 'all', query: '' } })}
         className="flex h-7 w-56 items-center gap-2 rounded-md border border-border bg-panel-2 px-2 text-muted hover:text-text"
         data-testid="palette-trigger"
       >
         <Search className="h-3.5 w-3.5" />
         <span className="flex-1 text-left text-[12px]">Search or run…</span>
-        <Kbd>{formatShortcut('palette.open', platform)}</Kbd>
+        <Kbd>{formatShortcut('palette.open', platform, overrides)}</Kbd>
       </button>
-      <IconButton label={`Right drawer (${formatShortcut('drawer.toggle', platform)})`} active={drawerOpen} onClick={() => toggleDrawer()}>
+      <IconButton label={`Right drawer (${formatShortcut('drawer.toggle', platform, overrides)})`} active={drawerOpen} onClick={() => toggleDrawer()}>
         <PanelRight className="h-4 w-4" />
       </IconButton>
     </header>

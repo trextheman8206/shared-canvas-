@@ -7,7 +7,9 @@ import {
   type WebContents,
 } from 'electron';
 import {
+  ALWAYS_RESERVED,
   AccError,
+  DEFAULT_SHORTCUT_CONFIG,
   SLOT_IDS,
   effectiveCapabilities,
   isLoopbackUrl,
@@ -19,6 +21,7 @@ import {
   type InsertResult,
   type Platform,
   type Rect,
+  type ShortcutConfig,
   type SlotId,
   type ViewEvent,
   type ViewLifecycle,
@@ -123,8 +126,19 @@ export class ViewManager {
     'pane-1': { tabId: null, bounds: { x: 0, y: 0, width: 0, height: 0 }, seq: 0 },
   };
   private viewsVisible = true;
+  private shortcuts: ShortcutConfig = DEFAULT_SHORTCUT_CONFIG;
 
   constructor(private readonly d: ViewManagerDeps) {}
+
+  /** The user's shortcut bindings and the ones handed back to pages. Read on every key press. */
+  setShortcutConfig(cfg: ShortcutConfig): void {
+    this.shortcuts = cfg;
+  }
+
+  /** Snapshots were deleted from disk: stop pointing the shell at them. */
+  forgetSnapshots(): void {
+    for (const mv of this.views.values()) mv.snapshotUrl = null;
+  }
 
   /* ── Queries ───────────────────────────────────────────────────────── */
 
@@ -427,6 +441,60 @@ export class ViewManager {
     }
   }
 
+  /* ── Clips ─────────────────────────────────────────────────────────── */
+
+  /**
+   * The user asked to save what they selected on the page. Reads the selection the way Ctrl+C
+   * would (so the page's own copy formatting comes along as HTML), then asks the shell to save
+   * it. Returns false when nothing is selected.
+   */
+  async clipSelection(tabId: ID, method: 'context-menu' | 'shortcut', withNote = false, fallbackText = ''): Promise<boolean> {
+    const mv = this.views.get(tabId);
+    const wc = mv?.view?.webContents;
+    if (!mv || !wc) return false;
+    const sel = await this.readSelection(wc);
+    const text = sel?.text.trim() ? sel.text : fallbackText;
+    if (!text.trim()) return false;
+    this.d.emit({
+      type: 'clip-request',
+      tabId,
+      text,
+      html: sel?.text.trim() ? sel.html : null,
+      url: wc.getURL(),
+      title: wc.getTitle(),
+      method,
+      withNote,
+    });
+    return true;
+  }
+
+  /** Copies the page's selection, reads text and HTML, then puts the user's clipboard back. */
+  private async readSelection(wc: WebContents): Promise<{ text: string; html: string | null } | null> {
+    const saved = await saveClipboard();
+    try {
+      await clipboard.clear();
+      wc.copy();
+      const deadline = Date.now() + 500;
+      let text = '';
+      while (Date.now() < deadline) {
+        text = await clipboard.readText().catch(() => '');
+        if (text) break;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      if (!text) return null;
+      let html: string | null = null;
+      for (const item of await clipboard.read().catch(() => [] as ClipboardItem[])) {
+        if (!item.types.includes('text/html')) continue;
+        html = await (await item.getType('text/html')).text();
+        break;
+      }
+      return { text, html };
+    } finally {
+      if (saved.length) await clipboard.write(saved).catch(() => undefined);
+      else clipboard.clear();
+    }
+  }
+
   /* ── Overlay support ───────────────────────────────────────────────── */
 
   async captureSlots(): Promise<Partial<Record<SlotId, string | null>>> {
@@ -690,8 +758,10 @@ export class ViewManager {
         { code: input.code, ctrl: input.control, shift: input.shift, alt: input.alt, meta: input.meta },
         this.d.platform,
         'global',
+        this.shortcuts.overrides,
       );
-      if (id) {
+      const handedToPage = id !== null && this.shortcuts.passthrough.includes(id) && !ALWAYS_RESERVED.includes(id);
+      if (id && !handedToPage) {
         event.preventDefault();
         this.d.emit({ type: 'shortcut', tabId, actionId: id });
       }
@@ -706,6 +776,7 @@ export class ViewManager {
         openInNewTab: (url, providerId) =>
           this.d.emit({ type: 'open-request', tabId, url, providerId, profileId: mv.profileId }),
         openExternal,
+        clip: (withNote) => void this.clipSelection(tabId, 'context-menu', withNote, params.selectionText),
       });
     });
 

@@ -19,6 +19,7 @@ import { Button, Input, Select, Textarea } from '@/shared/ui';
 
 export function PromptComposer() {
   const platform = useApp((s) => s.platform);
+  const overrides = useApp((s) => s.settings.shortcuts.overrides);
   const composer = useApp((s) => s.composer);
   const templates = useApp((s) => s.templates);
   const history = useApp((s) => s.history);
@@ -30,7 +31,7 @@ export function PromptComposer() {
   const rendered = useMemo(() => renderTemplate(composer.body, composer.vars), [composer.body, composer.vars]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    const id = matchShortcut({ code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey }, platform, 'composer');
+    const id = matchShortcut({ code: e.code, ctrl: e.ctrlKey, shift: e.shiftKey, alt: e.altKey, meta: e.metaKey }, platform, 'composer', overrides);
     if (!id) return;
     e.preventDefault();
     if (id === 'composer.dispatch') void dispatchPrompt();
@@ -137,16 +138,16 @@ export function PromptComposer() {
           className="flex-1"
           onClick={() => void dispatchPrompt()}
           disabled={!targetNames.length}
-          title={`Paste (${formatShortcut('composer.dispatch', platform)})`}
+          title={`Paste (${formatShortcut('composer.dispatch', platform, overrides)})`}
           data-testid="composer-dispatch"
         >
           <ClipboardPaste className="h-4 w-4" />
           Paste into {targetNames.length > 1 ? `${targetNames.length} panes` : 'pane'}
         </Button>
-        <Button onClick={() => void copyPrompt()} title={`Copy (${formatShortcut('composer.copy', platform)})`}>
+        <Button onClick={() => void copyPrompt()} title={`Copy (${formatShortcut('composer.copy', platform, overrides)})`}>
           <Copy className="h-4 w-4" />
         </Button>
-        <Button onClick={() => void stagePrompt()} title={`Save to history (${formatShortcut('composer.stage', platform)})`} data-testid="composer-stage">
+        <Button onClick={() => void stagePrompt()} title={`Save to history (${formatShortcut('composer.stage', platform, overrides)})`} data-testid="composer-stage">
           <Save className="h-4 w-4" />
         </Button>
       </div>

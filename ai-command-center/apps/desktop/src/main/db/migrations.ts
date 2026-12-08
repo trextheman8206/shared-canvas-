@@ -222,7 +222,19 @@ ${ftsTriggers('pinned_chats', 'chat', '$title', '$url', "''")}
 ${ftsTriggers('tabs', 'tab', '$title', '$url', "''", '$closed_at IS NULL')}
 `;
 
-const MIGRATIONS: readonly string[] = [V1];
+// v2: a clip's own note is searchable too; folders get a lookup index for tab moves.
+const V2 = `
+DROP TRIGGER clips_fts_ai;
+DROP TRIGGER clips_fts_au;
+DROP TRIGGER clips_fts_ad;
+${ftsTriggers('clips', 'clip', "coalesce($source_title, '')", "$body_text || char(10) || coalesce($note, '')", '$tags')}
+DELETE FROM search_fts WHERE kind = 'clip';
+INSERT INTO search_fts(title, body, tags, kind, ref_id)
+  SELECT coalesce(source_title, ''), body_text || char(10) || coalesce(note, ''), tags, 'clip', id FROM clips;
+CREATE INDEX tabs_folder_idx ON tabs(folder_id);
+`;
+
+export const MIGRATIONS: readonly string[] = [V1, V2];
 
 export function migrate(sqlite: Database.Database): void {
   const current = sqlite.pragma('user_version', { simple: true }) as number;

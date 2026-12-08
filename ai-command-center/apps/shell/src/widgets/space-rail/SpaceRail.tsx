@@ -38,6 +38,7 @@ function hibernateBackground(): void {
 
 export function SpaceRail() {
   const platform = useApp((s) => s.platform);
+  const overrides = useApp((s) => s.settings.shortcuts.overrides);
   const spaces = useApp((s) => s.spaces);
   const activeSpaceId = useApp((s) => s.activeSpaceId);
   const memory = useApp((s) => s.memory);
@@ -46,10 +47,10 @@ export function SpaceRail() {
 
   return (
     <nav className="flex w-14 shrink-0 flex-col items-center gap-1 border-r border-border bg-panel py-2" aria-label="Spaces and views">
-      <RailButton label={`New session (${formatShortcut('tab.new', platform)})`} onClick={() => openPage('new-session')} testId="rail-new-session">
+      <RailButton label={`New session (${formatShortcut('tab.new', platform, overrides)})`} onClick={() => openPage('new-session')} testId="rail-new-session">
         <Plus className="h-[18px] w-[18px]" />
       </RailButton>
-      <RailButton label={`Search (${formatShortcut('palette.open', platform)})`} onClick={() => setState({ palette: { open: true, mode: 'all' } })}>
+      <RailButton label={`Search (${formatShortcut('palette.open', platform, overrides)})`} onClick={() => setState({ palette: { open: true, mode: 'all', query: '' } })}>
         <Search className="h-[18px] w-[18px]" />
       </RailButton>
       <RailButton label="Prompt library" onClick={() => openPage('prompts')} testId="rail-prompts">

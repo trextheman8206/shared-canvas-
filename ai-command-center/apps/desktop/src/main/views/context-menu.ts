@@ -11,6 +11,8 @@ import { sameSite, type Provider } from '@acc/contracts';
 export interface ContextMenuActions {
   openInNewTab(url: string, providerId: string): void;
   openExternal(url: string): void;
+  /** Save the user's selection to Clips; withNote opens the clip's note for writing. */
+  clip(withNote: boolean): void;
 }
 
 /** Native context menu for provider views. Everything it does is a user action on the page. */
@@ -43,6 +45,14 @@ export function showViewContextMenu(
     if (provider) items.push({ label: `Open link in new ${provider.name} tab`, click: () => actions.openInNewTab(link, provider.id) });
     items.push({ label: 'Open link in system browser', click: () => actions.openExternal(link) });
     items.push({ label: 'Copy link address', click: () => void clipboard.writeText(link) });
+    sep();
+  }
+
+  if (params.selectionText.trim()) {
+    items.push(
+      { label: 'Save selection to Clips', click: () => actions.clip(false) },
+      { label: 'Save selection to Clips with a note…', click: () => actions.clip(true) },
+    );
     sep();
   }
 

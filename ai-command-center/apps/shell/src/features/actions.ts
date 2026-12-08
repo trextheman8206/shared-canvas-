@@ -1,6 +1,7 @@
-import type { ShortcutId } from '@acc/contracts';
+import type { ID, ShortcutId } from '@acc/contracts';
 import { focusedTab, getState, paneTabId, setState } from '@/core/store';
 import { host } from '@/shared/host';
+import { clipSelection } from './clips';
 import { copyPrompt, dispatchPrompt, stagePrompt } from './composer';
 import {
   activateByIndex,
@@ -16,13 +17,25 @@ import {
 } from './tabs';
 import { showToast } from './toast';
 
-/** One place that maps shortcut/palette actions to behaviour. */
-export function runAction(id: ShortcutId): void {
+/**
+ * One place that maps shortcut/palette actions to behaviour. `fromTabId` is set when the key
+ * was pressed inside that AI page (main forwarded it).
+ */
+export function runAction(id: ShortcutId, fromTabId: ID | null = null): void {
   const tab = focusedTab();
   switch (id) {
     case 'palette.open':
     case 'palette.openAlways':
-      setState((s) => ({ palette: { open: !s.palette.open, mode: 'all' } }));
+      setState((s) => ({ palette: { open: !s.palette.open || s.palette.mode !== 'all', mode: 'all', query: '' } }));
+      return;
+    case 'search.global':
+      setState((s) => ({ palette: { open: !s.palette.open || s.palette.mode !== 'search', mode: 'search', query: '' } }));
+      return;
+    case 'drawer.clips':
+      toggleDrawer('clips');
+      return;
+    case 'clip.selection':
+      void clipSelection(fromTabId);
       return;
     case 'tab.goto.1':
     case 'tab.goto.2':

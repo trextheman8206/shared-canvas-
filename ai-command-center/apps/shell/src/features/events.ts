@@ -1,6 +1,7 @@
 import type { ViewEvent } from '@acc/contracts';
 import { EMPTY_RUNTIME, getState, paneTabId, patchRuntime, patchTab, runtimeOf, setState, visiblePanes } from '@/core/store';
 import { runAction } from './actions';
+import { saveClipFromRequest } from './clips';
 import { openSession } from './tabs';
 
 /** Main-process view events → store. */
@@ -57,7 +58,10 @@ export function applyViewEvent(e: ViewEvent): void {
       return;
     }
     case 'shortcut':
-      runAction(e.actionId);
+      runAction(e.actionId, e.tabId);
+      return;
+    case 'clip-request':
+      void saveClipFromRequest(e);
       return;
     case 'open-request': {
       if (!e.providerId) return;

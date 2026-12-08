@@ -3,6 +3,9 @@ import { createJSONStorage, persist, subscribeWithSelector, type StateStorage } 
 import {
   DEFAULT_SETTINGS,
   type AppSettings,
+  type Clip,
+  type Favorite,
+  type Folder,
   type ID,
   type Note,
   type PinnedChat,
@@ -21,7 +24,7 @@ export type InternalPage = 'new-session' | 'prompts' | 'notes' | 'settings';
 export type PaneContent = { kind: 'tab'; tabId: ID } | { kind: 'page'; page: InternalPage };
 export type PaneIndex = 0 | 1;
 export type Panes = [PaneContent, PaneContent];
-export type DrawerTab = 'composer' | 'notes';
+export type DrawerTab = 'composer' | 'notes' | 'clips';
 export type NotesScope = 'chat' | 'space' | 'global';
 
 export const NEW_SESSION_PAGE: PaneContent = { kind: 'page', page: 'new-session' };
@@ -88,11 +91,14 @@ export interface AppState {
   profiles: Profile[];
   providers: Provider[];
   spaces: Space[];
+  folders: Folder[];
   tabs: Record<ID, Tab>;
   pinned: PinnedChat[];
+  favorites: Favorite[];
   templates: PromptTemplate[];
   history: PromptHistoryEntry[];
   notes: Note[];
+  clips: Clip[];
   settings: AppSettings;
   closedTabCount: number;
 
@@ -110,12 +116,20 @@ export interface AppState {
   runtime: Record<ID, TabRuntime>;
   memory: { liveViews: number; usedMB: number };
   overlay: { snapshots: Partial<Record<SlotId, string | null>>; viewsHidden: boolean };
-  palette: { open: boolean; mode: 'all' | 'sessions' };
+  /** 'search' runs full-text search over notes, clips, prompts, history, pinned chats and tabs. */
+  palette: { open: boolean; mode: 'all' | 'sessions' | 'search'; query: string };
   dialog: DialogState | null;
   toast: Toast | null;
   composer: ComposerState;
   selectedNoteId: ID | null;
   selectedTemplateId: ID | null;
+  selectedClipId: ID | null;
+  /** A clip saved "with a note": its note field takes focus. */
+  clipNoteFocusId: ID | null;
+  /** A folder whose name is being edited in the sidebar. */
+  renamingFolderId: ID | null;
+  /** The shortcut editor is recording a key press: global shortcuts pause. */
+  recordingShortcut: boolean;
 }
 
 const initialState: AppState = {
@@ -124,11 +138,14 @@ const initialState: AppState = {
   profiles: [],
   providers: [],
   spaces: [],
+  folders: [],
   tabs: {},
   pinned: [],
+  favorites: [],
   templates: [],
   history: [],
   notes: [],
+  clips: [],
   settings: DEFAULT_SETTINGS,
   closedTabCount: 0,
   sidebarOpen: true,
@@ -142,12 +159,16 @@ const initialState: AppState = {
   runtime: {},
   memory: { liveViews: 0, usedMB: 0 },
   overlay: { snapshots: {}, viewsHidden: false },
-  palette: { open: false, mode: 'all' },
+  palette: { open: false, mode: 'all', query: '' },
   dialog: null,
   toast: null,
   composer: { draftId: 'global', body: '', templateId: null, vars: {}, target: 'focused' },
   selectedNoteId: null,
   selectedTemplateId: null,
+  selectedClipId: null,
+  clipNoteFocusId: null,
+  renamingFolderId: null,
+  recordingShortcut: false,
 };
 
 /**
@@ -218,10 +239,33 @@ export function profileById(id: ID): Profile | undefined {
   return getState().profiles.find((p) => p.id === id);
 }
 
+const bySortKey = <T extends { sortKey: string }>(a: T, b: T) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0);
+
 export function tabsInSpace(s: Pick<AppState, 'tabs'>, spaceId: ID): Tab[] {
   return Object.values(s.tabs)
     .filter((t) => t.spaceId === spaceId)
-    .sort((a, b) => (a.sortKey < b.sortKey ? -1 : a.sortKey > b.sortKey ? 1 : 0));
+    .sort(bySortKey);
+}
+
+export function foldersInSpace(s: Pick<AppState, 'folders'>, spaceId: ID): Folder[] {
+  return s.folders.filter((f) => f.spaceId === spaceId).sort(bySortKey);
+}
+
+/**
+ * Tabs in sidebar order: each folder's tabs (folders in order), then loose tabs.
+ * With isibleOnly, tabs inside collapsed folders are left out (Alt+1…9 counts what you see).
+ */
+export function orderedTabs(s: Pick<AppState, 'tabs' | 'folders'>, spaceId: ID, visibleOnly = false): Tab[] {
+  const all = tabsInSpace(s, spaceId);
+  const folders = foldersInSpace(s, spaceId);
+  const known = new Set(folders.map((f) => f.id));
+  const out: Tab[] = [];
+  for (const f of folders) {
+    if (visibleOnly && f.collapsed) continue;
+    out.push(...all.filter((t) => t.folderId === f.id));
+  }
+  out.push(...all.filter((t) => !t.folderId || !known.has(t.folderId)));
+  return out;
 }
 
 export function paneTabId(s: Pick<AppState, 'panes'>, i: PaneIndex): ID | null {
