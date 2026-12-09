@@ -1,0 +1,11 @@
+node_modules/
+dist/
+out/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+tests/e2e/out/
+release/
+.chromium/
+apps/browser/tests/out/
+.ublock/

@@ -1,0 +1,51 @@
+{
+  "manifest_version": 3,
+  "name": "AI Command Center",
+  "short_name": "AI Command Center",
+  "version": "0.1.0",
+  "description": "Your AI chats, prompts, notes and clips, built into the browser.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt0LijS0g/2cFr4jywkWpG9b/nwd0oZWgz04pRNqoSm3LxSDCb4FonvXm431kzw1VG5AFbDgXsRyhAkl3iwdiFM0efkGaxuCBqM4/8fidadh5tU/jRzbfAte3uRS93auWdDrAJMz9A70qbQn5h3nQWWbEJs7kCwgM4QOt/Lp76nWwCnoxaUJR/vc9mKzkDkw2INtd+NM1wV8+zzziMLp7HQ9LdCzKLDUB5xU70N+19zqBSXN7B9ADFef13ra3cg+bCNiF7g/UnDodyhoSIFJQf8yvi63HO3P9ipy4Ef4Rp7zpWc/RL4FbLV/KGunMifheZQBNhZ/x9xE7QgMQhN4GJQIDAQAB",
+  "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "action": {
+    "default_title": "AI Command Center (Ctrl+Shift+K)",
+    "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png" }
+  },
+  "side_panel": { "default_path": "sidepanel.html" },
+  "chrome_url_overrides": { "newtab": "newtab.html" },
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["sidePanel", "storage", "unlimitedStorage", "contextMenus", "scripting", "tabs", "offscreen", "nativeMessaging", "alarms", "cookies", "downloads"],
+  "host_permissions": [
+    "https://gemini.google.com/*",
+    "https://copilot.microsoft.com/*",
+    "https://claude.ai/*",
+    "https://venice.ai/*",
+    "https://huggingface.co/*",
+    "https://www.perplexity.ai/*",
+    "https://character.ai/*",
+    "https://chatgpt.com/*",
+    "https://arena.ai/*",
+    "https://notebooklm.google.com/*",
+    "https://app.getrecall.ai/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "optional_host_permissions": ["https://*/*", "http://*/*", "<all_urls>"],
+  "web_accessible_resources": [
+    { "resources": ["startup.html", "icons/icon16.png"], "matches": ["file:///*"] }
+  ],
+  "commands": {
+    "_execute_action": {
+      "suggested_key": { "default": "Ctrl+Shift+K" },
+      "description": "Open AI Command Center"
+    },
+    "save-selection": {
+      "suggested_key": { "default": "Ctrl+Shift+S" },
+      "description": "Save the selected text to Clips"
+    },
+    "open-composer": {
+      "suggested_key": { "default": "Ctrl+Shift+Period" },
+      "description": "Open the prompt composer"
+    }
+  },
+  "minimum_chrome_version": "120"
+}

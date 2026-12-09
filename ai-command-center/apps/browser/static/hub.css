@@ -1,0 +1,31 @@
+﻿/* Code Hub: a GitHub-like view of the code kept in your cloud pool. */
+.hub { display: grid; grid-template-columns: 280px 1fr; height: 100vh; }
+.hub-side { border-right: 1px solid var(--border); padding: 14px; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+.hub-main { overflow: auto; padding: 18px 24px; display: flex; flex-direction: column; gap: 14px; }
+.hub h1 { font-size: 18px; margin: 0; display: flex; gap: 8px; align-items: center; }
+.hub h2 { font-size: 16px; margin: 0; }
+.project { text-align: left; display: flex; flex-direction: column; align-items: stretch; gap: 2px; padding: 8px 10px; background: var(--panel); border-color: var(--border); white-space: normal; }
+.project.on { border-color: var(--accent); background: var(--panel-2); }
+.files { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.files button { width: 100%; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: var(--panel); justify-content: flex-start; padding: 7px 12px; }
+.files button:hover { background: var(--panel-2); }
+.files button:last-child { border-bottom: 0; }
+.crumbs { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; font-size: 14px; }
+.crumbs button { padding: 2px 6px; }
+.code-view { border: 1px solid var(--border); border-radius: 8px; overflow: auto; background: #0b0c10; }
+.code-view table { border-collapse: collapse; font: 12.5px/1.55 ui-monospace, 'Cascadia Code', Consolas, monospace; width: 100%; }
+.code-view td.n { color: var(--faint); text-align: right; padding: 0 10px; user-select: none; width: 1%; white-space: nowrap; border-right: 1px solid var(--border); }
+.code-view td.c { padding: 0 12px; white-space: pre; }
+.readme { border: 1px solid var(--border); border-radius: 8px; padding: 6px 20px; background: var(--panel); line-height: 1.6; }
+.readme pre { background: #0b0c10; padding: 10px; border-radius: 6px; overflow: auto; }
+.commits .list-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.hub .tabs-row { display: flex; gap: 6px; }
+/* highlight.js (dark) */
+.hljs-keyword, .hljs-selector-tag, .hljs-built_in { color: #bb9af7; }
+.hljs-string, .hljs-attr-value, .hljs-template-string { color: #9ece6a; }
+.hljs-number, .hljs-literal { color: #ff9e64; }
+.hljs-comment, .hljs-quote { color: #565f89; font-style: italic; }
+.hljs-title, .hljs-function .hljs-title, .hljs-title.function_ { color: #7aa2f7; }
+.hljs-type, .hljs-title.class_ { color: #2ac3de; }
+.hljs-attr, .hljs-property, .hljs-variable { color: #73daca; }
+.hljs-meta, .hljs-tag { color: #f7768e; }
