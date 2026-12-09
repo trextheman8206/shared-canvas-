@@ -29,6 +29,8 @@ export interface Settings {
   quietpostEmail: string;
   /** Move finished downloads to your cloud pool (Settings → Cloud pool). */
   cloudDownloads?: boolean;
+  /** Let AI tools on this PC (Gemini CLI, Claude Desktop) use this browser (Settings → AI control). */
+  aiControl?: boolean;
 }
 
 /** One chat in a dataset: the turns as Markdown, ready to export as JSONL for training. */

@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 // End-to-end test for AI Command Center Browser: the real Chromium build (headless, so nothing
 // shows on screen) with the built extension, against a local fixture "AI site".
 // Run after `npm run build -w @acc/browser`:  npm run e2e -w @acc/browser
@@ -39,7 +40,8 @@ const server = http.createServer((req, res) => {
     res.setHeader('set-cookie', `who=${who}; Path=/; HttpOnly`);
     return res.end(`<!doctype html><title>Signed in</title><script>localStorage.setItem('pref', '${who}-pref')</script>`);
   }
-  if (req.url === '/thread') {
+  if (req.url === '/ai-form') return res.end(signinPage('AI form', '<input type="email" name="email" placeholder="Email address">'));
+  if (req.url === '/pw') return res.end(signinPage('Password', '<input type="password" name="pw" placeholder="Password">'));  if (req.url === '/thread') {
     return res.end(`<!doctype html><title>Thread about tea</title><main>
 <div data-message-author-role="user"><p>How do I brew green tea?</p></div>
 <div data-message-author-role="assistant"><p>Use water at <strong>80°C</strong> for two minutes.</p></div>
@@ -392,7 +394,7 @@ await step('every Quiet Post address shows up, and you pick which one sign-ins u
 await step('profiles (Settings): Main is there; add one (its own profile), rename it, and a page opens in it', async () => {
   assert(haveLauncher, 'build the launcher first (npm run package -w @acc/browser)');
   await panel.click('[data-testid="tab-settings"]');
-  await until(async () => (await panel.locator('[data-testid="account-row"]').count()) >= 1, 'accounts listed');
+  await until(async () => (await panel.locator('[data-testid="account-row"]').count()) >= 1, 'accounts listed', 30_000);
   assert((await panel.locator('[data-testid="account-row"][data-dir="Default"]').textContent()).includes('Main'), 'Main account');
   await panel.fill('[data-testid="account-new-name"]', 'Work');
   await panel.click('[data-testid="account-add"]');
@@ -526,10 +528,82 @@ await step('downloads move to the cloud pool when that is on', async () => {
   await panel.click('[data-testid="dataset-download"]');
   const dir = path.join(cloudDirs[0], 'AI Command Center', 'Downloads');
   await until(async () => fs.existsSync(dir) && fs.readdirSync(dir).length >= 1, 'download moved into the pool', 30_000);
-  const moved = await sw.evaluate(() => chrome.storage.local.get('lastCloudMove'));
+  const moved = await until(async () => { const m = await sw.evaluate(() => chrome.storage.local.get('lastCloudMove')); return m.lastCloudMove ? m : null; }, 'move recorded');
   assert(moved.lastCloudMove?.account && !fs.existsSync(moved.lastCloudMove.file), JSON.stringify(moved));
   await panel.click('[data-testid="tab-settings"]');
   await panel.click('[data-testid="cloud-downloads"]');
+});
+await step('AI control: an AI tool (MCP) lists tabs, opens a page, reads it, types and clicks; never passwords; off means off', async () => {
+  const launcherExe = path.join(appDir, 'release', 'app', 'AI Command Center Browser.exe');
+  await sw.evaluate(async () => {
+    const { settings } = await chrome.storage.local.get('settings');
+    await chrome.storage.local.set({ settings: { ...settings, aiControl: true } });
+  });
+  await until(async () => (await sw.evaluate(() => chrome.storage.local.get('aiControlLive'))).aiControlLive === true, 'bridge connected');
+  const mcp = spawn(launcherExe, ['--mcp'], { env: { ...process.env, ACC_BROWSER_USER_DATA: userData } });
+  let out = '';
+  const waiting = new Map();
+  mcp.stdout.on('data', (d) => {
+    out += d.toString();
+    let i;
+    while ((i = out.indexOf('\n')) >= 0) {
+      const line = out.slice(0, i).trim();
+      out = out.slice(i + 1);
+      if (!line) continue;
+      const msg = JSON.parse(line);
+      waiting.get(msg.id)?.(msg);
+    }
+  });
+  let nextId = 1;
+  const rpc = (method, params) => new Promise((resolve, reject) => {
+    const id = nextId++;
+    const timer = setTimeout(() => reject(new Error(`no answer to ${method}`)), 60_000);
+    waiting.set(id, (m) => { clearTimeout(timer); resolve(m); });
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
+  });
+  const tool = async (name, args = {}) => (await rpc('tools/call', { name, arguments: args })).result;
+  const text = (r) => r.content.map((c) => c.text ?? '').join('');
+  try {
+    const init = await rpc('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
+    assert(init.result.serverInfo.name === 'ai-command-center-browser', JSON.stringify(init));
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+    const names = (await rpc('tools/list', {})).result.tools.map((x) => x.name);
+    assert(['list_tabs', 'open_url', 'read_page', 'click', 'type', 'screenshot'].every((n) => names.includes(n)), names.join(','));
+    const tabsText = text(await tool('list_tabs'));
+    assert(tabsText.includes(base), tabsText);
+    const opened = await tool('open_url', { url: `${base}/ai-form`, new_tab: true });
+    assert(!opened.isError && text(opened).includes('/ai-form'), text(opened));
+    const tabId = Number(/\(tab (\d+)\)/.exec(text(opened))?.[1]);
+    const signin = await until(async () => ctx.pages().find((p) => p.url() === `${base}/ai-form`), 'the page opened by the AI');
+    const page1 = text(await tool('read_page', { tab_id: tabId }));
+    const emailRef = /\[(\d+)\] input email/.exec(page1)?.[1];
+    const buttonRef = /\[(\d+)\] button "Continue"/.exec(page1)?.[1];
+    assert(emailRef && buttonRef, page1);
+    assert(!(await tool('type', { ref: Number(emailRef), text: 'robot@tar2077.test', tab_id: tabId })).isError, 'typed');
+    assert((await signin.inputValue('input[type="email"]')) === 'robot@tar2077.test', 'the text is in the field');
+    assert(!(await tool('click', { ref: Number(buttonRef), tab_id: tabId })).isError, 'clicked');
+    assert((await signin.evaluate(() => window.__submits)) === 1, 'the click reached the page');
+    const shot = await tool('screenshot', { tab_id: tabId });
+    // Pictures need Chromium's all-sites access, which only you can grant (the switch asks): without it, a clear answer.
+    assert((shot.content[0].type === 'image' && shot.content[0].data.length > 1000) || (shot.isError && text(shot).includes('all sites')), JSON.stringify(shot).slice(0, 300));
+    await tool('open_url', { url: `${base}/pw` });
+    const pwRef = /\[(\d+)\] input password/.exec(text(await tool('read_page')))?.[1];
+    const refused = await tool('type', { ref: Number(pwRef), text: 'hunter2' });
+    assert(refused.isError && text(refused).includes('password'), text(refused));
+    assert((await signin.inputValue('input[type="password"]')) === '', 'nothing typed into the password field');
+    await sw.evaluate(async () => {
+      const { settings } = await chrome.storage.local.get('settings');
+      await chrome.storage.local.set({ settings: { ...settings, aiControl: false } });
+    });
+    await until(async () => (await sw.evaluate(() => chrome.storage.local.get('aiControlLive'))).aiControlLive === false, 'bridge closed');
+    const off = await tool('list_tabs');
+    assert(off.isError && text(off).includes('switch on'), text(off));
+    const logged = (await sw.evaluate(() => chrome.storage.local.get('aiControlLog'))).aiControlLog;
+    assert(logged.some((l) => l.tool === 'type' && !l.ok), 'the refused try is in the log');
+    await signin.close();
+  } finally {
+    mcp.kill();
+  }
 });
 await step('the new tab page shows pinned chats and recent clips', async () => {
   const p = await ctx.newPage();

@@ -27,7 +27,7 @@
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],
-  "optional_host_permissions": ["https://*/*", "http://*/*"],
+  "optional_host_permissions": ["https://*/*", "http://*/*", "<all_urls>"],
   "web_accessible_resources": [
     { "resources": ["startup.html", "icons/icon16.png"], "matches": ["file:///*"] }
   ],

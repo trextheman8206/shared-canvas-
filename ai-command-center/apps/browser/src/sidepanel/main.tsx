@@ -12,6 +12,7 @@ import { useCurrentPage, useStore, useToast } from '../ui/hooks';
 import { Composer, Prompts } from './composer';
 import { AccountsPanel, ChatTools } from './extras';
 import { PanelHeader, PanelSidePicker } from './header';
+import { AiControlPanel } from './ai-control';
 import { CloudPanel, CloudSearch } from './cloud';
 import { DatasetsTab } from './datasets';
 import { AddAiForm, AddAiTile } from '../ui/add-ai';
@@ -236,6 +237,9 @@ function SettingsTab({ toast }: { toast: (m: string) => void }) {
           </option>
         ))}
       </select>
+
+      <h3>AI control</h3>
+      <AiControlPanel toast={toast} />
 
       <h3>Cloud pool</h3>
       <CloudPanel toast={toast} />

@@ -188,6 +188,15 @@ static class Accounts
             try
             {
                 var req = Json.Deserialize<Dictionary<string, object>>(Encoding.UTF8.GetString(body)) ?? new Dictionary<string, object>();
+                if (Str(req, "type") == "bridge-open")
+                {
+                    // AI control switched on: from now on this helper relays AI tools' requests.
+                    var ok = Encoding.UTF8.GetBytes(Json.Serialize(Ok()));
+                    output.Write(BitConverter.GetBytes(ok.Length), 0, 4);
+                    output.Write(ok, 0, ok.Length);
+                    output.Flush();
+                    return Bridge.Serve(input, output);
+                }
                 reply = Handle(req);
             }
             catch (Exception e) { reply = Fail(e.Message); }

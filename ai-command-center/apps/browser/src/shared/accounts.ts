@@ -18,7 +18,7 @@ export interface Account {
 
 type Reply = { ok: true; [k: string]: unknown } | { ok: false; error: string };
 
-async function hostName(): Promise<string> {
+export async function hostName(): Promise<string> {
   const { settings } = (await chrome.storage.local.get('settings')) as { settings?: { accountsHost?: string } };
   const name = settings?.accountsHost;
   return name && /^[a-z0-9_.]+$/.test(name) ? name : BROWSER_HOST;

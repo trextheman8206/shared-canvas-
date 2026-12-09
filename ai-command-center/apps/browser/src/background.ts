@@ -1,6 +1,7 @@
 import { ulid } from 'ulid';
 import { chatKey, parseVariables, type Clip, type PromptTemplate } from '@acc/contracts';
 import { showPanelTab } from './shared/actions';
+import { syncBridge } from './shared/bridge';
 import { moveToCloud } from './shared/cloud';
 import { load, update } from './shared/db';
 import { readSelection, type PageSelection } from './shared/page';
@@ -210,4 +211,11 @@ chrome.downloads.onChanged.addListener((delta) => {
     const r = await moveToCloud(item.filename);
     await chrome.storage.local.set({ lastCloudMove: { file: item.filename, at: Date.now(), ...r } });
   })();
+});
+// AI control (Settings → AI control): keep the connection for AI tools open while it's on.
+void syncBridge();
+chrome.runtime.onStartup.addListener(() => void syncBridge());
+chrome.alarms.onAlarm.addListener(() => void syncBridge());
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes['settings']) void syncBridge();
 });

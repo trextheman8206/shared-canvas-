@@ -92,6 +92,12 @@ static class Launcher
             try { return PanelSide.Restart(); }
             catch (Exception) { return 5; }
         }
+        // The MCP server an AI tool (Gemini CLI, Claude Desktop) starts to use this browser.
+        if (args.Length >= 1 && args[0] == "--mcp")
+        {
+            try { return Bridge.ServeMcp(); }
+            catch (Exception) { return 6; }
+        }
         // Saves a cloud account after you signed in (started by the cloud pool, on its own).
         if (args.Length >= 4 && args[0] == "--cloud-finish")
         {
