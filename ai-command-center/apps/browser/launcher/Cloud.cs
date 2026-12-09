@@ -294,18 +294,32 @@ static class Cloud
         }
         // config_refresh_token false: we already have the sign-in, so rclone mustn't start another one.
         var r = Run("config create " + name + " " + kind + " token " + Q(m.Groups[1].Value) + " config_refresh_token false --non-interactive", 120000);
-        // Questions rclone still has (OneDrive: which drive) get its suggested answer.
-        for (int round = 0; round < 10 && r.Exit == 0; round++)
+        // Questions rclone still has get answered: for OneDrive's "which drive", the one called
+        // "OneDrive" (your main drive) first; if a choice is refused, the next one.
+        var tried = new HashSet<string>();
+        for (int round = 0; round < 12 && r.Exit == 0; round++)
         {
             Dictionary<string, object> q;
-            try { q = Json.Deserialize<Dictionary<string, object>>(r.Out); }
+            try
+            {
+                int start = r.Out.IndexOf('{'), end = r.Out.LastIndexOf('}');
+                q = start >= 0 && end > start ? Json.Deserialize<Dictionary<string, object>>(r.Out.Substring(start, end - start + 1)) : null;
+            }
             catch (Exception) { break; }
             string state = q != null && q.ContainsKey("State") ? Convert.ToString(q["State"]) : "";
             if (string.IsNullOrEmpty(state)) break;
             var option = q.ContainsKey("Option") ? q["Option"] as Dictionary<string, object> : null;
-            string answer = option != null && option.ContainsKey("Default") ? Convert.ToString(option["Default"]) : "";
+            var choices = new List<string>();
             var examples = option != null && option.ContainsKey("Examples") ? option["Examples"] as System.Collections.ArrayList : null;
-            if (answer.Length == 0 && examples != null && examples.Count > 0) answer = Convert.ToString(((Dictionary<string, object>)examples[0])["Value"]);
+            if (examples != null)
+                foreach (Dictionary<string, object> ex in examples)
+                    if (Convert.ToString(ex.ContainsKey("Help") ? ex["Help"] : "").StartsWith("OneDrive", StringComparison.OrdinalIgnoreCase)) choices.Add(Convert.ToString(ex["Value"]));
+            if (option != null && option.ContainsKey("Default") && option["Default"] != null)
+                choices.Add(option["Default"] is bool ? ((bool)option["Default"] ? "true" : "false") : Convert.ToString(option["Default"]));
+            if (examples != null)
+                foreach (Dictionary<string, object> ex in examples) choices.Add(Convert.ToString(ex["Value"]));
+            string answer = choices.FirstOrDefault(c => !tried.Contains(state + "|" + c)) ?? "";
+            tried.Add(state + "|" + answer);
             r = Run("config update " + name + " --continue --state " + Q(state) + " --result " + Q(answer) + " --non-interactive", 120000);
         }
         File.WriteAllText(result, "exit " + r.Exit + "\n" + r.Out + "\n" + r.Err);
@@ -443,8 +457,13 @@ static class Cloud
         {
             string account = Accounts.Str(req, "account"), path = Accounts.Str(req, "path");
             string rel = SafeRelative(path);
-            if (rel == null) return Accounts.Fail("No file.");
             var local = LocalOnes().FirstOrDefault(a => a.Name == account);
+            if (rel == null && local != null)
+            {
+                Process.Start("explorer.exe", Q(local.LocalPath)); // the folder itself (e.g. G:\My Drive)
+                return Accounts.Ok();
+            }
+            if (rel == null) return Accounts.Fail("No file.");
             string letter = MountedLetter();
             string full = local != null ? Path.Combine(local.LocalPath, rel.Replace('/', '\\')) : letter != null ? letter + "\\" + rel.Replace('/', '\\') : null;
             if (full == null) return Accounts.Fail("Start the cloud drive first (Settings → Cloud pool), then it opens there.");

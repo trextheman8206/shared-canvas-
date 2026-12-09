@@ -13,7 +13,7 @@ import { Composer, Prompts } from './composer';
 import { AccountsPanel, ChatTools } from './extras';
 import { PanelHeader, PanelSidePicker } from './header';
 import { AiControlPanel } from './ai-control';
-import { CloudPanel, CloudSearch } from './cloud';
+import { CloudPanel, CloudSearch, CloudTiles } from './cloud';
 import { DatasetsTab } from './datasets';
 import { AddAiForm, AddAiTile } from '../ui/add-ai';
 import { Clips, Notes } from './library';
@@ -99,6 +99,9 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
         <AddAiTile open={adding} onClick={() => setAdding((v) => !v)} />
       </div>
       {adding ? <AddAiForm ais={ais} onClose={() => setAdding(false)} toast={toast} /> : null}
+
+      <h3>Your clouds</h3>
+      <CloudTiles toast={toast} />
 
       <h3>Pinned chats</h3>
       {pinned.map((p) => {

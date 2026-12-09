@@ -508,6 +508,10 @@ await step('datasets: a chat becomes training data (who said what), downloadable
 await step('cloud pool: accounts biggest first, a dataset saved to the first with room, found by cloud search', async () => {
   await panel.click('[data-testid="tab-settings"]');
   await until(async () => (await panel.locator('[data-testid="cloud-account"]').count()) === 2, 'both pretend cloud accounts listed');
+  await panel.click('[data-testid="tab-home"]');
+  await until(async () => (await panel.locator('[data-testid="cloud-tile"]').count()) === 2, 'a tile per cloud under the AIs', 20_000);
+  assert((await panel.locator('[data-testid="cloud-tile-add"]').count()) === 1, 'and a + tile to add one');
+  await panel.locator('[data-testid="cloud-tiles"]').screenshot({ path: path.join(outDir, '07-cloud-tiles.png') });
   await panel.click('[data-testid="tab-datasets"]');
   await panel.click('[data-testid="dataset-cloud"]');
   const saved = path.join(cloudDirs[0], 'AI Command Center', 'Datasets', 'tea-set.jsonl');

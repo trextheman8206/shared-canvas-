@@ -128,3 +128,7 @@ mark { background: rgba(122, 162, 247, 0.3); color: var(--text); border-radius: 
 .meter { height: 4px; border-radius: 2px; background: var(--panel-3); overflow: hidden; }
 .meter > div { height: 100%; background: var(--accent); }
 .row.wrap { flex-wrap: wrap; }
+
+.cloud-tile { align-items: center; }
+.cloud-icon { color: var(--ok); }
+

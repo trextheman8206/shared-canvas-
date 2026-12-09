@@ -1,7 +1,8 @@
 import { Cloud, FolderOpen, HardDrive, Plus, RefreshCw, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { update, type Settings } from '../shared/db';
-import { addCloud, CLOUD_KINDS, cloudSearch, cloudStatus, mountCloud, openCloudDrive, openCloudFile, removeCloud, size, unmountCloud, type CloudHit, type CloudStatus } from '../shared/cloud';
+import { openUrl } from '../shared/actions';
+import { addCloudAccount, cachedCloudStatus, CLOUD_KINDS, CLOUD_SITES, cloudName, cloudSearch, cloudStatus, mountCloud, openCloudDrive, openCloudFile, removeCloud, size, unmountCloud, type CloudAccount, type CloudHit, type CloudStatus } from '../shared/cloud';
 import { useStore } from '../ui/hooks';
 
 /** Settings → Cloud pool: your cloud accounts (biggest first), the drive, and where downloads go. */
@@ -10,7 +11,6 @@ export function CloudPanel({ toast }: { toast: (m: string) => void }) {
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const waiting = useRef<number | null>(null);
 
   const refresh = async () => {
     const s = await cloudStatus();
@@ -23,38 +23,13 @@ export function CloudPanel({ toast }: { toast: (m: string) => void }) {
   };
   useEffect(() => {
     void refresh();
-    return () => {
-      if (waiting.current) clearInterval(waiting.current);
-    };
   }, []);
 
   const add = async (kind: string, label: string) => {
     setBusy(true);
-    const r = await addCloud(kind);
+    await addCloudAccount(kind, label, status?.accounts.length ?? 0, toast, setStatus);
     setBusy(false);
-    if ('error' in r) return toast(r.error);
-    await chrome.tabs.create({ url: r.url });
-    toast(`Sign in to the ${label} account you want to add in the new tab. It shows up here when you're done.`);
-    // Watch for it for a few minutes.
-    const before = status?.accounts.length ?? 0;
-    let tries = 0;
-    if (waiting.current) clearInterval(waiting.current);
-    waiting.current = window.setInterval(() => {
-      tries++;
-      void refresh().then((s) => {
-        if ((!('error' in s) && s.accounts.length > before) || tries > 60) {
-          clearInterval(waiting.current!);
-          waiting.current = null;
-          if (!('error' in s) && s.accounts.length > before) {
-            toast(`${label} added to your cloud pool.`);
-            // You asked for downloads to go to the clouds: on with your first account (switch off below).
-            if (before === 0) void update('settings', (x): Settings => ({ ...x, cloudDownloads: true }));
-          }
-        }
-      });
-    }, 3000);
   };
-
   if (error) return <p className="hint">{error.includes('not found') ? "The cloud pool needs the app's launcher: open the browser from its Start menu shortcut." : error}</p>;
   if (!status) return <p className="hint">Checking your clouds…</p>;
   const total = status.accounts.reduce((n, a) => n + Math.max(0, a.total), 0);
@@ -69,7 +44,7 @@ export function CloudPanel({ toast }: { toast: (m: string) => void }) {
           <div className="row">
             <Cloud size={14} className="accent" />
             <span className="grow clamp-1">
-              {a.label} <small className="muted">{a.path ? '' : a.name}</small>
+              {cloudName(a)}
             </span>
             <small className="muted">{a.total < 0 ? 'size unknown (used last)' : `${size(a.used)} of ${size(a.total)}`}</small>
             {a.path ? null : (
@@ -174,6 +149,77 @@ export function CloudSearch({ q, toast }: { q: string; toast: (m: string) => voi
           </small>
         </button>
       ))}
+    </div>
+  );
+}
+
+/** Home → "Your clouds": a tile per cloud account (click to open it), and "+" to add one. */
+export function CloudTiles({ toast }: { toast: (m: string) => void }) {
+  const [status, setStatus] = useState<CloudStatus | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    void cachedCloudStatus().then((s) => s && setStatus((cur) => cur ?? s));
+    void cloudStatus().then((s) => !('error' in s) && setStatus(s));
+  }, []);
+  if (!status) return <small className="muted">Checking your clouds…</small>;
+
+  const open = (a: CloudAccount) => {
+    if (a.path) void openCloudFile({ account: a.name, label: a.label, path: '', size: 0, modified: '' }).then((e) => e && toast(e));
+    else if (CLOUD_SITES[a.kind]) void openUrl(CLOUD_SITES[a.kind]!, true);
+  };
+  const total = status.accounts.reduce((n, a) => n + Math.max(0, a.total), 0);
+  const free = status.accounts.reduce((n, a) => n + Math.max(0, a.free), 0);
+
+  return (
+    <div className="stack" data-testid="cloud-tiles">
+      <div className="ai-grid">
+        {status.accounts.map((a) => (
+          <button key={a.name} type="button" className="ai-tile cloud-tile" title={a.path ? `Open ${a.path}` : `Open ${a.label} (${a.name})`} onClick={() => open(a)} data-testid="cloud-tile">
+            <span className="add-plus cloud-icon" style={{ width: 26, height: 26 }} aria-hidden>
+              <Cloud size={15} />
+            </span>
+            <span className="stack grow" style={{ gap: 2, minWidth: 0 }}>
+              <span className="clamp-1">{cloudName(a)}</span>
+              <small className="muted clamp-1">{a.total < 0 ? 'size unknown' : a.free <= 0 ? `full (${size(a.total)})` : `${size(a.free)} free of ${size(a.total)}`}</small>
+              <span className="meter">
+                <span style={{ display: 'block', width: `${a.total > 0 ? Math.min(100, (100 * a.used) / a.total) : 0}%` }} />
+              </span>
+            </span>
+          </button>
+        ))}
+        <button type="button" className={`ai-tile add-tile${adding ? ' on' : ''}`} onClick={() => setAdding((v) => !v)} disabled={!status.rclone} data-testid="cloud-tile-add">
+          <span className="add-plus" style={{ width: 26, height: 26 }} aria-hidden>
+            <Plus size={16} />
+          </span>
+          <span className="clamp-1">Add a cloud</span>
+        </button>
+      </div>
+      {adding ? (
+        <div className="row wrap card">
+          {CLOUD_KINDS.map(([kind, label]) => (
+            <button
+              key={kind}
+              type="button"
+              disabled={busy}
+              onClick={() => {
+                setBusy(true);
+                void addCloudAccount(kind, label, status.accounts.length, toast, setStatus).then(() => {
+                  setBusy(false);
+                  setAdding(false);
+                });
+              }}
+            >
+              <Plus size={13} /> {label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {status.accounts.length ? (
+        <small className="muted">
+          Together: {size(free)} free of {size(total)}. Things the app saves go to the biggest one with room.
+        </small>
+      ) : null}
     </div>
   );
 }
