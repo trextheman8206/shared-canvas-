@@ -1,8 +1,16 @@
-// The browser's first tab arrives here once the extension has loaded (from the launcher's local
-// start page). Swap this tab for a fresh new tab in the same spot: the new-tab page is ours now,
-// and the address bar shows a normal new tab instead of this page's address.
+// A window's first tab arrives here once the extension has loaded (from the launcher's local start
+// page). It notes which account (Chromium profile) this window is, then either goes on to the page
+// the launcher asked for (`then`), or swaps itself for a fresh new tab: ours, with a clean address bar.
 void (async () => {
+  const params = new URLSearchParams(location.search);
+  const profile = params.get('profile');
+  if (profile && /^(Default|Profile \d{1,3})$/.test(profile)) await chrome.storage.local.set({ account: profile });
+  const then = params.get('then');
   const self = await chrome.tabs.getCurrent();
+  if (then && /^https?:\/\//i.test(then)) {
+    location.replace(then);
+    return;
+  }
   if (self?.id === undefined) {
     location.replace('newtab.html');
     return;

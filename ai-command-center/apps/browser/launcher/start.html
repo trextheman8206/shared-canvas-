@@ -22,7 +22,8 @@
   setTimeout(function () { document.body.className = 'slow'; }, 1200);
   function check() {
     var img = new Image();
-    img.onload = function () { location.replace('chrome-extension://' + ID + '/startup.html'); };
+    // Pass the account (and any page to open) on to the extension's startup page.
+    img.onload = function () { location.replace('chrome-extension://' + ID + '/startup.html' + location.search); };
     img.onerror = function () {
       if (++tries < 150) setTimeout(check, 100);
       else document.getElementById('msg').textContent = 'AI Command Center did not load. Close the browser and open it again.';

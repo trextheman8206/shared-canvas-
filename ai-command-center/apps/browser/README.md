@@ -11,8 +11,19 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
 ## What it adds
 
 - **New tab page:** a search/address box, one-click tiles for every AI (Gemini, Copilot,
-  Claude, Venice, HuggingChat, Perplexity, Character.AI, ChatGPT, and your own), your pinned
-  chats and your recent clips.
+  Claude, Venice, HuggingChat, Perplexity, Character.AI, ChatGPT, NotebookLM, Recall, and your
+  own), your pinned chats and your recent clips.
+  - An AI that's already open is switched to rather than opened again. Ctrl+click opens another.
+- **Accounts:** Main, Account 2, Account 3… for every site. Each account is its own browser
+  profile with its own sign-ins, in its own window.
+  - Add, rename and switch accounts in the panel. *Open page here* opens the page you're on in
+    another account.
+  - Notes and clips are kept per account.
+  - The launcher (`launcher/Accounts.cs`) does this as the extension's native messaging helper
+    `com.aicommandcenter.browser`, and registers itself each time the browser starts.
+- **Move a chat:** *Save whole chat* downloads the conversation on the page as Markdown.
+  *Continue this chat in…* opens (or switches to) another AI and pastes the chat into its message
+  box, ready for you to send.
 - **AI Command Center side panel** (toolbar button or Ctrl+Shift+K):
   - **AIs:** open any AI, pin the chat you're on, save the selection, and add your own AI
     (Open WebUI, a local server).
@@ -22,8 +33,9 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
   - **Clips:** right-click selected text → *Save selection to Clips*, or press Ctrl+Shift+S.
     Bold, lists, tables and code are kept as Markdown. Clips have tags, notes and stars.
   - **Prompts:** your prompt library. **Search:** across notes, clips, prompts and history.
-  - **Settings:** export or import JSON (exports from the desktop app import too), the new-tab
-    search engine, and keyboard shortcuts.
+  - **Settings:** export or import JSON (exports from the desktop app import too), which Quiet
+    Post address sign-ins use, the panel's side (left or right), the new-tab search engine, and
+    keyboard shortcuts.
 
 - **Sign in with Quiet Post:** on a site's "continue with email" page, the panel fills in your
   Quiet Post address instead of Gmail. When Quiet Post gets the sign-in email, the panel shows the

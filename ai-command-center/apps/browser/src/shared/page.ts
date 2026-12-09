@@ -40,6 +40,21 @@ export function insertPrompt(text: string): InsertResult {
   return { ok: false, how: 'blocked' };
 }
 
+export interface Conversation {
+  title: string;
+  url: string;
+  html: string;
+  text: string;
+}
+
+/** The whole chat on the page (its main area), for saving or carrying over to another AI. */
+export function readConversation(): Conversation {
+  const root = (document.querySelector('main') as HTMLElement | null) ?? document.body;
+  const clone = root.cloneNode(true) as HTMLElement;
+  clone.querySelectorAll('script, style, noscript, svg, button, textarea, input, select, nav, footer, [contenteditable="true"], [role="textbox"]').forEach((n) => n.remove());
+  return { title: document.title, url: location.href, html: clone.innerHTML, text: (root.innerText || clone.textContent || '').trim() };
+}
+
 export interface FillResult {
   ok: boolean;
   how: 'email' | 'code' | 'code-boxes' | 'no-field';

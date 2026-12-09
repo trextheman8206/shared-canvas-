@@ -1,7 +1,7 @@
 import { PanelRight, Search } from 'lucide-react';
 import { StrictMode, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { openUrl } from '../shared/actions';
+import { openAi, openUrl } from '../shared/actions';
 import { addressOrSearch, aiForUrl, allAis } from '../shared/providers';
 import { AiBadge, Empty, timeAgo } from '../ui/common';
 import { useStore } from '../ui/hooks';
@@ -39,7 +39,17 @@ function NewTab() {
 
       <div className="ai-row">
         {ais.map((a) => (
-          <button key={a.id} type="button" className="ai-big" data-testid={`newtab-ai-${a.slug}`} title={a.homeUrl} onClick={() => void openUrl(a.homeUrl, true)}>
+          <button
+            key={a.id}
+            type="button"
+            className="ai-big"
+            data-testid={`newtab-ai-${a.slug}`}
+            title={`${a.homeUrl}\nSwitches to it if it's already open. Ctrl+click: open another one.`}
+            onClick={(e) => {
+              const newTab = e.ctrlKey || e.shiftKey;
+              void chrome.tabs.getCurrent().then((self) => openAi(a, { newTab, ...(self?.id !== undefined && !newTab ? { fromTabId: self.id } : {}) }));
+            }}
+          >
             <AiBadge ai={a} size={40} />
             <span className="clamp-1">{a.name}</span>
           </button>

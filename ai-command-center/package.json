@@ -18,7 +18,7 @@
     "e2e": "node tests/e2e/smoke.mjs",
     "e2e:packaged": "node tests/e2e/packaged.mjs",
     "browser": "npm run build -w @acc/browser && npm run package -w @acc/browser",
-    "browser:e2e": "npm run build -w @acc/browser && npm run e2e -w @acc/browser",
+    "browser:e2e": "npm run package -w @acc/browser && npm run e2e -w @acc/browser",
     "browser:install": "npm run browser && powershell -NoProfile -ExecutionPolicy Bypass -File apps/browser/scripts/install.ps1"
   },
   "devDependencies": {

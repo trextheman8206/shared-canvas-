@@ -1,6 +1,12 @@
 // AI Command Center Browser launcher: starts the bundled Chromium with this app's own browser
 // profile and the AI Command Center extension built in. Compiled by scripts/package.mjs with the
 // C# compiler that ships with Windows (.NET Framework 4), so it needs no install of its own.
+//
+// It has three jobs:
+//   (no args / web addresses)          open the browser (Main account) or a new window of it
+//   --apply-icon <file> <icon.ico>     put the app icon into Chromium (installer, updater)
+//   chrome-extension://<id>/ …         Chromium starts it as the extension's native messaging
+//                                      helper for accounts (see Accounts.cs)
 using System;
 using System.Diagnostics;
 using System.IO;
@@ -15,8 +21,10 @@ using System.Windows.Forms;
 
 static class Launcher
 {
+    public const string ExtensionId = "adkclcpjhikhcjohjlbkjcokimnebhgo";
+
     // Windows command-line quoting, so each argument reaches Chromium unchanged.
-    static string Quote(string a)
+    public static string Quote(string a)
     {
         if (a.Length > 0 && a.IndexOfAny(new[] { ' ', '\t', '"' }) < 0) return a;
         var sb = new StringBuilder("\"");
@@ -32,6 +40,41 @@ static class Launcher
         return sb.ToString();
     }
 
+    public static string AppDir { get { return AppDomain.CurrentDomain.BaseDirectory; } }
+    public static string Chrome { get { return Path.Combine(AppDir, "chromium", "chrome.exe"); } }
+
+    /** The browser's user-data folder (tests point ACC_BROWSER_USER_DATA at a throwaway one). */
+    public static string UserData
+    {
+        get
+        {
+            string data = Environment.GetEnvironmentVariable("ACC_BROWSER_USER_DATA");
+            if (string.IsNullOrEmpty(data))
+                data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AI Command Center Browser", "User Data");
+            return data;
+        }
+    }
+
+    /** The switches every start uses: this app's profile folder, the built-in extension, no first-run pages. */
+    public static string Flags()
+    {
+        var flags = new StringBuilder();
+        flags.Append(Quote("--user-data-dir=" + UserData)).Append(' ');
+        flags.Append(Quote("--load-extension=" + Path.Combine(AppDir, "extension"))).Append(' ');
+        flags.Append("--no-default-browser-check --no-first-run");
+        return flags.ToString();
+    }
+
+    /** The local start page that waits for the extension, then opens `then` (or a new tab) in that account. */
+    public static string StartPage(string profileDir, string then)
+    {
+        string start = Path.Combine(AppDir, "start.html");
+        if (!File.Exists(start)) return then;
+        string url = new Uri(start).AbsoluteUri + "?profile=" + Uri.EscapeDataString(profileDir);
+        if (!string.IsNullOrEmpty(then)) url += "&then=" + Uri.EscapeDataString(then);
+        return url;
+    }
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -41,25 +84,23 @@ static class Launcher
             try { return IconPatch.Apply(args[1], args[2]); }
             catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; }
         }
-        string dir = AppDomain.CurrentDomain.BaseDirectory;
-        string chrome = Path.Combine(dir, "chromium", "chrome.exe");
-        string extension = Path.Combine(dir, "extension");
-        // Tests point this at a throwaway folder; normally it's the user's own profile folder.
-        string data = Environment.GetEnvironmentVariable("ACC_BROWSER_USER_DATA");
-        if (string.IsNullOrEmpty(data))
-            data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AI Command Center Browser", "User Data");
-        if (!File.Exists(chrome))
+        // Chromium starts native messaging helpers with the calling extension's origin first.
+        if (args.Length >= 1 && args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase))
         {
-            MessageBox.Show("Chromium is missing from " + Path.Combine(dir, "chromium") + ".\nRun \"Update AI Command Center Browser\" from the Start menu to get it back.", "AI Command Center Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (args[0].TrimEnd('/') != "chrome-extension://" + ExtensionId) return 3;
+            return Accounts.Serve();
+        }
+
+        if (!File.Exists(Chrome))
+        {
+            MessageBox.Show("Chromium is missing from " + Path.Combine(AppDir, "chromium") + ".\nRun \"Update AI Command Center Browser\" from the Start menu to get it back.", "AI Command Center Browser", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
-        var flags = new StringBuilder();
-        flags.Append(Quote("--user-data-dir=" + data)).Append(' ');
-        flags.Append(Quote("--load-extension=" + extension)).Append(' ');
-        // Skip Chromium's own welcome and "sign in to Chromium" pages: the app has its own start page.
-        flags.Append("--no-default-browser-check --no-first-run");
+        // Let the extension reach this launcher for accounts (refreshed on every start, so it
+        // survives moves and reinstalls).
+        try { Accounts.Register(); } catch (Exception) { /* accounts just won't be available */ }
 
-        var line = new StringBuilder(flags.ToString());
+        var line = new StringBuilder(Flags()).Append(" --profile-directory=Default");
         // Only web addresses are passed on (e.g. a link opened with this browser), plus the one switch
         // the updater uses to bring your tabs back after it restarts the browser.
         bool opensSomething = false;
@@ -79,18 +120,17 @@ static class Launcher
         // Chromium opens its first tab a moment before it has loaded the built-in extension, so that
         // tab would show Chromium's own new-tab page. On a fresh start, open a small local page
         // instead: it waits until the extension has loaded, then hands over to the AI Command Center page.
-        string start = Path.Combine(dir, "start.html");
-        if (!opensSomething && File.Exists(start) && !IsRunning(chrome))
-            line.Append(' ').Append(Quote(new Uri(start).AbsoluteUri));
-        Start(chrome, line.ToString());
+        if (!opensSomething && !IsRunning(Chrome))
+            line.Append(' ').Append(Quote(StartPage("Default", null)));
+        Start(line.ToString());
         return 0;
     }
 
-    static void Start(string chrome, string arguments)
+    public static void Start(string arguments)
     {
-        var psi = new ProcessStartInfo(chrome, arguments);
+        var psi = new ProcessStartInfo(Chrome, arguments);
         psi.UseShellExecute = false;
-        psi.WorkingDirectory = Path.GetDirectoryName(chrome);
+        psi.WorkingDirectory = Path.GetDirectoryName(Chrome);
         // Chromium builds carry no Google API keys; "no" stops the warning bar about it.
         // (Website sign-in, Google's included, doesn't use these keys.)
         psi.EnvironmentVariables["GOOGLE_API_KEY"] = "no";

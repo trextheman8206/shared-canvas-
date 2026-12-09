@@ -71,7 +71,7 @@ const HOST_NAME = 'com.quietpost.signin.e2e';
 const HOST_KEY = `HKCU\\Software\\Chromium\\NativeMessagingHosts\\${HOST_NAME}`;
 const hostDir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-qp-host-'));
 const qpState = path.join(hostDir, 'state.json');
-fs.writeFileSync(qpState, JSON.stringify({ addresses: ['tman@tar2077.test'], messages: [] }));
+fs.writeFileSync(qpState, JSON.stringify({ addresses: ['tman@tar2077.test', 'second@tar2077.test'], messages: [] }));
 fs.writeFileSync(path.join(hostDir, 'host.cmd'), `@echo off\r\n"${process.execPath}" "${path.join(here, 'fake-quietpost-host.mjs')}" %*\r\n`);
 fs.writeFileSync(
   path.join(hostDir, 'host.json'),
@@ -84,9 +84,33 @@ try {
   previousHost = null;
 }
 execFileSync('reg', ['add', HOST_KEY, '/ve', '/t', 'REG_SZ', '/d', path.join(hostDir, 'host.json'), '/f'], { stdio: 'ignore' });
+
+/* ── The real launcher as the accounts helper, also under a test-only name ── */
+const ACCOUNTS_HOST = 'com.aicommandcenter.browser.e2e';
+const ACCOUNTS_KEY = `HKCU\\Software\\Chromium\\NativeMessagingHosts\\${ACCOUNTS_HOST}`;
+const releaseApp = path.join(appDir, 'release', 'app');
+const launcherExe = path.join(releaseApp, 'AI Command Center Browser.exe');
+const haveLauncher = fs.existsSync(launcherExe);
+// "Open in another account" starts the launcher's Chromium: point it at the one under test.
+const chromiumLink = path.join(releaseApp, 'chromium');
+if (haveLauncher && !fs.existsSync(chromiumLink)) execFileSync('cmd', ['/c', 'mklink', '/J', chromiumLink, path.dirname(exe)], { stdio: 'ignore' });
+if (haveLauncher) {
+  fs.writeFileSync(
+    path.join(hostDir, 'accounts.json'),
+    JSON.stringify({ name: ACCOUNTS_HOST, description: 'test', path: launcherExe, type: 'stdio', allowed_origins: [`chrome-extension://${EXT_ID}/`] }),
+  );
+  execFileSync('reg', ['add', ACCOUNTS_KEY, '/ve', '/t', 'REG_SZ', '/d', path.join(hostDir, 'accounts.json'), '/f'], { stdio: 'ignore' });
+}
 const restoreHost = () => {
   if (previousHost) execFileSync('reg', ['add', HOST_KEY, '/ve', '/t', 'REG_SZ', '/d', previousHost, '/f'], { stdio: 'ignore' });
   else execFileSync('reg', ['delete', HOST_KEY, '/f'], { stdio: 'ignore' });
+  if (haveLauncher) {
+    try {
+      execFileSync('reg', ['delete', ACCOUNTS_KEY, '/f'], { stdio: 'ignore' });
+    } catch {}
+    // Remove only the link, never what it points at.
+    if (fs.existsSync(chromiumLink) && fs.lstatSync(chromiumLink).isSymbolicLink()) execFileSync('cmd', ['/c', 'rmdir', chromiumLink], { stdio: 'ignore' });
+  }
 };
 
 const ctx = await chromium.launchPersistentContext(userData, {
@@ -94,7 +118,7 @@ const ctx = await chromium.launchPersistentContext(userData, {
   headless: true,
   acceptDownloads: true,
   viewport: { width: 1280, height: 860 },
-  env: { ...process.env, QP_FAKE_STATE: qpState },
+  env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt') },
   args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-default-browser-check'],
 });
 const errors = [];
@@ -112,7 +136,10 @@ console.log(`Chromium: ${exe}\nFixture on ${base}`);
 await step('Chromium loads the built-in extension with its fixed id, and starter prompts are there', async () => {
   sw ??= await ctx.waitForEvent('serviceworker', { timeout: 15_000 });
   // Talk to the stand-in Quiet Post, not the real one.
-  await sw.evaluate((name) => chrome.storage.local.get('settings').then((v) => chrome.storage.local.set({ settings: { ...(v.settings ?? {}), quietpostHost: name } })), HOST_NAME);
+  await sw.evaluate(
+    (hosts) => chrome.storage.local.get('settings').then((v) => chrome.storage.local.set({ settings: { ...(v.settings ?? {}), quietpostHost: hosts[0], accountsHost: hosts[1] } })),
+    [HOST_NAME, ACCOUNTS_HOST],
+  );
   assert(sw.url() === ext('background.js'), sw.url());
   const templates = await until(() => store('templates'), 'starter prompts');
   assert(templates.length === 3, `templates: ${templates.length}`);
@@ -150,7 +177,7 @@ await panel.waitForSelector('[data-testid="home"]');
 await step('add your own AI; the panel knows which page and AI you are on', async () => {
   await panel.fill('input[placeholder^="Name"]', 'Fixture');
   await panel.fill('input[placeholder^="Address"]', base);
-  await panel.getByRole('button', { name: 'Add' }).click();
+  await panel.getByRole('button', { name: 'Add', exact: true }).click();
   await until(async () => (await store('customProviders'))?.length === 1, 'custom AI saved');
   await panel.waitForSelector('[data-testid="ai-tile-' + (await store('customProviders'))[0].slug + '"]');
   const card = await until(async () => (await panel.locator('[data-testid="current-page"]').textContent())?.includes('Fixture') && panel.locator('[data-testid="current-page"]').textContent(), 'current page card');
@@ -266,7 +293,7 @@ await step('sign in with Quiet Post: fills your address, shows the code Quiet Po
   fs.writeFileSync(
     qpState,
     JSON.stringify({
-      addresses: ['tman@tar2077.test'],
+      addresses: ['tman@tar2077.test', 'second@tar2077.test'],
       messages: [{ id: 'm1', from: 'Fixture <no-reply@fixture.test>', to: 'tman@tar2077.test', subject: 'Your login code', receivedAt: Date.now(), codes: ['482913'], links: [] }],
     }),
   );
@@ -278,10 +305,86 @@ await step('sign in with Quiet Post: fills your address, shows the code Quiet Po
   await until(async () => (await fixture.inputValue('input[name="code"]')) === '482913', 'code pasted into the page');
   assert((await fixture.evaluate(() => window.__submits)) === 0, 'the form was submitted for the user');
   await panel.click('[data-testid="tab-settings"]');
-  await until(async () => (await panel.locator('[data-testid="qp-status"]').textContent())?.includes('connected (tman@tar2077.test)'), 'Settings shows Quiet Post connected');
+  await until(async () => (await panel.locator('[data-testid="qp-status"]').textContent())?.includes('connected (tman@tar2077.test'), 'Settings shows Quiet Post connected');
   // Quiet Post's real helper takes seconds to start: the panel must reuse one connection for all its checks.
   const starts = fs.readFileSync(`${qpState}.starts`, 'utf8').length;
   assert(starts === 1, `Quiet Post helper started ${starts} times for one panel`);
+});
+
+const fixtureTabs = () => sw.evaluate((u) => chrome.tabs.query({}).then((t) => t.filter((x) => (x.url ?? '').startsWith(u)).map((x) => ({ id: x.id, active: x.active }))), base);
+
+await step('an AI button switches to that AI when it is already open (Ctrl+click opens another)', async () => {
+  const slug = (await store('customProviders'))[0].slug;
+  await fixture.goto(`${base}/chat/abc`);
+  const before = await fixtureTabs();
+  await panel.bringToFront();
+  await panel.click('[data-testid="tab-home"]');
+  await panel.click(`[data-testid="ai-tile-${slug}"]`);
+  await until(async () => (await fixtureTabs()).some((t) => t.active), 'switched to the open fixture tab');
+  assert((await fixtureTabs()).length === before.length, 'no second tab for the same AI');
+  await panel.bringToFront();
+  await panel.click(`[data-testid="ai-tile-${slug}"]`, { modifiers: ['Control'] });
+  await until(async () => (await fixtureTabs()).length === before.length + 1, 'Ctrl+click opened another');
+  const extra = (await fixtureTabs()).map((t) => t.id).filter((id) => !before.some((b) => b.id === id));
+  await sw.evaluate((ids) => chrome.tabs.remove(ids), extra);
+});
+
+await step('save a whole chat as Markdown, and carry it into another AI (pasted, never sent)', async () => {
+  const other = `http://localhost:${server.address().port}/`;
+  await panel.bringToFront();
+  await panel.fill('input[placeholder^="Name"]', 'Fixture B');
+  await panel.fill('input[placeholder^="Address"]', other);
+  await panel.getByRole('button', { name: 'Add', exact: true }).click();
+  const b = await until(async () => (await store('customProviders')).find((c) => c.name === 'Fixture B'), 'second AI added');
+  await fixture.bringToFront();
+  await panel.bringToFront();
+  const tools = panel.locator('[data-testid="chat-tools"]');
+  await tools.waitFor();
+  const [download] = await Promise.all([panel.waitForEvent('download'), tools.locator('[data-testid="chat-save"]').click()]);
+  const md = fs.readFileSync(await download.path(), 'utf8');
+  assert(md.startsWith('# Chat abc') && md.includes('**forty-two**') && md.includes('print("hi")'), md.slice(0, 300));
+  await tools.locator('[data-testid="chat-target"]').selectOption(b.id);
+  await tools.locator('[data-testid="chat-carry"]').click();
+  const target = await until(async () => ctx.pages().find((p) => p.url().startsWith(other)), 'other AI opened');
+  const pasted = await until(() => target.evaluate(() => document.querySelector('#composer')?.value || null), 'chat pasted into the other AI', 30_000);
+  assert(pasted.startsWith('Here is a conversation I had with Fixture') && pasted.includes('**forty-two**'), pasted.slice(0, 200));
+  assert((await target.evaluate(() => window.__enter)) === 0, 'Enter was pressed');
+  await target.close();
+});
+
+await step('every Quiet Post address shows up, and you pick which one sign-ins use', async () => {
+  await panel.click('[data-testid="tab-settings"]');
+  await until(async () => (await panel.locator('[data-testid="qp-addresses"] input[type="radio"]').count()) === 2, 'both addresses listed');
+  await panel.locator('[data-testid="qp-addresses"] label', { hasText: 'second@tar2077.test' }).locator('input').click();
+  await until(async () => (await store('settings')).quietpostEmail === 'second@tar2077.test', 'choice saved');
+  await fixture.goto(`${base}/signin`);
+  await fixture.bringToFront();
+  await panel.bringToFront();
+  await panel.click('[data-testid="tab-home"]');
+  const card = panel.locator('[data-testid="qp-card"]');
+  await card.waitFor();
+  assert((await card.locator('[data-testid="qp-address-pick"]').inputValue()) === 'second@tar2077.test', 'picker shows the choice');
+  await card.locator('[data-testid="qp-fill-email"]').click();
+  await until(async () => (await fixture.inputValue('input[type="email"]')) === 'second@tar2077.test', 'chosen address filled in');
+});
+
+await step('accounts: Main is there; add one (its own profile), rename it, and a page opens in it', async () => {
+  assert(haveLauncher, 'build the launcher first (npm run package -w @acc/browser)');
+  await panel.click('[data-testid="tab-home"]');
+  await until(async () => (await panel.locator('[data-testid="account-row"]').count()) >= 1, 'accounts listed');
+  assert((await panel.locator('[data-testid="account-row"][data-dir="Default"]').textContent()).includes('Main'), 'Main account');
+  await panel.fill('[data-testid="account-new-name"]', 'Work');
+  await panel.click('[data-testid="account-add"]');
+  const stored = () => JSON.parse(fs.readFileSync(path.join(userData, 'acc-accounts.json'), 'utf8')).accounts;
+  await until(async () => stored().some((a) => a.dir === 'Profile 2' && a.name === 'Work'), 'account saved');
+  // Adding also asks the launcher to open a window in it (headless Chromium can't take that hand-off;
+  // a real window opening in another account is checked on a hidden desktop instead).
+  const opened = path.join(hostDir, 'opened.txt');
+  await until(async () => fs.existsSync(opened) && fs.readFileSync(opened, 'utf8').startsWith('Profile 2\t'), 'launcher asked to open the new account');
+  await panel.locator('[data-testid="account-row"][data-dir="Profile 2"] button[title="Rename"]').click();
+  await panel.fill('[data-testid="account-rename-input"]', 'Work 2');
+  await panel.press('[data-testid="account-rename-input"]', 'Enter');
+  await until(async () => stored().some((a) => a.dir === 'Profile 2' && a.name === 'Work 2'), 'renamed');
 });
 
 await step('the new tab page shows pinned chats and recent clips', async () => {
@@ -297,7 +400,12 @@ await step('no errors in the extension pages', async () => {
   assert(errors.length === 0, errors.join('\n'));
 });
 
-await ctx.close();
+// Close, but never hang: then end any test browser process that is left.
+await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]);
+try {
+  const ps = `Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Object { $_.CommandLine -like '*${path.basename(userData)}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`;
+  execFileSync('powershell.exe', ['-NoProfile', '-Command', ps], { stdio: 'ignore' });
+} catch {}
 server.close();
 restoreHost();
 fs.rmSync(userData, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });

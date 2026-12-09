@@ -22,6 +22,11 @@ async function inPage<T>(tab: chrome.tabs.Tab, func: (...args: never[]) => T, ar
   }
 }
 
+/** Every Quiet Post address (as Quiet Post reports them), plus one you typed yourself. */
+function addressChoices(status: QuietpostStatus | null, saved: string): string[] {
+  return [...new Set([...(status?.addresses ?? []), ...(saved ? [saved] : [])])];
+}
+
 export function useQuietpostStatus(): [QuietpostStatus | null, () => void] {
   const [status, setStatus] = useState<QuietpostStatus | null>(null);
   const refresh = () => void quietpostStatus().then(setStatus);
@@ -123,6 +128,20 @@ export function QuietpostSignin({ page, onAiSite, toast }: { page: chrome.tabs.T
         </>
       ) : (
         <>
+          {addressChoices(status, settings.quietpostEmail).length > 1 ? (
+            <select
+              aria-label="Which Quiet Post address to use"
+              value={email}
+              onChange={(e) => void update('settings', (s): Settings => ({ ...s, quietpostEmail: e.target.value }))}
+              data-testid="qp-address-pick"
+            >
+              {addressChoices(status, settings.quietpostEmail).map((a) => (
+                <option key={a} value={a}>
+                  {a}
+                </option>
+              ))}
+            </select>
+          ) : null}
           <div className="row">
             <button type="button" className="primary" onClick={() => void useEmail()} data-testid="qp-fill-email">
               <Mail size={14} /> Use {email}
@@ -186,10 +205,30 @@ export function QuietpostSignin({ page, onAiSite, toast }: { page: chrome.tabs.T
 export function QuietpostSettings({ toast }: { toast: (m: string) => void }) {
   const settings = useStore('settings');
   const [status, refresh] = useQuietpostStatus();
+  const current = settings.quietpostEmail || status?.addresses[0] || '';
   return (
     <div className="stack" data-testid="qp-settings">
-      <p className="hint">Sign in to sites with your Quiet Post address instead of Gmail. The panel fills it in, and shows the code Quiet Post receives.</p>
-      <AddressForm initial={settings.quietpostEmail || status?.addresses[0] || ''} onSaved={() => toast('Saved your Quiet Post address.')} />
+      <p className="hint">Sign in to sites with a Quiet Post address instead of Gmail. The panel fills it in, and shows the code Quiet Post receives.</p>
+      {status?.addresses.length ? (
+        <div className="stack" data-testid="qp-addresses">
+          {status.addresses.map((a) => (
+            <label key={a} className="row list-row">
+              <input
+                type="radio"
+                name="qp-address"
+                style={{ width: 'auto' }}
+                checked={a === current}
+                onChange={() => void update('settings', (s): Settings => ({ ...s, quietpostEmail: a })).then(() => toast(`Sign-ins will use ${a}.`))}
+              />
+              <span className="grow clamp-1">{a}</span>
+              <button type="button" className="ghost" title="Copy" onClick={() => void copyText(a).then(() => toast('Copied.'))}>
+                <ClipboardCopy size={13} />
+              </button>
+            </label>
+          ))}
+        </div>
+      ) : null}
+      <AddressForm initial={current} onSaved={() => toast('Saved your Quiet Post address.')} />
       <div className="row">
         <span className="hint grow" data-testid="qp-status">
           {status === null

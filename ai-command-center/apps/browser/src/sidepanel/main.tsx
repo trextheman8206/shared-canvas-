@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ulid } from 'ulid';
 import { chatKey, normalizeHttpUrl, type PromptTemplate } from '@acc/contracts';
-import { openUrl, pinPage, type PanelTab } from '../shared/actions';
+import { openAi, openUrl, pinPage, type PanelTab } from '../shared/actions';
 import { update, type Settings } from '../shared/db';
 import { aiForUrl, allAis, isWebUrl } from '../shared/providers';
 import { searchAll, type Hit } from '../shared/search';
@@ -11,6 +11,7 @@ import { exportAll, importAll } from '../shared/transfer';
 import { AiBadge, Empty, Marked, Toast } from '../ui/common';
 import { useCurrentPage, useStore, useToast } from '../ui/hooks';
 import { Composer, Prompts } from './composer';
+import { AccountsPanel, ChatTools } from './extras';
 import { Clips, Notes } from './library';
 import { QuietpostSettings, QuietpostSignin } from './quietpost';
 
@@ -81,6 +82,7 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
               <FileText size={14} /> Notes ({chatNotes})
             </button>
           </div>
+          <ChatTools page={page} ai={ai} ais={ais} toast={toast} />
         </div>
       ) : null}
       {page ? <QuietpostSignin page={page} onAiSite={!!ai} toast={toast} /> : null}
@@ -88,12 +90,22 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
       <h3>Open an AI</h3>
       <div className="ai-grid">
         {ais.map((a) => (
-          <button key={a.id} type="button" className="ai-tile" data-testid={`ai-tile-${a.slug}`} title={`${a.homeUrl}\nShift+click: open in this tab`} onClick={(e) => void openUrl(a.homeUrl, e.shiftKey)}>
+          <button
+            key={a.id}
+            type="button"
+            className="ai-tile"
+            data-testid={`ai-tile-${a.slug}`}
+            title={`${a.homeUrl}\nSwitches to it if it's already open. Ctrl+click: open another one.`}
+            onClick={(e) => void openAi(a, { newTab: e.ctrlKey || e.shiftKey })}
+          >
             <AiBadge ai={a} size={26} />
             <span className="clamp-1">{a.name}</span>
           </button>
         ))}
       </div>
+
+      <h3>Accounts</h3>
+      <AccountsPanel page={page} toast={toast} />
 
       <h3>Pinned chats</h3>
       {pinned.map((p) => {
@@ -239,6 +251,12 @@ function SettingsTab({ toast }: { toast: (m: string) => void }) {
           </option>
         ))}
       </select>
+
+      <h3>Panel side</h3>
+      <p className="hint">Show this panel on the left or the right of the window (Chromium's "Side panel position" setting).</p>
+      <button type="button" onClick={() => void chrome.tabs.create({ url: 'chrome://settings/?search=side+panel' })} data-testid="panel-side">
+        Choose left or right
+      </button>
 
       <h3>Keyboard shortcuts</h3>
       <p className="hint">Ctrl+Shift+K opens this panel · Ctrl+Shift+S saves the selection to Clips · Ctrl+Shift+. opens the composer.</p>

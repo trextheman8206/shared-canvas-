@@ -2,7 +2,7 @@ import { ulid } from 'ulid';
 import { chatKey, type PromptAction, type PromptHistoryEntry } from '@acc/contracts';
 import { HISTORY_LIMIT, update, type Pinned } from './db';
 import { insertPrompt, type InsertResult } from './page';
-import { isWebUrl } from './providers';
+import { isAiPage, isWebUrl, type Ai } from './providers';
 
 // Actions shared by the side panel and the new-tab page.
 
@@ -26,6 +26,54 @@ export async function openUrl(url: string, inCurrentTab = false): Promise<void> 
   const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (inCurrentTab && active?.id !== undefined) await chrome.tabs.update(active.id, { url });
   else await chrome.tabs.create({ url, ...(active?.windowId !== undefined ? { windowId: active.windowId } : {}) });
+}
+
+/**
+ * Opens an AI: if it's already open, switches to that tab (in this window first) instead of opening
+ * another. `newTab` forces a new tab; `fromTabId` is an empty new-tab page to reuse or close.
+ */
+export async function openAi(ai: Ai, opts: { newTab?: boolean; fromTabId?: number } = {}): Promise<chrome.tabs.Tab | null> {
+  if (!opts.newTab) {
+    const [current] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const open = (await chrome.tabs.query({}))
+      .filter((t) => t.id !== undefined && isAiPage(t.url ?? t.pendingUrl, ai))
+      .sort((a, b) => ((b as { lastAccessed?: number }).lastAccessed ?? 0) - ((a as { lastAccessed?: number }).lastAccessed ?? 0));
+    const pick = open.find((t) => t.windowId === current?.windowId) ?? open[0];
+    if (pick?.id !== undefined) {
+      await chrome.tabs.update(pick.id, { active: true });
+      await chrome.windows.update(pick.windowId, { focused: true });
+      if (opts.fromTabId !== undefined && opts.fromTabId !== pick.id) await chrome.tabs.remove(opts.fromTabId).catch(() => undefined);
+      return pick;
+    }
+  }
+  if (opts.fromTabId !== undefined) return chrome.tabs.update(opts.fromTabId, { url: ai.homeUrl }).then((t) => t ?? null);
+  const [active] = await chrome.tabs.query({ active: true, currentWindow: true });
+  return chrome.tabs.create({ url: ai.homeUrl, ...(active?.windowId !== undefined ? { windowId: active.windowId } : {}) });
+}
+
+/**
+ * Pastes text into a particular tab's message box once the page is ready (waits for it to load,
+ * and for the chat box to appear). Never presses Enter.
+ */
+export async function pasteIntoTab(tabId: number, text: string, timeoutMs = 25_000): Promise<PasteResult> {
+  const deadline = Date.now() + timeoutMs;
+  let last: PasteResult = { ok: false, how: 'no-page' };
+  while (Date.now() < deadline) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab) return { ok: false, how: 'no-page' };
+    if (tab.status === 'complete' && isWebUrl(tab.url)) {
+      if (!(await ensureSiteAccess(tab.url))) return { ok: false, how: 'no-access' };
+      try {
+        const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: insertPrompt, args: [text] });
+        last = (res?.result as InsertResult | undefined) ?? { ok: false, how: 'error' };
+        if (last.ok) return last;
+      } catch (err) {
+        last = { ok: false, how: 'error', message: err instanceof Error ? err.message : String(err) };
+      }
+    }
+    await new Promise((r) => setTimeout(r, 700));
+  }
+  return last;
 }
 
 /** Asks for permission to work on a site that isn't one of the built-in AI sites (once per site). */

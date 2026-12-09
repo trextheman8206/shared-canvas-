@@ -11,12 +11,28 @@ export interface Ai {
   homeUrl: string;
   color: string;
   builtIn: boolean;
+  /** Pages that belong to this AI: its host, plus a path prefix where the host is shared. */
+  scope?: { host: string; path?: string };
 }
 
-const EXTRA: Ai[] = [{ id: 'chatgpt', slug: 'chatgpt', name: 'ChatGPT', homeUrl: 'https://chatgpt.com/', color: '#10a37f', builtIn: true }];
+const EXTRA: Ai[] = [
+  { id: 'chatgpt', slug: 'chatgpt', name: 'ChatGPT', homeUrl: 'https://chatgpt.com/', color: '#10a37f', builtIn: true },
+  { id: 'notebooklm', slug: 'notebooklm', name: 'NotebookLM', homeUrl: 'https://notebooklm.google.com/', color: '#1a73e8', builtIn: true },
+  { id: 'recall', slug: 'recall', name: 'Recall', homeUrl: 'https://app.getrecall.ai/', color: '#f97316', builtIn: true },
+];
+
+const SCOPES: Record<string, NonNullable<Ai['scope']>> = {
+  // huggingface.co hosts much more than HuggingChat.
+  huggingchat: { host: 'huggingface.co', path: '/chat' },
+};
 
 export const BUILTIN_AIS: Ai[] = [
-  ...BUILTIN_PROVIDERS.filter((p) => p.slug !== 'chai').map((p) => ({ id: p.slug, slug: p.slug, name: p.name, homeUrl: p.homeUrl, color: p.color, builtIn: true })),
+  ...BUILTIN_PROVIDERS.filter((p) => p.slug !== 'chai').map((p): Ai => {
+    const ai: Ai = { id: p.slug, slug: p.slug, name: p.name, homeUrl: p.homeUrl, color: p.color, builtIn: true };
+    const scope = SCOPES[p.slug];
+    if (scope) ai.scope = scope;
+    return ai;
+  }),
   ...EXTRA,
 ];
 
@@ -28,7 +44,19 @@ export function allAis(custom: CustomProvider[]): Ai[] {
 export function aiForUrl(url: string, ais: Ai[]): Ai | null {
   const host = hostOf(url).toLowerCase();
   if (!host) return null;
-  return ais.find((a) => hostOf(a.homeUrl).toLowerCase() === host) ?? ais.find((a) => sameSite(url, a.homeUrl)) ?? null;
+  return ais.find((a) => isAiPage(url, a)) ?? ais.find((a) => hostOf(a.homeUrl).toLowerCase() === host) ?? ais.find((a) => sameSite(url, a.homeUrl)) ?? null;
+}
+
+/** Strictly one of this AI's own pages (used to find an AI that is already open). */
+export function isAiPage(url: string | undefined, ai: Ai): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    const scope = ai.scope ?? { host: new URL(ai.homeUrl).host };
+    return u.host.toLowerCase() === scope.host.toLowerCase() && (!scope.path || u.pathname.startsWith(scope.path));
+  } catch {
+    return false;
+  }
 }
 
 export function isWebUrl(url: string | undefined): url is string {
