@@ -609,6 +609,93 @@ await step('AI control: an AI tool (MCP) lists tabs, opens a page, reads it, typ
     mcp.kill();
   }
 });
+await step('export a dataset as files for NotebookLM (TXT, Downloads) and Recall (PDF, clouds), sized for each', async () => {
+  await panel.click('[data-testid="tab-datasets"]');
+  const row = panel.locator('[data-testid="dataset-row"]', { hasText: 'tea-set' });
+  await row.locator('[data-testid="dataset-export"]').click();
+  const box = row.locator('[data-testid="export-box"]');
+  await box.locator('[data-testid="export-target"]').selectOption('notebooklm');
+  assert((await box.locator('[data-testid="export-words"]').inputValue()) === '100000', 'NotebookLM suggestion');
+  assert((await box.locator('[data-testid="export-plan"]').textContent()).includes('1 file'), 'plan says one file');
+  await box.locator('[data-testid="export-format"]').selectOption('txt');
+  const since = new Date(Date.now() - 1000).toISOString();
+  await box.locator('[data-testid="export-go"]').click();
+  // (The test browser saves downloads under random names, so look for the newest finished one.)
+  const txt = await until(async () => (await sw.evaluate((s) => chrome.downloads.search({ startedAfter: s, state: 'complete', orderBy: ['-startTime'] }), since))[0], 'TXT downloaded');
+  const text = fs.readFileSync(txt.filename, 'utf8');
+  assert(text.startsWith('tea-set') && text.includes('You:') && text.includes('How do I brew green tea?') && !text.includes('**'), text.slice(0, 300));
+  await box.locator('[data-testid="export-target"]').selectOption('recall');
+  assert((await box.locator('[data-testid="export-words"]').inputValue()) === '20000', 'Recall suggestion');
+  await box.locator('[data-testid="export-format"]').selectOption('pdf');
+  await box.locator('[data-testid="export-dest"]').selectOption('cloud');
+  await box.locator('[data-testid="export-go"]').click();
+  const pdf = path.join(cloudDirs[0], 'AI Command Center', 'Exports', 'tea-set', 'tea-set for Recall.pdf');
+  await until(async () => fs.existsSync(pdf) && fs.statSync(pdf).size > 1000, 'PDF made and saved to the clouds', 120_000);
+  assert(fs.readFileSync(pdf).subarray(0, 5).toString() === '%PDF-', 'a real PDF');
+});
+
+await step('import whole chat histories (ChatGPT export, Claude Code session) with their code; code goes to the Code Hub', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-import-'));
+  const gpt = [{
+    title: 'Build a parser', create_time: 1765000000, current_node: 'c', conversation_id: 'abc-123',
+    mapping: {
+      r: { parent: null, message: null },
+      a: { parent: 'r', message: { author: { role: 'user' }, content: { content_type: 'text', parts: ['Write a tokenizer in Python'] } } },
+      b: { parent: 'a', message: { author: { role: 'assistant' }, content: { content_type: 'text', parts: ['Here it is:\n\n```python\ndef tokenize(s):\n    return s.split()\n```'] } } },
+      c: { parent: 'b', message: { author: { role: 'assistant' }, recipient: 'canmore.create_textdoc', content: { content_type: 'text', text: JSON.stringify({ name: 'lexer', content: 'class Lexer:\n    pass\n' }) } } },
+    },
+  }];
+  fs.writeFileSync(path.join(dir, 'conversations.json'), JSON.stringify(gpt));
+  const session = [
+    { type: 'summary', summary: 'Command center architecture' },
+    { type: 'user', timestamp: '2026-12-08T10:00:00Z', message: { role: 'user', content: 'Make the launcher' } },
+    { type: 'assistant', timestamp: '2026-12-08T10:00:05Z', message: { role: 'assistant', content: [{ type: 'text', text: 'Writing it now.' }, { type: 'tool_use', name: 'Write', input: { file_path: 'C:/x/Launcher.cs', content: 'static class Launcher {\n  static void Main() {}\n}' } }] } },
+    { type: 'user', message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } },
+  ].map((l) => JSON.stringify(l)).join('\n');
+  fs.writeFileSync(path.join(dir, 'session.jsonl'), session);
+  await panel.click('[data-testid="tab-datasets"]');
+  await panel.setInputFiles('[data-testid="import-file"]', path.join(dir, 'conversations.json'));
+  const chat = await until(async () => (await store('datasets')).find((d) => d.dataset === 'ChatGPT history'), 'ChatGPT history imported');
+  assert(chat.url === 'https://chatgpt.com/c/abc-123' && chat.messages.length === 3, JSON.stringify(chat));
+  assert(chat.messages[1].content.includes('def tokenize') && chat.messages[2].content.includes('class Lexer'), 'code and canvas kept');
+  await panel.setInputFiles('[data-testid="import-file"]', path.join(dir, 'session.jsonl'));
+  const cc = await until(async () => (await store('datasets')).find((d) => d.dataset === 'Claude Code history'), 'Claude Code session imported');
+  assert(cc.title === 'Command center architecture' && cc.messages.length === 2 && cc.messages[1].content.includes('Wrote `C:/x/Launcher.cs`') && cc.messages[1].content.includes('static class Launcher'), JSON.stringify(cc));
+  await panel.locator('[data-testid="dataset-row"]', { hasText: 'ChatGPT history' }).locator('[data-testid="dataset-code"]').click();
+  const project = path.join(cloudDirs[0], 'AI Command Center', 'Code', 'chats - ChatGPT history');
+  await until(async () => fs.existsSync(project) && fs.readdirSync(path.join(project, 'Build a parser')).length === 2, 'code files saved as a Code Hub project', 30_000);
+  assert(fs.readFileSync(path.join(project, 'Build a parser', '01.py'), 'utf8').includes('def tokenize'), 'python file');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+await step('Code Hub: add a project folder (no node_modules), browse its folders, read a file with colours, see the README', async () => {
+  const src = fs.mkdtempSync(path.join(os.tmpdir(), 'acc-proj-'));
+  fs.mkdirSync(path.join(src, 'src'));
+  fs.mkdirSync(path.join(src, 'node_modules', 'big'), { recursive: true });
+  fs.writeFileSync(path.join(src, 'README.md'), '# Tea app\n\nBrews **tea**.');
+  fs.writeFileSync(path.join(src, 'src', 'app.ts'), 'export function brew(minutes: number): string {\n  return `brewed ${minutes}`;\n}\n');
+  fs.writeFileSync(path.join(src, 'node_modules', 'big', 'index.js'), 'module.exports = 1;');
+  const hub = await ctx.newPage();
+  await hub.goto(ext('hub.html'));
+  await hub.fill('[data-testid="hub-folder"]', src);
+  await hub.click('[data-testid="hub-add"]');
+  const name = path.basename(src);
+  await hub.locator('[data-testid="hub-project"]', { hasText: name }).click({ timeout: 30_000 });
+  await hub.locator('[data-testid="hub-readme"]').getByText('Tea app').waitFor();
+  const stored = path.join(cloudDirs[0], 'AI Command Center', 'Code', name);
+  assert(fs.existsSync(path.join(stored, 'src', 'app.ts')) && !fs.existsSync(path.join(stored, 'node_modules')), 'copied without node_modules');
+  await hub.locator('[data-testid="hub-files"] button', { hasText: 'src' }).click();
+  await hub.locator('[data-testid="hub-file"]', { hasText: 'app.ts' }).click();
+  const code = hub.locator('[data-testid="code-view"]');
+  await code.waitFor();
+  assert((await code.textContent()).includes('export function brew'), 'file shown');
+  assert((await code.locator('.hljs-keyword').count()) > 0, 'with colours');
+  await hub.screenshot({ path: path.join(outDir, '08-code-hub.png') });
+  await hub.click('[data-testid="hub-commits"]');
+  await hub.locator('[data-testid="hub-commit-list"]').getByText('No commit history').waitFor(); // not a git project itself
+  await hub.close();
+  fs.rmSync(src, { recursive: true, force: true });
+});
 await step('the new tab page shows pinned chats and recent clips', async () => {
   const p = await ctx.newPage();
   await p.goto('chrome://newtab/');

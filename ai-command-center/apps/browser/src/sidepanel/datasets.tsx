@@ -1,11 +1,14 @@
-import { Database, Download, Trash2 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { Code2, Database, Download, FileDown, Trash2, Upload } from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { ulid } from 'ulid';
 import { update, type DatasetItem } from '../shared/db';
 import { htmlToMarkdown } from '../shared/markdown';
 import { readTurns, type ChatTurns } from '../shared/page';
 import { isWebUrl } from '../shared/providers';
 import { saveToCloud } from '../shared/cloud';
+import { saveCodeProject } from '../shared/code';
+import { exportDataset, itemWords, splitDataset, TARGETS, type ExportFormat, type ExportTarget } from '../shared/export';
+import { codeFiles, importHistory } from '../shared/history-import';
 import { Empty } from '../ui/common';
 import { useStore } from '../ui/hooks';
 
@@ -87,10 +90,139 @@ export function DatasetPicker({ page, source, toast }: { page: chrome.tabs.Tab; 
   );
 }
 
-/** The Datasets tab: your datasets, download as JSONL or save to your cloud pool. */
+/** Export one dataset as files sized for NotebookLM or Recall (PDF, TXT or Markdown). */
+function ExportBox({ name, list, toast }: { name: string; list: DatasetItem[]; toast: (m: string) => void }) {
+  const [targetId, setTargetId] = useState<ExportTarget['id']>('notebooklm');
+  const target = TARGETS.find((x) => x.id === targetId)!;
+  const [perFile, setPerFile] = useState(target.recommended);
+  const [format, setFormat] = useState<ExportFormat>('pdf');
+  const [dest, setDest] = useState<'downloads' | 'cloud'>('downloads');
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => setPerFile(target.recommended), [targetId]);
+  const words = useMemo(() => list.reduce((n, d) => n + itemWords(d), 0), [list]);
+  const limit = target.max ? Math.min(perFile || target.max, target.max) : perFile;
+  const parts = useMemo(() => splitDataset(list, target.id === 'one' ? 0 : limit), [list, limit, target.id]);
+  const fmt = (n: number) => n.toLocaleString();
+  const tooMany = target.id === 'notebooklm' && parts.length > 50;
+
+  return (
+    <div className="stack export-box" data-testid="export-box">
+      <div className="row wrap">
+        <select value={targetId} onChange={(e) => setTargetId(e.target.value as ExportTarget['id'])} aria-label="For" data-testid="export-target">
+          {TARGETS.map((x) => (
+            <option key={x.id} value={x.id}>
+              For {x.name}
+            </option>
+          ))}
+        </select>
+        <select value={format} onChange={(e) => setFormat(e.target.value as ExportFormat)} aria-label="As" data-testid="export-format">
+          <option value="pdf">PDF</option>
+          <option value="txt">TXT</option>
+          <option value="md">Markdown</option>
+        </select>
+        <select value={dest} onChange={(e) => setDest(e.target.value as 'downloads' | 'cloud')} aria-label="Save to" data-testid="export-dest">
+          <option value="downloads">to Downloads</option>
+          <option value="cloud">to my clouds</option>
+        </select>
+      </div>
+      {target.id !== 'one' ? (
+        <label className="row">
+          <span className="muted">Words per file</span>
+          <input type="number" min={1000} step={1000} max={target.max || undefined} value={perFile} onChange={(e) => setPerFile(Math.max(1000, Number(e.target.value) || 0))} style={{ width: 110 }} data-testid="export-words" />
+          <small className="muted">recommended {fmt(target.recommended)}</small>
+        </label>
+      ) : null}
+      <small className="muted" data-testid="export-plan">
+        {fmt(words)} words in {list.length} chat{list.length === 1 ? '' : 's'} → {parts.length} file{parts.length === 1 ? '' : 's'}
+        {parts.length > 1 ? ` of about ${fmt(Math.round(words / parts.length))} words` : ''}. {target.why}
+      </small>
+      {tooMany ? <small className="danger">That's more than the 50 sources a free NotebookLM notebook holds: raise the words per file.</small> : null}
+      <button
+        type="button"
+        className="primary"
+        disabled={!!busy || !list.length}
+        onClick={() => {
+          setBusy('Starting…');
+          void exportDataset(name, list, target, limit, format, dest, setBusy).then((msg) => {
+            setBusy(null);
+            toast(msg);
+          });
+        }}
+        data-testid="export-go"
+      >
+        <FileDown size={14} /> {busy ?? `Make ${parts.length} ${format.toUpperCase()} file${parts.length === 1 ? '' : 's'}`}
+      </button>
+    </div>
+  );
+}
+
+/** Import a whole chat history: each AI's own data export, or a Claude Code session file. */
+function ImportBox({ toast }: { toast: (m: string) => void }) {
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="card stack" data-testid="import-box">
+      <strong>Import a whole chat history</strong>
+      <p className="hint">
+        Every chat at once, code included, from each AI's own export: ChatGPT (Settings → Data controls → Export data), Claude (Settings → Privacy → Export data), Gemini (Google Takeout → My Activity → Gemini Apps), or a Claude Code session file (in your
+        user folder under .claude\projects). The export arrives by email as a .zip; pick that file here.
+      </p>
+      <div className="row wrap">
+        <button type="button" className="ghost" onClick={() => void chrome.tabs.create({ url: 'https://chatgpt.com/#settings/DataControls' })}>
+          ChatGPT export
+        </button>
+        <button type="button" className="ghost" onClick={() => void chrome.tabs.create({ url: 'https://claude.ai/settings/data-privacy-controls' })}>
+          Claude export
+        </button>
+        <button type="button" className="ghost" onClick={() => void chrome.tabs.create({ url: 'https://takeout.google.com/' })}>
+          Google Takeout
+        </button>
+      </div>
+      <div className="row">
+        <input className="grow" placeholder="Dataset name (optional)" value={name} onChange={(e) => setName(e.target.value)} data-testid="import-name" />
+        <label className={`button${busy ? ' disabled' : ''}`}>
+          <Upload size={14} /> {busy ? 'Reading…' : 'Pick file'}
+          <input
+            type="file"
+            accept=".zip,.json,.jsonl"
+            hidden
+            disabled={busy}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              setBusy(true);
+              void (async () => {
+                try {
+                  const placeholder = '__import__';
+                  const r = await importHistory(file, placeholder);
+                  const dataset = (name.trim() || `${r.source} history`).replace(/[^\p{L}\p{N}._ -]+/gu, '-').slice(0, 60);
+                  for (const it of r.items) it.dataset = dataset;
+                  await update('datasets', (all) => {
+                    const keep = all.filter((d) => !(d.dataset === dataset && d.url && r.items.some((x) => x.url === d.url)));
+                    return [...keep, ...r.items];
+                  });
+                  toast(`Imported ${r.items.length} ${r.source} chats into "${dataset}".`);
+                } catch (err) {
+                  toast(err instanceof Error ? err.message : String(err));
+                } finally {
+                  setBusy(false);
+                }
+              })();
+            }}
+            data-testid="import-file"
+          />
+        </label>
+      </div>
+    </div>
+  );
+}
+
+/** The Datasets tab: import histories, and for each dataset: export for NotebookLM/Recall, JSONL, clouds, Code Hub. */
 export function DatasetsTab({ toast }: { toast: (m: string) => void }) {
   const items = useStore('datasets');
   const [open, setOpen] = useState<string | null>(null);
+  const [exporting, setExporting] = useState<string | null>(null);
   const groups = useMemo(() => {
     const map = new Map<string, DatasetItem[]>();
     for (const d of items) map.set(d.dataset, [...(map.get(d.dataset) ?? []), d]);
@@ -99,7 +231,10 @@ export function DatasetsTab({ toast }: { toast: (m: string) => void }) {
 
   return (
     <section className="stack" data-testid="datasets">
-      <p className="hint">Open a chat, then press <b>Add to dataset</b> on the AIs tab. Each chat becomes one training example (JSONL, the usual chat format for fine-tuning).</p>
+      <ImportBox toast={toast} />
+      <p className="hint">
+        Or open one chat and press <b>Add to dataset</b> on the AIs tab.
+      </p>
       {!groups.length ? <Empty>No datasets yet.</Empty> : null}
       {groups.map(([name, list]) => (
         <div key={name} className="card stack" data-testid="dataset-row">
@@ -107,20 +242,36 @@ export function DatasetsTab({ toast }: { toast: (m: string) => void }) {
             <Database size={15} className="accent" />
             <strong className="grow clamp-1">{name}</strong>
             <small className="muted">
-              {list.length} chats · {list.reduce((n, d) => n + d.messages.length, 0)} messages
+              {list.length} chats · {list.reduce((n, d) => n + itemWords(d), 0).toLocaleString()} words
             </small>
           </div>
-          <div className="row">
+          <div className="row wrap">
+            <button type="button" className={exporting === name ? 'primary' : ''} onClick={() => setExporting(exporting === name ? null : name)} data-testid="dataset-export">
+              <FileDown size={14} /> PDF / TXT for NotebookLM, Recall…
+            </button>
             <button type="button" onClick={() => download(`${name}.jsonl`, toJsonl(list))} data-testid="dataset-download">
-              <Download size={14} /> Download JSONL
+              <Download size={14} /> JSONL (training)
             </button>
             <button type="button" onClick={() => void saveToCloud(`Datasets/${name}.jsonl`, toJsonl(list)).then(toast)} data-testid="dataset-cloud">
-              Save to my cloud pool
+              JSONL to my clouds
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const files = codeFiles(list);
+                if (!files.length) return toast('No code blocks in this dataset.');
+                toast(`Saving ${files.length} code files to the Code Hub…`);
+                void saveCodeProject(`chats - ${name}`, files).then(toast);
+              }}
+              data-testid="dataset-code"
+            >
+              <Code2 size={14} /> Code to Code Hub
             </button>
             <button type="button" className="ghost" onClick={() => setOpen(open === name ? null : name)}>
               {open === name ? 'Hide chats' : 'Show chats'}
             </button>
           </div>
+          {exporting === name ? <ExportBox name={name} list={list} toast={toast} /> : null}
           {open === name
             ? list.map((d) => (
                 <div key={d.id} className="row list-row">

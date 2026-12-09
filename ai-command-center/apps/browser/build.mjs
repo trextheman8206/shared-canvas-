@@ -14,6 +14,7 @@ await build({
     background: 'src/background.ts',
     sidepanel: 'src/sidepanel/main.tsx',
     newtab: 'src/newtab/main.tsx',
+    hub: 'src/hub/main.tsx',
     offscreen: 'src/offscreen.ts',
     startup: 'src/startup.ts',
   },

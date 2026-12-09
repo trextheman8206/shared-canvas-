@@ -18,7 +18,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
-static class Cloud
+static partial class Cloud
 {
     public const string Folder = "AI Command Center";
     const string VolumeName = "AI Cloud Pool";
@@ -331,7 +331,7 @@ static class Cloud
 
     public static object Handle(string type, Dictionary<string, object> req)
     {
-        if (type == null || !type.StartsWith("cloud-")) return null;
+        if (type == null || !(type.StartsWith("cloud-") || type.StartsWith("code-") || type == "make-pdf")) return null;
         try { return HandleCloud(type, req); }
         catch (Exception e) { return Accounts.Fail(e.Message); }
     }
@@ -492,7 +492,8 @@ static class Cloud
             Process.Start("explorer.exe", letter + "\\");
             return Accounts.Ok();
         }
-        return Accounts.Fail("Unknown request.");
+        var more = HandleFiles(type, req);
+        return more ?? Accounts.Fail("Unknown request.");
     }
 
     static List<Dictionary<string, object>> SearchOne(Account a, string q)

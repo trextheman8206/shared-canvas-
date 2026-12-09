@@ -44,7 +44,7 @@ const csc = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Fra
 if (!fs.existsSync(csc)) throw new Error(`C# compiler not found at ${csc}`);
 execFileSync(
   csc,
-  ['/nologo', '/target:winexe', '/optimize+', `/win32icon:${ico}`, `/out:${path.join(app, 'AI Command Center Browser.exe')}`, '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll', '/r:System.Management.dll', '/r:System.Security.dll', path.join('launcher', 'Launcher.cs'), path.join('launcher', 'IconPatch.cs'), path.join('launcher', 'Accounts.cs'), path.join('launcher', 'PanelSide.cs'), path.join('launcher', 'Sessions.cs'), path.join('launcher', 'Cloud.cs'), path.join('launcher', 'Bridge.cs')],
+  ['/nologo', '/target:winexe', '/optimize+', `/win32icon:${ico}`, `/out:${path.join(app, 'AI Command Center Browser.exe')}`, '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll', '/r:System.Management.dll', '/r:System.Security.dll', path.join('launcher', 'Launcher.cs'), path.join('launcher', 'IconPatch.cs'), path.join('launcher', 'Accounts.cs'), path.join('launcher', 'PanelSide.cs'), path.join('launcher', 'Sessions.cs'), path.join('launcher', 'Cloud.cs'), path.join('launcher', 'Bridge.cs'), path.join('launcher', 'Files.cs')],
   { stdio: 'inherit' },
 );
 

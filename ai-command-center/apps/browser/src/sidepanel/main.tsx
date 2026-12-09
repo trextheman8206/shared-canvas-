@@ -1,4 +1,4 @@
-import { BookText, Database, Download, FileText, Home as HomeIcon, Keyboard, MessageSquare, Pin, PinOff, Scissors, Search as SearchIcon, Settings as SettingsIcon, Upload } from 'lucide-react';
+import { BookText, Code2, Database, Download, FileText, Home as HomeIcon, Keyboard, MessageSquare, Pin, PinOff, Scissors, Search as SearchIcon, Settings as SettingsIcon, Upload } from 'lucide-react';
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { chatKey, type PromptTemplate } from '@acc/contracts';
@@ -15,6 +15,7 @@ import { PanelHeader, PanelSidePicker } from './header';
 import { AiControlPanel } from './ai-control';
 import { CloudPanel, CloudSearch, CloudTiles } from './cloud';
 import { DatasetsTab } from './datasets';
+import { openCodeHub } from '../shared/code';
 import { AddAiForm, AddAiTile } from '../ui/add-ai';
 import { Clips, Notes } from './library';
 import { QuietpostSettings, QuietpostSignin } from './quietpost';
@@ -102,6 +103,9 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
 
       <h3>Your clouds</h3>
       <CloudTiles toast={toast} />
+      <button type="button" onClick={openCodeHub} data-testid="open-hub">
+        <Code2 size={14} /> Open the Code Hub (your code in your clouds)
+      </button>
 
       <h3>Pinned chats</h3>
       {pinned.map((p) => {
