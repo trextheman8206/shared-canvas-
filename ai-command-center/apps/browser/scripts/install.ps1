@@ -19,6 +19,15 @@ $running = Get-CimInstance Win32_Process -Filter "Name='chrome.exe'" | Where-Obj
 if ($running) { throw "$name is open. Close it, then run the installer again." }
 
 New-Item -ItemType Directory -Force $dest | Out-Null
+# AI tools (Claude Desktop, Gemini CLI) may be running the launcher as their tool server ("--mcp"), which
+# keeps the file in use. Windows lets a running program be renamed, so move it aside and copy the new one
+# in; the old copy is removed on the next install, once nothing uses it.
+Get-ChildItem $dest -Filter "$name.exe.old-*" -ErrorAction SilentlyContinue | ForEach-Object { Remove-Item $_.FullName -Force -ErrorAction SilentlyContinue }
+$launcher = Join-Path $dest "$name.exe"
+if (Test-Path $launcher) {
+  try { [IO.File]::Open($launcher, 'Open', 'ReadWrite', 'None').Close() }
+  catch { Rename-Item $launcher "$name.exe.old-$(Get-Date -Format yyyyMMddHHmmss)" }
+}
 Get-ChildItem $App | ForEach-Object { Copy-Item $_.FullName -Destination $dest -Recurse -Force }
 # Mirror Chromium (removes files from an older version).
 robocopy $Chromium (Join-Path $dest 'chromium') /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
