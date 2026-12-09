@@ -24,7 +24,7 @@ async function hostName(): Promise<string> {
   return name && /^[a-z0-9_.]+$/.test(name) ? name : BROWSER_HOST;
 }
 
-async function call(message: Record<string, unknown>): Promise<Reply> {
+export async function call(message: Record<string, unknown>): Promise<Reply> {
   try {
     const reply = (await chrome.runtime.sendNativeMessage(await hostName(), message)) as Reply | undefined;
     return reply ?? { ok: false, error: 'No answer.' };

@@ -1,10 +1,12 @@
-import { ArrowLeftRight, Sparkles, UserRound } from 'lucide-react';
+import { ArrowLeftRight, Pencil, Sparkles, Trash2, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { addAccount, getPanelSide, listAccounts, myAccountDir, openInAccount, setPanelSide, type Account, type PanelSideChoice } from '../shared/accounts';
-import { isWebUrl } from '../shared/providers';
-import { useCurrentPage } from '../ui/hooks';
+import { getPanelSide, setPanelSide, type PanelSideChoice } from '../shared/accounts';
+import { aiForUrl, allAis } from '../shared/providers';
+import { addSiteAccount, allowSite, allSites, removeSiteAccount, renameSiteAccount, SITE_ACCOUNTS_KEY, siteFor, switchSiteAccount, type Site, type SiteState } from '../shared/site-accounts';
+import { useCurrentPage, useStore } from '../ui/hooks';
 
-const NEW = '__new__';
+const ADD = '__add__';
+const MANAGE = '__manage__';
 
 /** Settings: put the panel on the left or the right (the browser restarts and keeps your tabs). */
 export function PanelSidePicker({ toast }: { toast: (m: string) => void }) {
@@ -33,39 +35,113 @@ export function PanelSidePicker({ toast }: { toast: (m: string) => void }) {
   );
 }
 
-/** The top of the panel: which account this window is, switch account, and move the panel. */
+
+function useSiteStates(): Record<string, SiteState> {
+  const [all, setAll] = useState<Record<string, SiteState>>({});
+  useEffect(() => {
+    void allSites().then(setAll);
+    const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+      if (area === 'local' && changes[SITE_ACCOUNTS_KEY]) setAll((changes[SITE_ACCOUNTS_KEY].newValue as Record<string, SiteState> | undefined) ?? {});
+    };
+    chrome.storage.onChanged.addListener(onChange);
+    return () => chrome.storage.onChanged.removeListener(onChange);
+  }, []);
+  return all;
+}
+
+/** "ChatGPT: Account 1 ▾": switch which of your accounts this site uses, right in this tab. */
+function SiteAccountBar({ site, label, toast }: { site: Site; label: string; toast: (m: string) => void }) {
+  const state = useSiteStates()[site.key] ?? { active: null, slots: [] };
+  const [busy, setBusy] = useState(false);
+  const [manage, setManage] = useState(false);
+  const [renaming, setRenaming] = useState<string | null>(null);
+
+  const pick = async (value: string) => {
+    if (value === MANAGE) return setManage((v) => !v);
+    // Chromium asks once per site before the panel may touch its sign-in cookies.
+    if (!(await allowSite(site))) return toast(`Switching accounts on ${label} needs your OK for that site.`);
+    setBusy(true);
+    try {
+      if (value === ADD) {
+        const r = await addSiteAccount(site);
+        toast(r.error ?? `Saved your current ${label} sign-in. Now sign in with your other account here (Quiet Post can fill the email). After that, switching is one click.`);
+      } else {
+        const name = state.slots.find((s) => s.id === value)?.name ?? 'that account';
+        const error = await switchSiteAccount(site, value);
+        toast(error ?? `Switched ${label} to ${name}.`);
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stack site-accounts" data-testid="site-accounts">
+      <label className="row" title="Each account's sign-in is saved on this PC, encrypted by Windows, and swapped in when you switch.">
+        <UserRound size={14} className="muted" />
+        <span className="muted clamp-1 site-label">{label}</span>
+        <select className="grow" value={state.active ?? 'current'} disabled={busy} onChange={(e) => void pick(e.target.value)} data-testid="site-account">
+          {state.slots.length ? (
+            state.slots.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))
+          ) : (
+            <option value="current">Signed in as you are now</option>
+          )}
+          <option value={ADD}>+ Add another {label} account…</option>
+          {state.slots.length ? <option value={MANAGE}>Rename or remove…</option> : null}
+        </select>
+      </label>
+      {busy ? <small className="muted">Switching…</small> : null}
+      {manage
+        ? state.slots.map((s) => (
+            <div key={s.id} className="row list-row" data-testid="site-account-row">
+              {renaming === s.id ? (
+                <input
+                  className="grow"
+                  autoFocus
+                  defaultValue={s.name}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setRenaming(null);
+                    if (e.key === 'Enter') void renameSiteAccount(site, s.id, (e.target as HTMLInputElement).value).then(() => setRenaming(null));
+                  }}
+                  data-testid="site-account-rename"
+                />
+              ) : (
+                <span className="grow clamp-1">
+                  {s.name}
+                  {s.id === state.active ? <small className="muted"> · in use</small> : null}
+                </span>
+              )}
+              <button type="button" className="ghost" title="Rename" onClick={() => setRenaming(s.id)}>
+                <Pencil size={13} />
+              </button>
+              {s.id !== state.active ? (
+                <button type="button" className="ghost danger" title="Remove (forgets its saved sign-in)" onClick={() => void removeSiteAccount(site, s.id).then((e) => e && toast(e))} data-testid="site-account-remove">
+                  <Trash2 size={13} />
+                </button>
+              ) : null}
+            </div>
+          ))
+        : null}
+    </div>
+  );
+}
+
+/** The top of the panel (always visible): the site's account picker and moving the panel. */
 export function PanelHeader({ toast }: { toast: (m: string) => void }) {
   const page = useCurrentPage();
-  const [accounts, setAccounts] = useState<Account[] | null>(null);
-  const [mine, setMine] = useState('Default');
-  const [adding, setAdding] = useState(false);
-  const [name, setName] = useState('');
+  const custom = useStore('customProviders');
   const [side, setSide] = useState<PanelSideChoice | null>(null);
   const [confirmMove, setConfirmMove] = useState(false);
+  useEffect(() => void getPanelSide().then(setSide), []);
 
-  const refresh = () => void listAccounts().then((r) => setAccounts(r.error ? null : r.accounts));
-  useEffect(() => {
-    refresh();
-    void myAccountDir().then(setMine);
-    void getPanelSide().then(setSide);
-  }, []);
+  const site = siteFor(page?.url);
+  const ai = page?.url ? aiForUrl(page.url, allAis(custom)) : null;
+  const label = site && site.key === site.label && ai ? ai.name : (site?.label ?? '');
 
-  const pageUrl = page?.url && isWebUrl(page.url) ? page.url : undefined;
-  const switchTo = async (dir: string) => {
-    const acc = accounts?.find((a) => a.dir === dir);
-    if (!acc || dir === mine) return;
-    const ok = await openInAccount(dir, pageUrl);
-    toast(ok ? `Opened ${pageUrl ? 'this page' : 'a window'} in ${acc.name}. Each account keeps its own sign-ins.` : `Couldn't open ${acc.name}.`);
-  };
-  const add = async () => {
-    const acc = await addAccount(name.trim() || undefined);
-    setAdding(false);
-    setName('');
-    if (!acc) return toast("Couldn't add an account.");
-    refresh();
-    await openInAccount(acc.dir, pageUrl);
-    toast(`Added ${acc.name} and opened it in its own window. Sign in to sites there; they stay signed in.`);
-  };
   const move = async () => {
     const next: PanelSideChoice = side === 'left' ? 'right' : 'left';
     setConfirmMove(false);
@@ -82,44 +158,12 @@ export function PanelHeader({ toast }: { toast: (m: string) => void }) {
       <div className="row">
         <Sparkles size={16} className="accent" />
         <strong className="grow">AI Command Center</strong>
-        {accounts ? (
-          <label className="row account-pick" title="Your accounts: each has its own sign-ins">
-            <UserRound size={14} className="muted" />
-            <select
-              aria-label="Account"
-              value={mine}
-              onChange={(e) => {
-                if (e.target.value === NEW) setAdding(true);
-                else void switchTo(e.target.value);
-              }}
-              data-testid="account-switch"
-            >
-              {accounts.map((a) => (
-                <option key={a.dir} value={a.dir}>
-                  {a.name}
-                </option>
-              ))}
-              <option value={NEW}>+ New account…</option>
-            </select>
-          </label>
-        ) : null}
         {side ? (
-          <button type="button" className="ghost" title={`Move this panel to the ${side === 'left' ? 'right' : 'left'}`} onClick={() => setConfirmMove(true)} data-testid="panel-move">
-            <ArrowLeftRight size={15} />
+          <button type="button" className="ghost" title={`Move this panel to the ${side === 'left' ? 'right' : 'left'} side`} onClick={() => setConfirmMove((v) => !v)} data-testid="panel-move">
+            <ArrowLeftRight size={15} /> Move {side === 'left' ? 'right' : 'left'}
           </button>
         ) : null}
       </div>
-      {adding ? (
-        <div className="row">
-          <input className="grow" autoFocus placeholder="Name for the new account (e.g. Work)" value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} data-testid="account-new-name-top" />
-          <button type="button" className="primary" onClick={() => void add()} data-testid="account-add-top">
-            Add
-          </button>
-          <button type="button" className="ghost" onClick={() => setAdding(false)}>
-            Cancel
-          </button>
-        </div>
-      ) : null}
       {confirmMove ? (
         <div className="row card">
           <span className="grow hint">Move the panel to the {side === 'left' ? 'right' : 'left'}? The browser restarts for a moment and brings your tabs back.</span>
@@ -131,6 +175,7 @@ export function PanelHeader({ toast }: { toast: (m: string) => void }) {
           </button>
         </div>
       ) : null}
+      {site ? <SiteAccountBar key={site.key} site={site} label={label} toast={toast} /> : null}
     </header>
   );
 }

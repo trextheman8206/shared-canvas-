@@ -118,3 +118,8 @@ mark { background: rgba(122, 162, 247, 0.3); color: var(--text); border-radius: 
 .account-pick { gap: 4px; }
 .account-pick select { width: auto; max-width: 130px; padding: 3px 6px; }
 .panel-head.stack { align-items: stretch; }
+
+/* The panel's top bar stays in view while the rest scrolls. */
+.panel-top { position: sticky; top: 0; z-index: 5; background: var(--bg); }
+.site-accounts select { padding: 3px 6px; }
+.site-label { max-width: 45%; }

@@ -29,9 +29,19 @@ const signinPage = (title, field) => `<!doctype html><html><head><meta charset="
 <form id="f"><h1>${title}</h1>${field}<button>Continue</button></form>
 <script>window.__submits = 0; document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault(); window.__submits++; });</script></body></html>`;
 const server = http.createServer((req, res) => {
-  res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+  res.setHeader('content-type', 'text/html; charset=utf-8');
   if (req.url === '/signin') return res.end(signinPage('Log in', '<input type="email" name="email" placeholder="Email address">'));
   if (req.url === '/verify') return res.end(signinPage('Enter your code', '<input name="code" autocomplete="one-time-code" inputmode="numeric">'));
+  // A pretend sign-in: an http-only session cookie plus something in local storage.
+  if (req.url?.startsWith('/login/')) {
+    const who = req.url.slice(7);
+    res.setHeader('set-cookie', `who=${who}; Path=/; HttpOnly`);
+    return res.end(`<!doctype html><title>Signed in</title><script>localStorage.setItem('pref', '${who}-pref')</script>`);
+  }
+  if (req.url === '/account') {
+    const who = /(?:^|; )who=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? 'signed out';
+    return res.end(`<!doctype html><title>Account</title><h1 id="who">${who}</h1><p id="pref"></p><script>document.getElementById('pref').textContent = localStorage.getItem('pref') || 'none'</script>`);
+  }
   res.end(page(req.url?.startsWith('/chat/') ? `Chat ${req.url.slice(6)}` : 'Fixture Home'));
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -371,9 +381,9 @@ await step('every Quiet Post address shows up, and you pick which one sign-ins u
   await until(async () => (await fixture.inputValue('input[type="email"]')) === 'second@tar2077.test', 'chosen address filled in');
 });
 
-await step('accounts: Main is there; add one (its own profile), rename it, and a page opens in it', async () => {
+await step('profiles (Settings): Main is there; add one (its own profile), rename it, and a page opens in it', async () => {
   assert(haveLauncher, 'build the launcher first (npm run package -w @acc/browser)');
-  await panel.click('[data-testid="tab-home"]');
+  await panel.click('[data-testid="tab-settings"]');
   await until(async () => (await panel.locator('[data-testid="account-row"]').count()) >= 1, 'accounts listed');
   assert((await panel.locator('[data-testid="account-row"][data-dir="Default"]').textContent()).includes('Main'), 'Main account');
   await panel.fill('[data-testid="account-new-name"]', 'Work');
@@ -390,23 +400,38 @@ await step('accounts: Main is there; add one (its own profile), rename it, and a
   await until(async () => stored().some((a) => a.dir === 'Profile 2' && a.name === 'Work 2'), 'renamed');
 });
 
-await step('the account picker at the top: lists accounts, adds one, switches to another', async () => {
-  const stored = () => JSON.parse(fs.readFileSync(path.join(userData, 'acc-accounts.json'), 'utf8')).accounts;
-  const opened = () => fs.readFileSync(path.join(hostDir, 'opened.txt'), 'utf8');
+await step('several accounts on one site, in the same tab: add a second sign-in, switch back and forth', async () => {
+  const acct = await ctx.newPage();
+  await acct.goto(`${base}/login/alice`);
+  await acct.goto(`${base}/account`);
+  assert((await acct.textContent('#who')) === 'alice' && (await acct.textContent('#pref')) === 'alice-pref', 'signed in as alice');
+  await acct.bringToFront();
+  await panel.bringToFront();
   await panel.reload();
-  const pick = panel.locator('[data-testid="account-switch"]');
-  await pick.waitFor();
-  const options = await pick.locator('option').allTextContents();
-  assert(options.includes('Main') && options.includes('Work 2') && options.some((o) => o.includes('New account')), options.join(','));
-  assert((await pick.inputValue()) === 'Default', 'this window is Main');
-  await pick.selectOption('__new__');
-  await panel.fill('[data-testid="account-new-name-top"]', 'Play');
-  await panel.click('[data-testid="account-add-top"]');
-  await until(async () => stored().some((a) => a.dir === 'Profile 3' && a.name === 'Play'), 'account added from the top');
-  await until(async () => opened().includes('Profile 3\t'), 'new account opened');
-  const before = opened().split('\n').filter((l) => l.startsWith('Profile 2\t')).length;
-  await pick.selectOption('Profile 2');
-  await until(async () => opened().split('\n').filter((l) => l.startsWith('Profile 2\t')).length === before + 1, 'switched: Work 2 opened');
+  const pick = panel.locator('[data-testid="site-account"]');
+  await until(async () => (await pick.locator('option').allTextContents()).some((o) => o.includes('Add another')), 'account picker for this site');
+  await pick.selectOption('__add__');
+  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'signed out', 'this tab is signed out for the new account');
+  assert((await acct.textContent('#pref')) === 'none', 'its local storage was put aside too');
+  await acct.goto(`${base}/login/bob`);
+  await acct.goto(`${base}/account`);
+  assert((await acct.textContent('#who')) === 'bob', 'signed in as bob');
+  await panel.bringToFront();
+  const slots = await pick.locator('option').evaluateAll((os) => os.map((o) => [o.value, o.textContent]));
+  const id = (name) => slots.find(([, t]) => t === name)?.[0];
+  assert(id('Account 1') && id('Account 2'), JSON.stringify(slots));
+  await pick.selectOption(id('Account 1'));
+  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'alice', 'switched back to alice in the same tab');
+  assert((await acct.textContent('#pref')) === 'alice-pref', 'alice local storage back');
+  await pick.selectOption(id('Account 2'));
+  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'bob', 'and to bob again');
+  // The saved sign-ins are encrypted by Windows on disk, and never kept in the extension's storage.
+  const dir = path.join(userData, 'acc-sessions');
+  const raw = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'latin1')).join('');
+  assert(fs.readdirSync(dir).length >= 2 && !raw.includes('alice') && !raw.includes('bob'), 'sessions are encrypted');
+  const local = JSON.stringify(await sw.evaluate(() => chrome.storage.local.get(null)));
+  assert(!local.includes('alice-pref') && !local.includes('who='), 'no sign-in data in extension storage');
+  await acct.close();
 });
 
 await step('move the panel: left/right is saved and the browser is asked to restart', async () => {

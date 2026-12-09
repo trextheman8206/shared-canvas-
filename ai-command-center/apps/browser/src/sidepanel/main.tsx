@@ -96,9 +96,6 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
       </div>
       {adding ? <AddAiForm ais={ais} onClose={() => setAdding(false)} toast={toast} /> : null}
 
-      <h3>Accounts</h3>
-      <AccountsPanel page={page} toast={toast} />
-
       <h3>Pinned chats</h3>
       {pinned.map((p) => {
         const pAi = p.providerId ? (ais.find((a) => a.id === p.providerId) ?? null) : aiForUrl(p.url, ais);
@@ -176,6 +173,7 @@ const ENGINES: Array<[string, string]> = [
 
 function SettingsTab({ toast }: { toast: (m: string) => void }) {
   const settings = useStore('settings');
+  const page = useCurrentPage();
   const [version, setVersion] = useState('');
   useEffect(() => {
     void (navigator as Navigator & { userAgentData?: { getHighEntropyValues(h: string[]): Promise<{ fullVersionList?: Array<{ brand: string; version: string }> }> } }).userAgentData
@@ -237,6 +235,10 @@ function SettingsTab({ toast }: { toast: (m: string) => void }) {
 
       <h3>Panel side</h3>
       <PanelSidePicker toast={toast} />
+
+      <h3>Separate browser profiles</h3>
+      <p className="hint">For several accounts on a site, use the account picker at the top of the panel: it switches right in your tab. A profile is a whole separate browser (its own window, sign-ins, notes and clips).</p>
+      <AccountsPanel page={page} toast={toast} />
 
       <h3>Keyboard shortcuts</h3>
       <p className="hint">Ctrl+Shift+K opens this panel · Ctrl+Shift+S saves the selection to Clips · Ctrl+Shift+. opens the composer.</p>
@@ -310,6 +312,7 @@ function App() {
 
   return (
     <div className="panel">
+      <div className="panel-top">
       <PanelHeader toast={toast} />
       <nav className="tabs" role="tablist">
         {TABS.map((t) => (
@@ -319,6 +322,7 @@ function App() {
           </button>
         ))}
       </nav>
+      </div>
       <main className="panel-body">
         {tab === 'home' ? <Home toast={toast} go={setTab} /> : null}
         {tab === 'composer' ? <Composer toast={toast} seed={seed} /> : null}

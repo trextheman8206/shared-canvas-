@@ -15,7 +15,7 @@ using Microsoft.Win32;
 static class Accounts
 {
     public const string HostName = "com.aicommandcenter.browser";
-    static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
+    static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
     static readonly Regex ProfileDir = new Regex(@"^(Default|Profile \d{1,3})$");
 
     static string StoreFile { get { return Path.Combine(Launcher.UserData, "acc-accounts.json"); } }
@@ -70,9 +70,9 @@ static class Accounts
         File.WriteAllText(StoreFile, Json.Serialize(new Dictionary<string, object> { { "accounts", list } }));
     }
 
-    static Dictionary<string, object> Ok() { return new Dictionary<string, object> { { "ok", true } }; }
-    static Dictionary<string, object> Fail(string error) { return new Dictionary<string, object> { { "ok", false }, { "error", error } }; }
-    static string Str(Dictionary<string, object> req, string name)
+    internal static Dictionary<string, object> Ok() { return new Dictionary<string, object> { { "ok", true } }; }
+    internal static Dictionary<string, object> Fail(string error) { return new Dictionary<string, object> { { "ok", false }, { "error", error } }; }
+    internal static string Str(Dictionary<string, object> req, string name)
     {
         object v;
         return req.TryGetValue(name, out v) && v is string ? (string)v : null;
@@ -81,6 +81,8 @@ static class Accounts
     static object Handle(Dictionary<string, object> req)
     {
         string type = Str(req, "type");
+        var session = Sessions.Handle(type, req);
+        if (session != null) return session;
         if (type == "accounts")
         {
             var r = Ok();
@@ -177,7 +179,7 @@ static class Accounts
             var head = ReadExact(input, 4);
             if (head == null) return 0;
             int len = BitConverter.ToInt32(head, 0);
-            if (len <= 0 || len > 1024 * 1024) return 1;
+            if (len <= 0 || len > 64 * 1024 * 1024) return 1;
             var body = ReadExact(input, len);
             if (body == null) return 0;
             object reply;
