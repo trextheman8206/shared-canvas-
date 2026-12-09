@@ -83,6 +83,8 @@ static class Accounts
         string type = Str(req, "type");
         var session = Sessions.Handle(type, req);
         if (session != null) return session;
+        var cloud = Cloud.Handle(type, req);
+        if (cloud != null) return cloud;
         if (type == "accounts")
         {
             var r = Ok();

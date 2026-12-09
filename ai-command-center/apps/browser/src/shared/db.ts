@@ -27,9 +27,23 @@ export interface Settings {
   draft: { body: string; templateId: string | null; vars: Record<string, string> };
   /** Your Quiet Post address, used instead of Gmail when signing in to sites by email. */
   quietpostEmail: string;
+  /** Move finished downloads to your cloud pool (Settings → Cloud pool). */
+  cloudDownloads?: boolean;
+}
+
+/** One chat in a dataset: the turns as Markdown, ready to export as JSONL for training. */
+export interface DatasetItem {
+  id: string;
+  dataset: string;
+  source: string;
+  url: string;
+  title: string;
+  messages: Array<{ role: 'user' | 'assistant'; content: string }>;
+  addedAt: number;
 }
 
 export interface Stores {
+  datasets: DatasetItem[];
   notes: Note[];
   clips: Clip[];
   templates: PromptTemplate[];
@@ -42,6 +56,7 @@ export interface Stores {
 export type StoreKey = keyof Stores;
 
 export const DEFAULTS: Stores = {
+  datasets: [],
   notes: [],
   clips: [],
   templates: [],

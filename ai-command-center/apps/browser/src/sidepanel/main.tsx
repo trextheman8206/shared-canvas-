@@ -1,4 +1,4 @@
-import { BookText, Download, FileText, Home as HomeIcon, Keyboard, MessageSquare, Pin, PinOff, Scissors, Search as SearchIcon, Settings as SettingsIcon, Upload } from 'lucide-react';
+import { BookText, Database, Download, FileText, Home as HomeIcon, Keyboard, MessageSquare, Pin, PinOff, Scissors, Search as SearchIcon, Settings as SettingsIcon, Upload } from 'lucide-react';
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { chatKey, type PromptTemplate } from '@acc/contracts';
@@ -12,6 +12,8 @@ import { useCurrentPage, useStore, useToast } from '../ui/hooks';
 import { Composer, Prompts } from './composer';
 import { AccountsPanel, ChatTools } from './extras';
 import { PanelHeader, PanelSidePicker } from './header';
+import { CloudPanel, CloudSearch } from './cloud';
+import { DatasetsTab } from './datasets';
 import { AddAiForm, AddAiTile } from '../ui/add-ai';
 import { Clips, Notes } from './library';
 import { QuietpostSettings, QuietpostSignin } from './quietpost';
@@ -23,6 +25,7 @@ const TABS: Array<{ id: PanelTab; label: string; icon: typeof HomeIcon }> = [
   { id: 'clips', label: 'Clips', icon: Scissors },
   { id: 'prompts', label: 'Prompts', icon: BookText },
   { id: 'search', label: 'Search', icon: SearchIcon },
+  { id: 'datasets', label: 'Datasets', icon: Database },
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
@@ -132,7 +135,7 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
 
 const KIND_LABEL: Record<Hit['kind'], string> = { note: 'Notes', clip: 'Clips', prompt: 'Prompts', history: 'Prompt history', pinned: 'Pinned chats' };
 
-function Search({ open }: { open: (hit: Hit) => void }) {
+function Search({ open, toast }: { open: (hit: Hit) => void; toast: (m: string) => void }) {
   const notes = useStore('notes');
   const clips = useStore('clips');
   const templates = useStore('templates');
@@ -158,6 +161,7 @@ function Search({ open }: { open: (hit: Hit) => void }) {
         </div>
       ))}
       {q.trim() && !hits.length ? <Empty>Nothing matches.</Empty> : null}
+      <CloudSearch q={q} toast={toast} />
     </section>
   );
 }
@@ -232,6 +236,9 @@ function SettingsTab({ toast }: { toast: (m: string) => void }) {
           </option>
         ))}
       </select>
+
+      <h3>Cloud pool</h3>
+      <CloudPanel toast={toast} />
 
       <h3>Panel side</h3>
       <PanelSidePicker toast={toast} />
@@ -329,7 +336,8 @@ function App() {
         {tab === 'notes' ? <Notes selectId={selectNoteId} /> : null}
         {tab === 'clips' ? <Clips focusClipId={focusClipId} toComposer={(t) => toComposer(t)} toast={toast} /> : null}
         {tab === 'prompts' ? <Prompts toast={toast} use={useTemplate} /> : null}
-        {tab === 'search' ? <Search open={openHit} /> : null}
+        {tab === 'search' ? <Search open={openHit} toast={toast} /> : null}
+        {tab === 'datasets' ? <DatasetsTab toast={toast} /> : null}
         {tab === 'settings' ? <SettingsTab toast={toast} /> : null}
       </main>
       <Toast message={toastMsg} />

@@ -1,6 +1,7 @@
 import { ulid } from 'ulid';
 import { chatKey, parseVariables, type Clip, type PromptTemplate } from '@acc/contracts';
 import { showPanelTab } from './shared/actions';
+import { moveToCloud } from './shared/cloud';
 import { load, update } from './shared/db';
 import { readSelection, type PageSelection } from './shared/page';
 import { aiForUrl, allAis, isWebUrl } from './shared/providers';
@@ -197,3 +198,16 @@ chrome.runtime.onMessage.addListener((msg: { type?: string; tabId?: number }, _s
 // The e2e test calls this directly (headless browsers have no right-click menu to click).
 (globalThis as Record<string, unknown>).__accSaveClip = (tabId: number) =>
   chrome.tabs.get(tabId).then((tab) => saveClip(tab, undefined, undefined, 'context-menu'));
+
+// Finished downloads go to your cloud pool when that's on (Settings → Cloud pool), so they don't fill
+// up this PC. The launcher puts each one in the biggest account that still has room.
+chrome.downloads.onChanged.addListener((delta) => {
+  if (delta.state?.current !== 'complete') return;
+  void (async () => {
+    if (!(await load('settings')).cloudDownloads) return;
+    const [item] = await chrome.downloads.search({ id: delta.id });
+    if (!item?.filename || !item.exists) return;
+    const r = await moveToCloud(item.filename);
+    await chrome.storage.local.set({ lastCloudMove: { file: item.filename, at: Date.now(), ...r } });
+  })();
+});

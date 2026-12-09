@@ -13,7 +13,7 @@
   "side_panel": { "default_path": "sidepanel.html" },
   "chrome_url_overrides": { "newtab": "newtab.html" },
   "background": { "service_worker": "background.js", "type": "module" },
-  "permissions": ["sidePanel", "storage", "unlimitedStorage", "contextMenus", "scripting", "tabs", "offscreen", "nativeMessaging", "alarms", "cookies"],
+  "permissions": ["sidePanel", "storage", "unlimitedStorage", "contextMenus", "scripting", "tabs", "offscreen", "nativeMessaging", "alarms", "cookies", "downloads"],
   "host_permissions": [
     "https://gemini.google.com/*",
     "https://copilot.microsoft.com/*",

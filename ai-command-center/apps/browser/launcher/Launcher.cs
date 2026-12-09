@@ -137,6 +137,8 @@ static class Launcher
             try { PanelSide.Apply(); } catch (Exception) { }
         }
         Start(line.ToString());
+        // Your cloud pool's drive, if you turned it on (it stays up after the browser closes).
+        try { Cloud.EnsureMounted(); } catch (Exception) { }
         return 0;
     }
 

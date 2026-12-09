@@ -55,6 +55,54 @@ export function readConversation(): Conversation {
   return { title: document.title, url: location.href, html: clone.innerHTML, text: (root.innerText || clone.textContent || '').trim() };
 }
 
+export interface ChatTurn {
+  role: 'user' | 'assistant';
+  html: string;
+  text: string;
+}
+export interface ChatTurns {
+  title: string;
+  url: string;
+  turns: ChatTurn[];
+}
+
+/** The chat as turns (you / the AI), for datasets. Knows the big AIs' page layouts; [] if it can't tell. */
+export function readTurns(): ChatTurns {
+  type Role = 'user' | 'assistant' | null;
+  const attr = (el: Element, name: string) => (el.getAttribute(name) ?? '').toLowerCase();
+  const rules: Array<{ sel: string; role: (el: Element) => Role }> = [
+    // ChatGPT (and others built the same way)
+    { sel: '[data-message-author-role]', role: (el) => ({ user: 'user', assistant: 'assistant' })[attr(el, 'data-message-author-role')] as Role ?? null },
+    // HuggingChat
+    { sel: '[data-message-role]', role: (el) => ({ user: 'user', assistant: 'assistant' })[attr(el, 'data-message-role')] as Role ?? null },
+    // Gemini
+    { sel: 'user-query, model-response', role: (el) => (el.tagName.toLowerCase() === 'user-query' ? 'user' : 'assistant') },
+    // Claude
+    { sel: '[data-testid="user-message"], .font-claude-response, .font-claude-message', role: (el) => (el.matches('[data-testid="user-message"]') ? 'user' : 'assistant') },
+    // Microsoft Copilot
+    { sel: '[data-content="user-message"], [data-content="ai-message"]', role: (el) => (attr(el, 'data-content') === 'user-message' ? 'user' : 'assistant') },
+    // Perplexity
+    { sel: '[class*="group/query"], [id^="markdown-content-"]', role: (el) => (el.id.startsWith('markdown-content-') ? 'assistant' : 'user') },
+    // Generic markup
+    { sel: '[data-role="user"], [data-role="assistant"], [data-author="user"], [data-author="assistant"]', role: (el) => (attr(el, 'data-role') || attr(el, 'data-author')) as Role },
+  ];
+  for (const rule of rules) {
+    const found = [...document.querySelectorAll(rule.sel)];
+    const outer = found.filter((el) => !found.some((other) => other !== el && other.contains(el)));
+    const turns: ChatTurn[] = [];
+    for (const el of outer) {
+      const role = rule.role(el);
+      const text = ((el as HTMLElement).innerText || el.textContent || '').trim();
+      if (!role || !text) continue;
+      const clone = el.cloneNode(true) as HTMLElement;
+      clone.querySelectorAll('script, style, noscript, svg, button, textarea, input, select, [role="toolbar"]').forEach((n) => n.remove());
+      turns.push({ role, html: clone.innerHTML, text });
+    }
+    if (turns.some((t) => t.role === 'user') && turns.some((t) => t.role === 'assistant')) return { title: document.title, url: location.href, turns };
+  }
+  return { title: document.title, url: location.href, turns: [] };
+}
+
 export interface FillResult {
   ok: boolean;
   how: 'email' | 'code' | 'code-boxes' | 'no-field';

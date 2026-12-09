@@ -6,7 +6,7 @@ import { isAiPage, isWebUrl, type Ai } from './providers';
 
 // Actions shared by the side panel and the new-tab page.
 
-export type PanelTab = 'home' | 'composer' | 'notes' | 'clips' | 'prompts' | 'search' | 'settings';
+export type PanelTab = 'home' | 'composer' | 'notes' | 'clips' | 'prompts' | 'search' | 'datasets' | 'settings';
 
 /** The side panel opens on this tab next (set by shortcuts and the context menu). */
 export async function showPanelTab(tab: PanelTab, focusClipId: string | null = null): Promise<void> {

@@ -20,6 +20,7 @@ fs.mkdirSync(outDir, { recursive: true });
 if (!fs.existsSync(path.join(extDir, 'manifest.json'))) throw new Error('Build the extension first (npm run build -w @acc/browser).');
 if (!fs.existsSync(exe)) throw new Error(`Chromium not found at ${exe} (npm run fetch-chromium -w @acc/browser).`);
 
+const cloudDirs = [fs.mkdtempSync(path.join(os.tmpdir(), 'acc-cloud-a-')), fs.mkdtempSync(path.join(os.tmpdir(), 'acc-cloud-b-'))]; // pretend cloud accounts
 /* ── Fixture AI site ─────────────────────────────────────────────── */
 const page = (title) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>
 <main><h1>${title}</h1><div id="answer"><p>The answer is <strong>forty-two</strong>.</p><pre><code>print("hi")</code></pre></div>
@@ -38,7 +39,14 @@ const server = http.createServer((req, res) => {
     res.setHeader('set-cookie', `who=${who}; Path=/; HttpOnly`);
     return res.end(`<!doctype html><title>Signed in</title><script>localStorage.setItem('pref', '${who}-pref')</script>`);
   }
-  if (req.url === '/account') {
+  if (req.url === '/thread') {
+    return res.end(`<!doctype html><title>Thread about tea</title><main>
+<div data-message-author-role="user"><p>How do I brew green tea?</p></div>
+<div data-message-author-role="assistant"><p>Use water at <strong>80°C</strong> for two minutes.</p></div>
+<div data-message-author-role="user"><p>And black tea?</p></div>
+<div data-message-author-role="assistant"><ul><li>Boiling water</li><li>Four minutes</li></ul></div>
+</main>`);
+  }  if (req.url === '/account') {
     const who = /(?:^|; )who=([^;]+)/.exec(req.headers.cookie ?? '')?.[1] ?? 'signed out';
     return res.end(`<!doctype html><title>Account</title><h1 id="who">${who}</h1><p id="pref"></p><script>document.getElementById('pref').textContent = localStorage.getItem('pref') || 'none'</script>`);
   }
@@ -128,7 +136,7 @@ const ctx = await chromium.launchPersistentContext(userData, {
   headless: true,
   acceptDownloads: true,
   viewport: { width: 1280, height: 860 },
-  env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt') },
+  env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt'), ACC_TEST_CLOUD_DIRS: cloudDirs.join(';') },
   args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-default-browser-check'],
 });
 const errors = [];
@@ -472,6 +480,57 @@ await step('"+" bubble: type an AI\'s name and it is added at once; Arena is bui
   await panel.screenshot({ path: path.join(outDir, '06-panel-header.png') });
 });
 
+await step('datasets: a chat becomes training data (who said what), downloadable as JSONL', async () => {
+  const thread = await ctx.newPage();
+  await thread.goto(`${base}/thread`);
+  await panel.click('[data-testid="tab-home"]');
+  await until(async () => {
+    await thread.bringToFront();
+    await panel.bringToFront();
+    const card = panel.locator('[data-testid="current-page"]');
+    return (await card.count()) > 0 && (await card.textContent()).includes('Thread about tea');
+  }, 'panel on the thread', 20_000);
+  await panel.fill('[data-testid="dataset-name"]', 'tea-set');
+  await panel.click('[data-testid="chat-dataset"]');
+  const item = await until(async () => (await store('datasets'))?.find((d) => d.dataset === 'tea-set'), 'chat added to the dataset');
+  assert(item.messages.map((m) => m.role).join(',') === 'user,assistant,user,assistant', JSON.stringify(item.messages));
+  assert(item.messages[1].content.includes('**80°C**') && item.messages[3].content.includes('Four minutes'), JSON.stringify(item.messages));
+  await panel.click('[data-testid="tab-datasets"]');
+  await panel.waitForSelector('[data-testid="dataset-row"]');
+  const [download] = await Promise.all([panel.waitForEvent('download'), panel.click('[data-testid="dataset-download"]')]);
+  const lines = fs.readFileSync(await download.path(), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert(lines.length === 1 && lines[0].messages.length === 4 && lines[0].messages[0].content === 'How do I brew green tea?', JSON.stringify(lines));
+  await thread.close();
+});
+
+await step('cloud pool: accounts biggest first, a dataset saved to the first with room, found by cloud search', async () => {
+  await panel.click('[data-testid="tab-settings"]');
+  await until(async () => (await panel.locator('[data-testid="cloud-account"]').count()) === 2, 'both pretend cloud accounts listed');
+  await panel.click('[data-testid="tab-datasets"]');
+  await panel.click('[data-testid="dataset-cloud"]');
+  const saved = path.join(cloudDirs[0], 'AI Command Center', 'Datasets', 'tea-set.jsonl');
+  await until(async () => fs.existsSync(saved), 'dataset saved in the first account');
+  assert(JSON.parse(fs.readFileSync(saved, 'utf8').trim()).messages.length === 4, 'saved JSONL');
+  await panel.click('[data-testid="tab-search"]');
+  await panel.fill('[data-testid="search-input"]', 'tea-set');
+  await panel.click('[data-testid="cloud-search-go"]');
+  await until(async () => (await panel.locator('[data-testid="cloud-hit"]').count()) >= 1, 'found in the cloud search');
+  assert((await panel.locator('[data-testid="cloud-hit"]').first().textContent()).includes('Datasets/tea-set.jsonl'), 'hit shows its path');
+});
+
+await step('downloads move to the cloud pool when that is on', async () => {
+  await panel.click('[data-testid="tab-settings"]');
+  await panel.click('[data-testid="cloud-downloads"]');
+  await until(async () => (await store('settings')).cloudDownloads === true, 'setting saved');
+  await panel.click('[data-testid="tab-datasets"]');
+  await panel.click('[data-testid="dataset-download"]');
+  const dir = path.join(cloudDirs[0], 'AI Command Center', 'Downloads');
+  await until(async () => fs.existsSync(dir) && fs.readdirSync(dir).length >= 1, 'download moved into the pool', 30_000);
+  const moved = await sw.evaluate(() => chrome.storage.local.get('lastCloudMove'));
+  assert(moved.lastCloudMove?.account && !fs.existsSync(moved.lastCloudMove.file), JSON.stringify(moved));
+  await panel.click('[data-testid="tab-settings"]');
+  await panel.click('[data-testid="cloud-downloads"]');
+});
 await step('the new tab page shows pinned chats and recent clips', async () => {
   const p = await ctx.newPage();
   await p.goto('chrome://newtab/');

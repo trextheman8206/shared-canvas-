@@ -5,6 +5,7 @@ import { openAi, pasteIntoTab } from '../shared/actions';
 import { htmlToMarkdown } from '../shared/markdown';
 import { readConversation, type Conversation } from '../shared/page';
 import { isWebUrl, type Ai } from '../shared/providers';
+import { DatasetPicker } from './datasets';
 
 /* ── Save a whole chat, or carry it over to another AI ──────────── */
 
@@ -72,6 +73,7 @@ export function ChatTools({ page, ai, ais, toast }: { page: chrome.tabs.Tab; ai:
           <Download size={14} /> Save whole chat
         </button>
       </div>
+      <DatasetPicker page={page} source={aiName} toast={toast} />
       <div className="row">
         <select className="grow" aria-label="Continue this chat in" value={target} onChange={(e) => setTarget(e.target.value)} data-testid="chat-target">
           <option value="">Continue this chat in…</option>
