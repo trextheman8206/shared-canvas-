@@ -108,3 +108,13 @@ mark { background: rgba(122, 162, 247, 0.3); color: var(--text); border-radius: 
 .ai-big:hover { border-color: var(--border-strong); background: var(--panel-2); }
 .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 .panel-button { align-self: center; background: transparent; color: var(--muted); }
+
+/* The "+" bubble at the end of the AI grid, its form, and the panel header's account picker. */
+.add-tile { border-style: dashed; color: var(--muted); }
+.add-tile:hover, .add-tile.on { color: var(--text); border-color: var(--accent); }
+.add-plus { display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--panel-3); color: var(--accent); flex: none; }
+.add-ai { margin-top: 2px; }
+.newtab .add-ai { max-width: 560px; width: 100%; align-self: center; }
+.account-pick { gap: 4px; }
+.account-pick select { width: auto; max-width: 130px; padding: 3px 6px; }
+.panel-head.stack { align-items: stretch; }

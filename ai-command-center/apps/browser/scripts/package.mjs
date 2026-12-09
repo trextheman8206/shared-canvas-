@@ -44,7 +44,7 @@ const csc = path.join(process.env.WINDIR ?? 'C:\\Windows', 'Microsoft.NET', 'Fra
 if (!fs.existsSync(csc)) throw new Error(`C# compiler not found at ${csc}`);
 execFileSync(
   csc,
-  ['/nologo', '/target:winexe', '/optimize+', `/win32icon:${ico}`, `/out:${path.join(app, 'AI Command Center Browser.exe')}`, '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll', path.join('launcher', 'Launcher.cs'), path.join('launcher', 'IconPatch.cs'), path.join('launcher', 'Accounts.cs')],
+  ['/nologo', '/target:winexe', '/optimize+', `/win32icon:${ico}`, `/out:${path.join(app, 'AI Command Center Browser.exe')}`, '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll', '/r:System.Management.dll', path.join('launcher', 'Launcher.cs'), path.join('launcher', 'IconPatch.cs'), path.join('launcher', 'Accounts.cs'), path.join('launcher', 'PanelSide.cs')],
   { stdio: 'inherit' },
 );
 

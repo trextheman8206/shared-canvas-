@@ -19,6 +19,8 @@ const EXTRA: Ai[] = [
   { id: 'chatgpt', slug: 'chatgpt', name: 'ChatGPT', homeUrl: 'https://chatgpt.com/', color: '#10a37f', builtIn: true },
   { id: 'notebooklm', slug: 'notebooklm', name: 'NotebookLM', homeUrl: 'https://notebooklm.google.com/', color: '#1a73e8', builtIn: true },
   { id: 'recall', slug: 'recall', name: 'Recall', homeUrl: 'https://app.getrecall.ai/', color: '#f97316', builtIn: true },
+  // Arena (formerly LMArena / Chatbot Arena): compare AI models side by side.
+  { id: 'arena', slug: 'arena', name: 'Arena', homeUrl: 'https://arena.ai/', color: '#a855f7', builtIn: true },
 ];
 
 const SCOPES: Record<string, NonNullable<Ai['scope']>> = {

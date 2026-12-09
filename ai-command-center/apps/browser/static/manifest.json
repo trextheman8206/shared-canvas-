@@ -23,6 +23,7 @@
     "https://www.perplexity.ai/*",
     "https://character.ai/*",
     "https://chatgpt.com/*",
+    "https://arena.ai/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],

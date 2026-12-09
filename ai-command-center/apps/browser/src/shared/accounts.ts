@@ -56,8 +56,25 @@ export async function openInAccount(dir: string, url?: string): Promise<boolean>
   return (await call({ type: 'open', dir, ...(url ? { url } : {}) })).ok;
 }
 
-/** Which account this window belongs to (the launcher tells each account's first page). */
-export async function myAccountDir(): Promise<string | null> {
+/** Which account this window belongs to (the launcher tells each account's first page; Main otherwise). */
+export async function myAccountDir(): Promise<string> {
   const { account } = (await chrome.storage.local.get('account')) as { account?: string };
-  return account ?? null;
+  return account ?? 'Default';
+}
+
+export type PanelSideChoice = 'left' | 'right';
+
+/** Which side the panel is set to (null when the launcher can't be reached). */
+export async function getPanelSide(): Promise<PanelSideChoice | null> {
+  const r = await call({ type: 'ui' });
+  return r.ok && (r['panelSide'] === 'left' || r['panelSide'] === 'right') ? r['panelSide'] : null;
+}
+
+/**
+ * Chromium only changes the panel's side while it's closed, so the launcher remembers the choice,
+ * closes the browser (it keeps your tabs), sets it in every account, and opens the browser again.
+ */
+export async function setPanelSide(side: PanelSideChoice, restartNow: boolean): Promise<string | null> {
+  const r = await call({ type: 'panel-side', side, restart: restartNow });
+  return r.ok ? null : r.error;
 }

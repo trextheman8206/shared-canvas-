@@ -1,8 +1,7 @@
-import { BookText, Download, FileText, Home as HomeIcon, Keyboard, MessageSquare, Pin, PinOff, Plus, Scissors, Search as SearchIcon, Settings as SettingsIcon, Sparkles, Upload } from 'lucide-react';
+import { BookText, Download, FileText, Home as HomeIcon, Keyboard, MessageSquare, Pin, PinOff, Scissors, Search as SearchIcon, Settings as SettingsIcon, Upload } from 'lucide-react';
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ulid } from 'ulid';
-import { chatKey, normalizeHttpUrl, type PromptTemplate } from '@acc/contracts';
+import { chatKey, type PromptTemplate } from '@acc/contracts';
 import { openAi, openUrl, pinPage, type PanelTab } from '../shared/actions';
 import { update, type Settings } from '../shared/db';
 import { aiForUrl, allAis, isWebUrl } from '../shared/providers';
@@ -12,6 +11,8 @@ import { AiBadge, Empty, Marked, Toast } from '../ui/common';
 import { useCurrentPage, useStore, useToast } from '../ui/hooks';
 import { Composer, Prompts } from './composer';
 import { AccountsPanel, ChatTools } from './extras';
+import { PanelHeader, PanelSidePicker } from './header';
+import { AddAiForm, AddAiTile } from '../ui/add-ai';
 import { Clips, Notes } from './library';
 import { QuietpostSettings, QuietpostSignin } from './quietpost';
 
@@ -37,18 +38,7 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
   const key = page?.url && isWebUrl(page.url) ? chatKey(page.url) : null;
   const isPinned = !!key && pinned.some((p) => p.chatKey === key);
   const chatNotes = key ? notes.filter((n) => n.chatKey === key).length : 0;
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-
-  const addAi = async () => {
-    const home = normalizeHttpUrl(url);
-    if (!name.trim() || !home) return toast('Enter a name and an address.');
-    const id = ulid();
-    await update('customProviders', (list) => [...list, { id, slug: id.toLowerCase(), name: name.trim(), homeUrl: home, color: '#7aa2f7' }]);
-    setName('');
-    setUrl('');
-    toast(`Added ${name.trim()}.`);
-  };
+  const [adding, setAdding] = useState(false);
 
   return (
     <section className="stack" data-testid="home">
@@ -102,7 +92,9 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
             <span className="clamp-1">{a.name}</span>
           </button>
         ))}
+        <AddAiTile open={adding} onClick={() => setAdding((v) => !v)} />
       </div>
+      {adding ? <AddAiForm ais={ais} onClose={() => setAdding(false)} toast={toast} /> : null}
 
       <h3>Accounts</h3>
       <AccountsPanel page={page} toast={toast} />
@@ -124,16 +116,7 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
       })}
       {!pinned.length ? <Empty>Pin a chat to come back to it in one click.</Empty> : null}
 
-      <h3>Add your own AI</h3>
-      <div className="row">
-        <input className="grow" placeholder="Name (e.g. Open WebUI)" value={name} onChange={(e) => setName(e.target.value)} />
-      </div>
-      <div className="row">
-        <input className="grow" placeholder="Address (e.g. localhost:3000)" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void addAi()} />
-        <button type="button" onClick={() => void addAi()}>
-          <Plus size={14} /> Add
-        </button>
-      </div>
+      {custom.length ? <h3>AIs you added</h3> : null}
       {custom.map((c) => (
         <div key={c.id} className="row list-row">
           <AiBadge ai={c} size={18} />
@@ -253,10 +236,7 @@ function SettingsTab({ toast }: { toast: (m: string) => void }) {
       </select>
 
       <h3>Panel side</h3>
-      <p className="hint">Show this panel on the left or the right of the window (Chromium's "Side panel position" setting).</p>
-      <button type="button" onClick={() => void chrome.tabs.create({ url: 'chrome://settings/?search=side+panel' })} data-testid="panel-side">
-        Choose left or right
-      </button>
+      <PanelSidePicker toast={toast} />
 
       <h3>Keyboard shortcuts</h3>
       <p className="hint">Ctrl+Shift+K opens this panel · Ctrl+Shift+S saves the selection to Clips · Ctrl+Shift+. opens the composer.</p>
@@ -330,10 +310,7 @@ function App() {
 
   return (
     <div className="panel">
-      <header className="panel-head">
-        <Sparkles size={16} className="accent" />
-        <strong>AI Command Center</strong>
-      </header>
+      <PanelHeader toast={toast} />
       <nav className="tabs" role="tablist">
         {TABS.map((t) => (
           <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'tab on' : 'tab'} title={t.label} onClick={() => setTab(t.id)} data-testid={`tab-${t.id}`}>

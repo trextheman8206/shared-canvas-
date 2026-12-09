@@ -174,10 +174,12 @@ const panel = await ctx.newPage();
 await panel.goto(ext('sidepanel.html'));
 await panel.waitForSelector('[data-testid="home"]');
 
-await step('add your own AI; the panel knows which page and AI you are on', async () => {
-  await panel.fill('input[placeholder^="Name"]', 'Fixture');
-  await panel.fill('input[placeholder^="Address"]', base);
-  await panel.getByRole('button', { name: 'Add', exact: true }).click();
+await step('add your own AI with the "+" bubble; the panel knows which page and AI you are on', async () => {
+  await panel.click('[data-testid="add-ai-tile"]');
+  await panel.fill('[data-testid="add-ai-name"]', 'Fixture');
+  await panel.waitForSelector('text=isn\'t in my list');
+  await panel.fill('[data-testid="add-ai-address"]', base); // on this computer: added without a check
+  await panel.click('[data-testid="add-ai-check"]');
   await until(async () => (await store('customProviders'))?.length === 1, 'custom AI saved');
   await panel.waitForSelector('[data-testid="ai-tile-' + (await store('customProviders'))[0].slug + '"]');
   const card = await until(async () => (await panel.locator('[data-testid="current-page"]').textContent())?.includes('Fixture') && panel.locator('[data-testid="current-page"]').textContent(), 'current page card');
@@ -332,9 +334,10 @@ await step('an AI button switches to that AI when it is already open (Ctrl+click
 await step('save a whole chat as Markdown, and carry it into another AI (pasted, never sent)', async () => {
   const other = `http://localhost:${server.address().port}/`;
   await panel.bringToFront();
-  await panel.fill('input[placeholder^="Name"]', 'Fixture B');
-  await panel.fill('input[placeholder^="Address"]', other);
-  await panel.getByRole('button', { name: 'Add', exact: true }).click();
+  await panel.click('[data-testid="add-ai-tile"]');
+  await panel.fill('[data-testid="add-ai-name"]', 'Fixture B');
+  await panel.fill('[data-testid="add-ai-address"]', other);
+  await panel.click('[data-testid="add-ai-check"]');
   const b = await until(async () => (await store('customProviders')).find((c) => c.name === 'Fixture B'), 'second AI added');
   await fixture.bringToFront();
   await panel.bringToFront();
@@ -385,6 +388,63 @@ await step('accounts: Main is there; add one (its own profile), rename it, and a
   await panel.fill('[data-testid="account-rename-input"]', 'Work 2');
   await panel.press('[data-testid="account-rename-input"]', 'Enter');
   await until(async () => stored().some((a) => a.dir === 'Profile 2' && a.name === 'Work 2'), 'renamed');
+});
+
+await step('the account picker at the top: lists accounts, adds one, switches to another', async () => {
+  const stored = () => JSON.parse(fs.readFileSync(path.join(userData, 'acc-accounts.json'), 'utf8')).accounts;
+  const opened = () => fs.readFileSync(path.join(hostDir, 'opened.txt'), 'utf8');
+  await panel.reload();
+  const pick = panel.locator('[data-testid="account-switch"]');
+  await pick.waitFor();
+  const options = await pick.locator('option').allTextContents();
+  assert(options.includes('Main') && options.includes('Work 2') && options.some((o) => o.includes('New account')), options.join(','));
+  assert((await pick.inputValue()) === 'Default', 'this window is Main');
+  await pick.selectOption('__new__');
+  await panel.fill('[data-testid="account-new-name-top"]', 'Play');
+  await panel.click('[data-testid="account-add-top"]');
+  await until(async () => stored().some((a) => a.dir === 'Profile 3' && a.name === 'Play'), 'account added from the top');
+  await until(async () => opened().includes('Profile 3\t'), 'new account opened');
+  const before = opened().split('\n').filter((l) => l.startsWith('Profile 2\t')).length;
+  await pick.selectOption('Profile 2');
+  await until(async () => opened().split('\n').filter((l) => l.startsWith('Profile 2\t')).length === before + 1, 'switched: Work 2 opened');
+});
+
+await step('move the panel: left/right is saved and the browser is asked to restart', async () => {
+  const ui = () => (fs.existsSync(path.join(userData, 'acc-ui.json')) ? JSON.parse(fs.readFileSync(path.join(userData, 'acc-ui.json'), 'utf8')).panelSide : null);
+  const opened = () => fs.readFileSync(path.join(hostDir, 'opened.txt'), 'utf8');
+  await panel.click('[data-testid="tab-settings"]');
+  await panel.waitForSelector('[data-testid="panel-side-left"]:not([disabled])');
+  await panel.click('[data-testid="panel-side-left"]');
+  await until(async () => ui() === 'left' && opened().includes('restart\tleft'), 'left saved, restart asked');
+  await panel.click('[data-testid="tab-home"]');
+  await panel.reload();
+  await panel.click('[data-testid="panel-move"]');
+  await panel.click('[data-testid="panel-move-confirm"]');
+  await until(async () => ui() === 'right' && opened().includes('restart\tright'), 'moved back to the right from the top button');
+});
+
+await step('"+" bubble: type an AI\'s name and it is added at once; Arena is built in', async () => {
+  await panel.click('[data-testid="tab-home"]');
+  await panel.waitForSelector('[data-testid="ai-tile-arena"]');
+  await panel.click('[data-testid="add-ai-tile"]');
+  await panel.fill('[data-testid="add-ai-name"]', 'arena');
+  await panel.locator('[data-testid="add-ai-hit"]', { hasText: 'Arena' }).getByText('In your AIs').waitFor();
+  await panel.fill('[data-testid="add-ai-name"]', 'canva');
+  await panel.locator('[data-testid="add-ai-hit"]', { hasText: 'Canva' }).locator('[data-testid="add-ai-pick"]').click();
+  await until(async () => (await store('customProviders')).some((c) => c.name === 'Canva' && c.homeUrl === 'https://www.canva.com/'), 'Canva saved');
+  await panel.waitForSelector('[data-testid="ai-tile-canva"]');
+  // The new tab page has the bubble too.
+  const p = await ctx.newPage();
+  await p.goto('chrome://newtab/');
+  await p.waitForSelector('[data-testid="newtab-ai-canva"]');
+  await p.click('[data-testid="add-ai-tile"]');
+  await p.fill('[data-testid="add-ai-name"]', 'suno');
+  await p.keyboard.press('Enter');
+  await until(async () => (await store('customProviders')).some((c) => c.name === 'Suno'), 'Suno added from the new tab page (Enter takes the first match)');
+  await p.waitForSelector('[data-testid="newtab-ai-suno"]');
+  await p.screenshot({ path: path.join(outDir, '05-newtab-add-ai.png') });
+  await p.close();
+  await panel.screenshot({ path: path.join(outDir, '06-panel-header.png') });
 });
 
 await step('the new tab page shows pinned chats and recent clips', async () => {

@@ -84,6 +84,14 @@ static class Launcher
             try { return IconPatch.Apply(args[1], args[2]); }
             catch (Exception e) { Console.Error.WriteLine(e.Message); return 2; }
         }
+        // Restart the browser so a new panel side shows (started by the helper below, on its own).
+        if (args.Length >= 1 && args[0] == "--restart-browser")
+        {
+            foreach (string a in args)
+                if (a.StartsWith("--user-data=")) Environment.SetEnvironmentVariable("ACC_BROWSER_USER_DATA", a.Substring(12));
+            try { return PanelSide.Restart(); }
+            catch (Exception) { return 5; }
+        }
         // Chromium starts native messaging helpers with the calling extension's origin first.
         if (args.Length >= 1 && args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase))
         {
@@ -120,8 +128,14 @@ static class Launcher
         // Chromium opens its first tab a moment before it has loaded the built-in extension, so that
         // tab would show Chromium's own new-tab page. On a fresh start, open a small local page
         // instead: it waits until the extension has loaded, then hands over to the AI Command Center page.
-        if (!opensSomething && !IsRunning(Chrome))
+        bool running = IsRunning(Chrome);
+        if (!opensSomething && !running)
             line.Append(' ').Append(Quote(StartPage("Default", null)));
+        // The panel side you chose, written into each account while the browser is closed.
+        if (!running)
+        {
+            try { PanelSide.Apply(); } catch (Exception) { }
+        }
         Start(line.ToString());
         return 0;
     }

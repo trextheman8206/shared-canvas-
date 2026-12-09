@@ -126,6 +126,32 @@ static class Accounts
             Launcher.Start(Launcher.Flags() + " " + Launcher.Quote("--profile-directory=" + dir) + " " + Launcher.Quote(Launcher.StartPage(dir, url)));
             return Ok();
         }
+        if (type == "ui")
+        {
+            var r = Ok();
+            r["panelSide"] = PanelSide.Saved() ?? "right";
+            return r;
+        }
+        if (type == "panel-side")
+        {
+            string side = Str(req, "side");
+            if (side != "left" && side != "right") return Fail("Choose left or right.");
+            PanelSide.Save(side);
+            object restart;
+            if (req.TryGetValue("restart", out restart) && restart is bool && (bool)restart)
+            {
+                // The automated test only checks that a restart was asked for.
+                string testLog = Environment.GetEnvironmentVariable("ACC_TEST_OPEN_LOG");
+                if (!string.IsNullOrEmpty(testLog))
+                {
+                    File.AppendAllText(testLog, "restart\t" + side + "\n");
+                    return Ok();
+                }
+                try { PanelSide.StartRestart(); }
+                catch (Exception e) { return Fail("Saved, but couldn't restart the browser: " + e.Message); }
+            }
+            return Ok();
+        }
         return Fail("Unknown request.");
     }
 

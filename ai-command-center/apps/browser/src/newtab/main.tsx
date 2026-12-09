@@ -3,8 +3,9 @@ import { StrictMode, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { openAi, openUrl } from '../shared/actions';
 import { addressOrSearch, aiForUrl, allAis } from '../shared/providers';
-import { AiBadge, Empty, timeAgo } from '../ui/common';
-import { useStore } from '../ui/hooks';
+import { AddAiForm, AddAiTile } from '../ui/add-ai';
+import { AiBadge, Empty, timeAgo, Toast } from '../ui/common';
+import { useStore, useToast } from '../ui/hooks';
 
 // The new tab page: search or type an address, or jump straight into an AI.
 
@@ -15,6 +16,8 @@ function NewTab() {
   const settings = useStore('settings');
   const ais = useMemo(() => allAis(custom), [custom]);
   const [q, setQ] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [toastMsg, toast] = useToast();
 
   const go = () => {
     const url = addressOrSearch(q, settings.searchUrl);
@@ -54,7 +57,10 @@ function NewTab() {
             <span className="clamp-1">{a.name}</span>
           </button>
         ))}
+        <AddAiTile big open={adding} onClick={() => setAdding((v) => !v)} />
       </div>
+      {adding ? <AddAiForm ais={ais} onClose={() => setAdding(false)} toast={toast} /> : null}
+      <Toast message={toastMsg} />
 
       <div className="columns">
         <section>
