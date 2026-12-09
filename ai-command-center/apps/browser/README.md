@@ -76,13 +76,18 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
     output, and goes to the biggest account with room. Add it again to update it.
   - A dataset's *Code to Code Hub* saves every code block from its chats as a project.
 - **Cloud pool** (Settings → Cloud pool, `launcher/Cloud.cs`, needs [rclone](https://rclone.org)):
-  OneDrive, Dropbox, Google Drive, pCloud and Box accounts, plus Google Drive for desktop's drive,
+  OneDrive, Dropbox, Google Drive, pCloud, Box and Mega accounts, plus Google Drive for desktop's drive,
   used as one space.
   - Accounts are ordered biggest first. Files the app saves (datasets, and finished downloads when
     *Move finished downloads* is on) go to the first account with room, under
     `AI Command Center/`, so the biggest fills first, then the next.
-  - Adding an account runs `rclone authorize` and opens its sign-in page in a tab. You sign in
-    there; the launcher then saves the account in `<User Data>\acc-rclone.conf`.
+  - Adding an account runs `rclone authorize` and opens its sign-in page in a **private window**, so
+    the site asks which account instead of reusing the browser's sign-in. The launcher then saves the
+    account in `<User Data>\acc-rclone.conf`. A OneDrive that's already added is refused.
+  - Mega has no sign-in page for apps: the panel takes its email and password. The launcher passes
+    the password to `rclone obscure` on its input, and rclone checks the sign-in before it's kept.
+  - Each cloud tile keeps its own browser sign-in (same-tab account switching). The first time a
+    tile's sign-in is ambiguous, the panel asks which one it is.
   - With [WinFsp](https://winfsp.dev), *Turn on* shows all accounts together as one drive (an rclone
     union mount, "AI Cloud Pool"). It comes back when the browser starts.
   - The Search tab's *Search my clouds* looks for file names in every account.
@@ -99,6 +104,15 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
   - To connect a tool, add it to its MCP settings (`claude_desktop_config.json` or
     `~/.gemini/settings.json`):
     `"ai-command-center-browser": { "command": "<install folder>\\AI Command Center Browser.exe", "args": ["--mcp"] }`.
+- **Ad blocker:** [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (the Manifest V3
+  uBlock Origin, GPL-3.0) ships with the browser and runs on every site. Its settings are in its
+  own toolbar button.
+  - `scripts/fetch-ublock.mjs` downloads the official release into `.ublock/` (not committed).
+  - `package.mjs` copies it to `release/app/ublock`. The folder name is fixed so its id and settings
+    survive updates.
+  - The launcher loads it next to the app's extension.
+  - It blocks ad requests outright, and swaps scripts that pages expect (like Google's ad script)
+    for harmless stand-ins. No blocker catches every ad (YouTube keeps changing how it serves them).
 - **Your other browsers** (AIs tab, `launcher/Browsers.cs`): the browsers on this PC, found the
   way Windows lists them (`Clients\StartMenuInternet`) plus Tor Browser's usual folders and
   shortcut. Click one to open the page you're on in it, or right-click a link or page → *Open in
