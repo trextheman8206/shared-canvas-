@@ -53,6 +53,28 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
   ChatGPT, Gemini, Claude, Copilot, HuggingChat and Perplexity, and keeps them as Markdown. The
   Datasets tab downloads each dataset as JSONL in the usual chat format for fine-tuning
   (`{"messages":[{"role":"user",…},{"role":"assistant",…}]}`) or saves it to the cloud pool.
+  - **Files for NotebookLM and Recall:** a dataset exports as PDF, TXT or Markdown, split into
+    files sized for the tool, to Downloads or the cloud pool. The PDFs are made by the bundled
+    Chromium (headless, its own throwaway profile), so every language and code block prints.
+    - NotebookLM: 100,000 words per file suggested. Its limit is 500,000 words per source and
+      50 sources per free notebook.
+    - Recall: 20,000 words per file suggested, because it makes one summary card per item. Its
+      PDFs can be up to 2,000 pages.
+    - The panel shows how many files you'll get as you change the words per file.
+  - **Whole chat histories:** import each AI's own data export:
+    - ChatGPT and Claude: `conversations.json` or the emailed .zip.
+    - Gemini: Google Takeout's `MyActivity.json`.
+    - Claude Code: a session `.jsonl`.
+
+    Code is kept: Claude artifacts, ChatGPT canvas, and Claude Code's file writes and edits.
+    The app doesn't crawl chat sites itself (their terms forbid automated extraction).
+- **Code Hub** (`hub.html`, "Open the Code Hub" on the AIs tab): a GitHub-like view of projects
+  kept in the cloud pool under `AI Command Center/Code/`.
+  - It shows folders, files with colours and line numbers, the README, and the git commits that
+    touch the project's folder.
+  - *Add* copies a project folder from this PC. It skips `node_modules`, `.git` and build
+    output, and goes to the biggest account with room. Add it again to update it.
+  - A dataset's *Code to Code Hub* saves every code block from its chats as a project.
 - **Cloud pool** (Settings → Cloud pool, `launcher/Cloud.cs`, needs [rclone](https://rclone.org)):
   OneDrive, Dropbox, Google Drive, pCloud and Box accounts, plus Google Drive for desktop's drive,
   used as one space.
