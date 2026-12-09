@@ -554,6 +554,20 @@ await step('each cloud tile keeps its own sign-in: two OneDrive accounts open as
   assert((await panel.locator('[data-testid="signin-chooser"]').count()) === 0, 'asked only once');
   for (const pg of ctx.pages().filter((p) => p.url() === `${base}/account`)) await pg.close();
 });
+await step('AIs with several accounts get a tile per account; each opens with its own sign-in', async () => {
+  await panel.click('[data-testid="tab-home"]');
+  const tile = (n) => panel.locator('[data-testid="ai-account-tile"]', { hasText: 'Fixture' }).filter({ hasText: n });
+  await until(async () => (await tile('Account 1').count()) >= 1 && (await tile('Account 2').count()) >= 1, 'Fixture · Account 1 and · Account 2 tiles');
+  const active = async () => {
+    const all = (await sw.evaluate(() => chrome.storage.local.get('siteAccounts'))).siteAccounts['127.0.0.1'];
+    return all.slots.find((s) => s.id === all.active)?.name;
+  };
+  await tile('Account 2').first().click();
+  await until(async () => (await active()) === 'Account 2', 'switched to Account 2');
+  await panel.bringToFront();
+  await tile('Account 1').first().click();
+  await until(async () => (await active()) === 'Account 1', 'and back to Account 1');
+});
 await step('downloads move to the cloud pool when that is on', async () => {
   await panel.click('[data-testid="tab-settings"]');
   await panel.click('[data-testid="cloud-downloads"]');

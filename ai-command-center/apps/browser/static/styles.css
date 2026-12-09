@@ -132,3 +132,6 @@ mark { background: rgba(122, 162, 247, 0.3); color: var(--text); border-radius: 
 .cloud-tile { align-items: center; }
 .cloud-icon { color: var(--ok); }
 
+
+.ai-tile.on { border-color: var(--accent); }
+

@@ -11,7 +11,8 @@ import { AiBadge, Empty, Marked, Toast } from '../ui/common';
 import { useCurrentPage, useStore, useToast } from '../ui/hooks';
 import { Composer, Prompts } from './composer';
 import { AccountsPanel, ChatTools } from './extras';
-import { PanelHeader, PanelSidePicker } from './header';
+import { PanelHeader, PanelSidePicker, useSiteStates } from './header';
+import { allowSite, siteFor, switchSiteAccount } from '../shared/site-accounts';
 import { AiControlPanel } from './ai-control';
 import { CloudPanel, CloudSearch, CloudTiles } from './cloud';
 import { DatasetsTab } from './datasets';
@@ -45,6 +46,7 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
   const isPinned = !!key && pinned.some((p) => p.chatKey === key);
   const chatNotes = key ? notes.filter((n) => n.chatKey === key).length : 0;
   const [adding, setAdding] = useState(false);
+  const siteStates = useSiteStates();
 
   return (
     <section className="stack" data-testid="home">
@@ -85,19 +87,38 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
 
       <h3>Open an AI</h3>
       <div className="ai-grid">
-        {ais.map((a) => (
-          <button
-            key={a.id}
-            type="button"
-            className="ai-tile"
-            data-testid={`ai-tile-${a.slug}`}
-            title={`${a.homeUrl}\nSwitches to it if it's already open. Ctrl+click: open another one.`}
-            onClick={(e) => void openAi(a, { newTab: e.ctrlKey || e.shiftKey })}
-          >
-            <AiBadge ai={a} size={26} />
-            <span className="clamp-1">{a.name}</span>
-          </button>
-        ))}
+        {ais.flatMap((a) => {
+          // More than one account on this AI's site: a tile per account, each opening with its own sign-in.
+          const site = siteFor(a.homeUrl);
+          const state = site ? siteStates[site.key] : undefined;
+          const slots = state && state.slots.length > 1 ? state.slots : [null];
+          return slots.map((slot) => (
+            <button
+              key={`${a.id}/${slot?.id ?? ''}`}
+              type="button"
+              className={`ai-tile${slot && slot.id === state?.active ? ' on' : ''}`}
+              data-testid={slot ? 'ai-account-tile' : `ai-tile-${a.slug}`}
+              title={`${a.homeUrl}${slot ? `\nSigned in as ${slot.name}` : ''}\nSwitches to it if it's already open. Ctrl+click: open another one.`}
+              onClick={(e) => {
+                const newTab = e.ctrlKey || e.shiftKey;
+                void (async () => {
+                  if (slot && site && state?.active !== slot.id) {
+                    if (!(await allowSite(site))) return toast(`Switching accounts needs your OK for ${a.name}.`);
+                    const err = await switchSiteAccount(site, slot.id);
+                    if (err) return toast(err);
+                  }
+                  await openAi(a, { newTab });
+                })();
+              }}
+            >
+              <AiBadge ai={a} size={26} />
+              <span className="clamp-1">
+                {a.name}
+                {slot ? <small className="muted"> · {slot.name}</small> : null}
+              </span>
+            </button>
+          ));
+        })}
         <AddAiTile open={adding} onClick={() => setAdding((v) => !v)} />
       </div>
       {adding ? <AddAiForm ais={ais} onClose={() => setAdding(false)} toast={toast} /> : null}

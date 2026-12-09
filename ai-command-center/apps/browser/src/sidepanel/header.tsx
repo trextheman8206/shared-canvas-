@@ -36,7 +36,7 @@ export function PanelSidePicker({ toast }: { toast: (m: string) => void }) {
 }
 
 
-function useSiteStates(): Record<string, SiteState> {
+export function useSiteStates(): Record<string, SiteState> {
   const [all, setAll] = useState<Record<string, SiteState>>({});
   useEffect(() => {
     void allSites().then(setAll);
