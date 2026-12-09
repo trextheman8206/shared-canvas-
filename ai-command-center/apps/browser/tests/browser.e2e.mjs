@@ -138,7 +138,7 @@ const ctx = await chromium.launchPersistentContext(userData, {
   headless: true,
   acceptDownloads: true,
   viewport: { width: 1280, height: 860 },
-  env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt'), ACC_TEST_CLOUD_DIRS: cloudDirs.join(';') },
+  env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt'), ACC_TEST_CLOUD_DIRS: cloudDirs.join(';'), ACC_TEST_BROWSERS: `edge|Microsoft Edge|${process.env.ComSpec};firefox-test|Firefox|${process.env.ComSpec}` },
   args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-default-browser-check'],
 });
 const errors = [];
@@ -695,6 +695,18 @@ await step('Code Hub: add a project folder (no node_modules), browse its folders
   await hub.locator('[data-testid="hub-commit-list"]').getByText('No commit history').waitFor(); // not a git project itself
   await hub.close();
   fs.rmSync(src, { recursive: true, force: true });
+});
+await step('your other browsers: Edge/Firefox tiles open the page you are on there; Get links for the rest', async () => {
+  await fixture.goto(`${base}/chat/abc`);
+  await fixture.bringToFront();
+  await panel.bringToFront();
+  await panel.click('[data-testid="tab-home"]');
+  await until(async () => (await panel.locator('[data-testid="browser-tile"]').count()) === 2, 'both browsers listed', 20_000);
+  const gets = await panel.locator('[data-testid="browser-get"]').allTextContents();
+  assert(gets.some((g) => g.includes('Brave')) && gets.some((g) => g.includes('Tor Browser')) && !gets.some((g) => g.includes('Firefox')) && !gets.some((g) => g.includes('Edge')), gets.join(','));
+  await panel.locator('[data-testid="browser-tile"]', { hasText: 'Firefox' }).click();
+  const opened = path.join(hostDir, 'opened.txt');
+  await until(async () => fs.readFileSync(opened, 'utf8').includes(`browser\tfirefox-test\t${base}/chat/abc`), 'page opened in Firefox');
 });
 await step('the new tab page shows pinned chats and recent clips', async () => {
   const p = await ctx.newPage();

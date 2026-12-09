@@ -143,6 +143,7 @@ static class Launcher
         // tab would show Chromium's own new-tab page. On a fresh start, open a small local page
         // instead: it waits until the extension has loaded, then hands over to the AI Command Center page.
         bool running = IsRunning(Chrome);
+        var panelOff = running ? new System.Collections.Generic.List<string>() : PanelSide.ProfilesWithPanelOff();
         if (!opensSomething && !running)
             line.Append(' ').Append(Quote(StartPage("Default", null)));
         // The panel side you chose, written into each account while the browser is closed.
@@ -151,6 +152,8 @@ static class Launcher
             try { PanelSide.Apply(); } catch (Exception) { }
         }
         Start(line.ToString());
+        // An account where Chromium switched this app's panel off: show how to switch it back on.
+        if (panelOff.Count > 0) { System.Threading.Thread.Sleep(2500); try { PanelSide.HelpTurnPanelOn(panelOff); } catch (Exception) { } }
         // Your cloud pool's drive, if you turned it on (it stays up after the browser closes).
         try { Cloud.EnsureMounted(); } catch (Exception) { }
         return 0;

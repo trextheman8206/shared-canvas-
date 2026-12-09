@@ -32,6 +32,50 @@ static class PanelSide
         File.WriteAllText(UiFile, "{\"panelSide\":\"" + side + "\"}");
     }
 
+    /** Profiles where Chromium has switched this app's built-in extension off (read-only check). Since
+     *  Chrome 133 an extension registered as "unpacked" only runs while that profile's developer mode
+     *  is on, and developer mode is a protected setting only the person can switch on. */
+    public static List<string> ProfilesWithPanelOff()
+    {
+        var off = new List<string>();
+        var json = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        foreach (var dir in ProfileDirs())
+        {
+            try
+            {
+                var root = json.Deserialize<Dictionary<string, object>>(File.ReadAllText(Path.Combine(dir, "Secure Preferences")));
+                var ext = ((root["extensions"] as Dictionary<string, object>)["settings"] as Dictionary<string, object>)[Launcher.ExtensionId] as Dictionary<string, object>;
+                object reasons;
+                if (ext != null && ext.TryGetValue("disable_reasons", out reasons) && reasons != null)
+                {
+                    bool any = reasons is System.Collections.ArrayList ? ((System.Collections.ArrayList)reasons).Count > 0 : Convert.ToInt64(reasons) != 0;
+                    if (any) off.Add(Path.GetFileName(dir));
+                }
+            }
+            catch (Exception) { /* no such profile data yet */ }
+        }
+        return off;
+    }
+
+    /** Opens Chromium's Extensions page in each such profile, with a note on the two switches. */
+    public static void HelpTurnPanelOn(List<string> profiles)
+    {
+        if (profiles.Count == 0) return;
+        foreach (var p in profiles)
+            Launcher.Start(Launcher.Flags() + " " + Launcher.Quote("--profile-directory=" + p) + " " + Launcher.Quote("chrome://extensions/?id=" + Launcher.ExtensionId));
+        System.Windows.Forms.MessageBox.Show(
+            "Chromium switched off AI Command Center in " + (profiles.Count == 1 ? "one of your accounts" : profiles.Count + " of your accounts") +
+            ".\n\nIn the Extensions page that just opened:\n  1. turn on \"Developer mode\" (top right), then\n  2. switch AI Command Center on.\n\nChromium remembers this, so you only do it once.",
+            "AI Command Center Browser", System.Windows.Forms.MessageBoxButtons.OK, System.Windows.Forms.MessageBoxIcon.Information,
+            System.Windows.Forms.MessageBoxDefaultButton.Button1, System.Windows.Forms.MessageBoxOptions.DefaultDesktopOnly);
+    }
+
+    public static IEnumerable<string> ProfileDirs()
+    {
+        if (!Directory.Exists(Launcher.UserData)) return new string[0];
+        return Directory.GetDirectories(Launcher.UserData).Where(d => Regex.IsMatch(Path.GetFileName(d), @"^(Default|Profile \d{1,3})$")).ToList();
+    }
+
     /** Writes the saved side into every account's Preferences (the browser must be closed). */
     public static void Apply()
     {

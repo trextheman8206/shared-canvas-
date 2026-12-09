@@ -2,6 +2,7 @@ import { ulid } from 'ulid';
 import { chatKey, parseVariables, type Clip, type PromptTemplate } from '@acc/contracts';
 import { showPanelTab } from './shared/actions';
 import { syncBridge } from './shared/bridge';
+import { cachedBrowsers, listBrowsers, openInBrowser } from './shared/browsers';
 import { moveToCloud } from './shared/cloud';
 import { load, update } from './shared/db';
 import { readSelection, type PageSelection } from './shared/page';
@@ -218,4 +219,19 @@ chrome.runtime.onStartup.addListener(() => void syncBridge());
 chrome.alarms.onAlarm.addListener(() => void syncBridge());
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes['settings']) void syncBridge();
+});
+// Right-click → "Open in another browser" → Edge, Firefox, Brave, Tor… (the ones on this PC).
+async function refreshBrowserMenus(): Promise<void> {
+  const list = (await listBrowsers()) ?? (await cachedBrowsers());
+  await chrome.contextMenus.remove('acc-open-in').catch(() => null);
+  if (!list.length) return;
+  chrome.contextMenus.create({ id: 'acc-open-in', title: 'Open in another browser', contexts: ['link', 'page'] });
+  for (const b of list) chrome.contextMenus.create({ id: `acc-open-in:${b.id}`, parentId: 'acc-open-in', title: b.name, contexts: ['link', 'page'] });
+}
+chrome.runtime.onInstalled.addListener(() => void setTimeout(() => void refreshBrowserMenus(), 1500));
+chrome.runtime.onStartup.addListener(() => void refreshBrowserMenus());
+chrome.contextMenus.onClicked.addListener((info) => {
+  const id = String(info.menuItemId);
+  if (!id.startsWith('acc-open-in:')) return;
+  void openInBrowser(id.slice('acc-open-in:'.length), info.linkUrl ?? info.pageUrl);
 });

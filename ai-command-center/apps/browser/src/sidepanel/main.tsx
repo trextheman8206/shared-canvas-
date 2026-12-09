@@ -15,6 +15,7 @@ import { PanelHeader, PanelSidePicker } from './header';
 import { AiControlPanel } from './ai-control';
 import { CloudPanel, CloudSearch, CloudTiles } from './cloud';
 import { DatasetsTab } from './datasets';
+import { OtherBrowsers } from './browsers';
 import { openCodeHub } from '../shared/code';
 import { AddAiForm, AddAiTile } from '../ui/add-ai';
 import { Clips, Notes } from './library';
@@ -106,6 +107,9 @@ function Home({ toast, go }: { toast: (m: string) => void; go: (t: PanelTab) => 
       <button type="button" onClick={openCodeHub} data-testid="open-hub">
         <Code2 size={14} /> Open the Code Hub (your code in your clouds)
       </button>
+
+      <h3>Your other browsers</h3>
+      <OtherBrowsers toast={toast} />
 
       <h3>Pinned chats</h3>
       {pinned.map((p) => {

@@ -99,6 +99,15 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
   - To connect a tool, add it to its MCP settings (`claude_desktop_config.json` or
     `~/.gemini/settings.json`):
     `"ai-command-center-browser": { "command": "<install folder>\\AI Command Center Browser.exe", "args": ["--mcp"] }`.
+- **Your other browsers** (AIs tab, `launcher/Browsers.cs`): the browsers on this PC, found the
+  way Windows lists them (`Clients\StartMenuInternet`) plus Tor Browser's usual folders and
+  shortcut. Click one to open the page you're on in it, or right-click a link or page → *Open in
+  another browser*. For popular browsers you don't have, *Get* opens their official download page.
+- **If Chromium switches the panel off in an account:** since Chrome 133, an extension registered
+  as "unpacked" only runs while that profile's developer mode is on, a protected setting only you
+  can change. At each start the launcher checks (read-only) for an account where Chromium switched
+  AI Command Center off. If it finds one, it opens that account's Extensions page with a note:
+  turn on Developer mode, then switch AI Command Center on, once.
 - **Panel left or right:** the ⇆ button at the top of the panel (or Settings → Panel side).
   Chromium only changes the side while it's closed, so the launcher (`launcher/PanelSide.cs`)
   remembers the choice in `<User Data>\acc-ui.json`, exits the browser with Chromium's own Exit
