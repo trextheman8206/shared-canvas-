@@ -33,6 +33,7 @@ export const CLOUD_KINDS: Array<[string, string]> = [
   ['drive', 'Google Drive'],
   ['pcloud', 'pCloud'],
   ['box', 'Box'],
+  ['mega', 'Mega'],
 ];
 
 const CACHE_KEY = 'cloudStatusCache';
@@ -57,6 +58,7 @@ export const CLOUD_SITES: Record<string, string> = {
   drive: 'https://drive.google.com/',
   pcloud: 'https://my.pcloud.com/',
   box: 'https://app.box.com/',
+  mega: 'https://mega.nz/fm',
 };
 
 /** "OneDrive", "OneDrive 2", "Google Drive (on this PC, G:)"… */
@@ -113,6 +115,12 @@ export async function addCloudAccount(kind: string, label: string, before: numbe
   }
   toast(`${label} didn't finish. If the sign-in window is still open, finish it there, then press the refresh button.`);
 }
+/** Adds a Mega account (Mega has no sign-in page for apps: you type its email and password). */
+export async function addMega(user: string, pass: string): Promise<string | null> {
+  const r = await call({ type: 'cloud-add-mega', user, pass });
+  return r.ok ? null : r.error;
+}
+
 /** Starts signing in to a new account; returns the page to sign in on (open it in a tab). */
 export async function addCloud(kind: string): Promise<{ name: string; url: string } | { error: string }> {
   const r = await call({ type: 'cloud-add', kind });

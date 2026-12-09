@@ -77,10 +77,10 @@ export async function pasteIntoTab(tabId: number, text: string, timeoutMs = 25_0
 }
 
 /** Asks for permission to work on a site that isn't one of the built-in AI sites (once per site). */
-async function ensureSiteAccess(url: string): Promise<boolean> {
+export async function ensureSiteAccess(url: string): Promise<boolean> {
   const origin = `${new URL(url).origin}/*`;
   if (await chrome.permissions.contains({ origins: [origin] })) return true;
-  return chrome.permissions.request({ origins: [origin] });
+  return chrome.permissions.request({ origins: [origin] }).catch(() => false);
 }
 
 export type PasteResult = InsertResult | { ok: false; how: 'no-page' | 'no-access' | 'error'; message?: string };

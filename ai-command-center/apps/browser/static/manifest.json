@@ -24,6 +24,8 @@
     "https://character.ai/*",
     "https://chatgpt.com/*",
     "https://arena.ai/*",
+    "https://notebooklm.google.com/*",
+    "https://app.getrecall.ai/*",
     "http://localhost/*",
     "http://127.0.0.1/*"
   ],

@@ -24,7 +24,7 @@ static partial class Cloud
     const string VolumeName = "AI Cloud Pool";
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
     static readonly Dictionary<string, string> Kinds = new Dictionary<string, string> {
-        { "onedrive", "OneDrive" }, { "dropbox", "Dropbox" }, { "drive", "Google Drive" }, { "pcloud", "pCloud" }, { "box", "Box" },
+        { "onedrive", "OneDrive" }, { "dropbox", "Dropbox" }, { "drive", "Google Drive" }, { "pcloud", "pCloud" }, { "box", "Box" }, { "mega", "Mega" },
     };
     const long Spare = 64L * 1024 * 1024; // keep a little room free on each account
 
@@ -425,6 +425,42 @@ static partial class Cloud
                 }
             }
             return Accounts.Fail("rclone didn't start the sign-in. Is another sign-in still open? Close that tab and try again.");
+        }
+        if (type == "cloud-add-mega")
+        {
+            // Mega has no sign-in page for apps: you type your Mega email and password in the panel. The
+            // password goes to rclone's "obscure" through its input (not the command line) and is saved
+            // only in rclone's settings file, never logged.
+            string user = (Accounts.Str(req, "user") ?? "").Trim(), pass = Accounts.Str(req, "pass") ?? "";
+            if (Rclone() == null) return Accounts.Fail("rclone isn't installed yet.");
+            if (!Regex.IsMatch(user, @"^[^@\s\]\[]+@[^@\s\]\[]+$") || pass.Length == 0) return Accounts.Fail("Type your Mega email and password.");
+            var sections = ConfSections();
+            var same = sections.FirstOrDefault(s => s.Value.ContainsKey("type") && s.Value["type"] == "mega" && s.Value.ContainsKey("user") && string.Equals(s.Value["user"], user, StringComparison.OrdinalIgnoreCase));
+            if (same.Key != null) return Accounts.Fail("That Mega account is already in your clouds.");
+            int n = 1;
+            while (sections.ContainsKey("mega" + n)) n++;
+            string name = "mega" + n;
+            string obscured;
+            var psi = new ProcessStartInfo(Rclone(), "obscure -") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            using (var p = Process.Start(psi))
+            {
+                p.StandardInput.Write(pass);
+                p.StandardInput.Close();
+                obscured = p.StandardOutput.ReadToEnd().Trim();
+                p.WaitForExit(15000);
+                if (p.ExitCode != 0 || obscured.Length == 0) return Accounts.Fail("rclone couldn't store the password.");
+            }
+            File.AppendAllText(Conf, "\n[" + name + "]\ntype = mega\nuser = " + user + "\npass = " + obscured + "\n");
+            var check = Run("about " + Q(name + ":") + " --json", 90000);
+            if (check.Exit != 0)
+            {
+                Run("config delete " + Q(name), 30000);
+                string why = check.TimedOut ? "it took too long" : (check.Err.Split('\n').FirstOrDefault(l => l.Contains("ERROR") || l.Contains("CRITICAL")) ?? "sign-in failed").Trim();
+                return Accounts.Fail("Mega didn't accept that sign-in (" + why + "). Accounts with two-step sign-in may not work through rclone.");
+            }
+            var ok = Accounts.Ok();
+            ok["name"] = name;
+            return ok;
         }
         if (type == "cloud-add-result")
         {

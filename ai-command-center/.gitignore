@@ -8,3 +8,4 @@ tests/e2e/out/
 release/
 .chromium/
 apps/browser/tests/out/
+.ublock/

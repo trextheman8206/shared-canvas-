@@ -2,13 +2,14 @@ import { Cloud, FolderOpen, HardDrive, Plus, RefreshCw, Trash2 } from 'lucide-re
 import { useEffect, useState } from 'react';
 import { update, type Settings } from '../shared/db';
 import { openUrl } from '../shared/actions';
-import { addCloudAccount, cachedCloudStatus, CLOUD_KINDS, CLOUD_SITES, cloudName, cloudSearch, cloudStatus, mountCloud, openCloudDrive, openCloudFile, removeCloud, size, unmountCloud, type CloudAccount, type CloudHit, type CloudStatus } from '../shared/cloud';
+import { addCloudAccount, addMega, cachedCloudStatus, CLOUD_KINDS, CLOUD_SITES, cloudName, cloudSearch, cloudStatus, mountCloud, openCloudDrive, openCloudFile, removeCloud, size, unmountCloud, type CloudAccount, type CloudHit, type CloudStatus } from '../shared/cloud';
 import { addSiteAccount, allowSite, allSites, ensureCurrentSlot, siteFor, siteState, switchSiteAccount, type SiteState } from '../shared/site-accounts';
 import { useStore } from '../ui/hooks';
 
 /** Settings → Cloud pool: your cloud accounts (biggest first), the drive, and where downloads go. */
 export function CloudPanel({ toast }: { toast: (m: string) => void }) {
   const settings = useStore('settings');
+  const [mega, setMega] = useState(false);
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,7 +67,7 @@ export function CloudPanel({ toast }: { toast: (m: string) => void }) {
       ) : null}
       <div className="row wrap">
         {CLOUD_KINDS.map(([kind, label]) => (
-          <button key={kind} type="button" disabled={busy || !status.rclone} onClick={() => void add(kind, label)} data-testid={`cloud-add-${kind}`}>
+          <button key={kind} type="button" disabled={busy || !status.rclone} onClick={() => (kind === 'mega' ? setMega(true) : void add(kind, label))} data-testid={`cloud-add-${kind}`}>
             <Plus size={13} /> {label}
           </button>
         ))}
@@ -74,7 +75,8 @@ export function CloudPanel({ toast }: { toast: (m: string) => void }) {
           <RefreshCw size={13} />
         </button>
       </div>
-      <p className="hint">To add a second account of the same kind, sign out of the first one on that site's sign-in page (or use "Use another account").</p>
+      {mega ? <MegaForm toast={toast} done={(added) => { setMega(false); if (added) void refresh(); }} /> : null}
+      <p className="hint">New sign-ins open in a private window, so the site asks which account: pick the one you want to add.</p>
 
       <div className="row">
         <HardDrive size={14} className="muted" />
@@ -160,6 +162,7 @@ export function CloudTiles({ toast }: { toast: (m: string) => void }) {
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [linking, setLinking] = useState<{ cloud: CloudAccount; url: string } | null>(null);
+  const [mega, setMega] = useState(false);
   useEffect(() => {
     void cachedCloudStatus().then((s) => s && setStatus((cur) => cur ?? s));
     void cloudStatus().then((s) => !('error' in s) && setStatus(s));
@@ -214,6 +217,7 @@ export function CloudTiles({ toast }: { toast: (m: string) => void }) {
           <span className="clamp-1">Add a cloud</span>
         </button>
       </div>
+      {mega ? <MegaForm toast={toast} done={(added) => { setMega(false); setAdding(false); if (added) void cloudStatus().then((s) => !('error' in s) && setStatus(s)); }} /> : null}
       {linking ? <SignInChooser cloud={linking.cloud} url={linking.url} toast={toast} done={() => setLinking(null)} /> : null}      {adding ? (
         <div className="row wrap card">
           {CLOUD_KINDS.map(([kind, label]) => (
@@ -222,6 +226,7 @@ export function CloudTiles({ toast }: { toast: (m: string) => void }) {
               type="button"
               disabled={busy}
               onClick={() => {
+                if (kind === 'mega') return setMega(true);
                 setBusy(true);
                 void addCloudAccount(kind, label, status.accounts.length, toast, setStatus).then(() => {
                   setBusy(false);
@@ -305,6 +310,38 @@ function SignInChooser({ cloud, url, toast, done }: { cloud: CloudAccount; url: 
           + A new sign-in for {name}
         </button>
         <button type="button" className="ghost" onClick={done}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+/** Mega: it has no sign-in page for apps, so you type your Mega email and password here (sent only to
+ *  this PC's launcher, which stores them for rclone). */
+function MegaForm({ toast, done }: { toast: (m: string) => void; done: (added: boolean) => void }) {
+  const [user, setUser] = useState('');
+  const [pass, setPass] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    const error = await addMega(user, pass);
+    setBusy(false);
+    setPass('');
+    if (error) return toast(error);
+    toast('Mega added to your clouds.');
+    done(true);
+  };
+  return (
+    <div className="card stack" data-testid="mega-form">
+      <strong>Add a Mega account</strong>
+      <small className="muted">Mega has no sign-in page for apps, so type your Mega email and password. They stay on this PC, in rclone's settings.</small>
+      <input type="email" placeholder="Mega email" autoComplete="username" value={user} onChange={(e) => setUser(e.target.value)} data-testid="mega-user" />
+      <input type="password" placeholder="Mega password" autoComplete="current-password" value={pass} onChange={(e) => setPass(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void go()} data-testid="mega-pass" />
+      <div className="row">
+        <button type="button" className="primary" disabled={busy || !user.trim() || !pass} onClick={() => void go()} data-testid="mega-add">
+          {busy ? 'Checking with Mega…' : 'Add Mega'}
+        </button>
+        <button type="button" className="ghost" onClick={() => done(false)}>
           Cancel
         </button>
       </div>

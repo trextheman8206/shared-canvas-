@@ -60,7 +60,11 @@ static class Launcher
     {
         var flags = new StringBuilder();
         flags.Append(Quote("--user-data-dir=" + UserData)).Append(' ');
-        flags.Append(Quote("--load-extension=" + Path.Combine(AppDir, "extension"))).Append(' ');
+        // This app's extension, plus the ad blocker (uBlock Origin Lite) when it's installed alongside.
+        string extensions = Path.Combine(AppDir, "extension");
+        string ublock = Path.Combine(AppDir, "ublock");
+        if (File.Exists(Path.Combine(ublock, "manifest.json"))) extensions += "," + ublock;
+        flags.Append(Quote("--load-extension=" + extensions)).Append(' ');
         flags.Append("--no-default-browser-check --no-first-run");
         return flags.ToString();
     }

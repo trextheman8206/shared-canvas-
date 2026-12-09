@@ -36,7 +36,8 @@ export function AddAiForm({ ais, onClose, toast }: { ais: Ai[]; onClose: () => v
   const [q, setQ] = useState('');
   const [address, setAddress] = useState('');
   const [busy, setBusy] = useState(false);
-  const [notAi, setNotAi] = useState<string | null>(null);
+  const [notAi, setNotAi] = useState<{ name: string; why: 'not-ai' | 'no-check' } | null>(null);
+  const [unreachable, setUnreachable] = useState<string | null>(null);
   const hits = useMemo(() => searchDirectory(q), [q]);
   const have = (url: string) => ais.find((a) => isAiPage(url, a) || new URL(a.homeUrl).host === new URL(url).host);
 
@@ -57,16 +58,24 @@ export function AddAiForm({ ais, onClose, toast }: { ais: Ai[]; onClose: () => v
     if (isLocal(url)) return add(name, url); // your own AI running on this computer
     setBusy(true);
     setNotAi(null);
+    setUnreachable(null);
     try {
       // Reading the page needs your OK for that one site (Chromium asks).
       const origin = `${new URL(url).origin}/*`;
       const granted = await chrome.permissions.request({ origins: [origin] }).catch(() => false);
       if (!granted) return toast("Couldn't check that site without your OK.");
-      const html = await fetch(url, { credentials: 'omit' }).then((r) => r.text());
-      if (looksLikeAi(html)) await add(name, url);
-      else setNotAi(name);
-    } catch {
-      setNotAi(name);
+      let res: Response;
+      try {
+        res = await fetch(url, { credentials: 'omit' });
+      } catch {
+        // Nothing answered: the name doesn't exist (often a typo) or the site is down.
+        setNotAi(null);
+        setUnreachable(new URL(url).host);
+        return;
+      }
+      const html = await res.text();
+      if (res.ok && looksLikeAi(html)) await add(name, url);
+      else setNotAi({ name, why: res.ok ? 'not-ai' : 'no-check' });
     } finally {
       setBusy(false);
     }
@@ -83,6 +92,7 @@ export function AddAiForm({ ais, onClose, toast }: { ais: Ai[]; onClose: () => v
           onChange={(e) => {
             setQ(e.target.value);
             setNotAi(null);
+            setUnreachable(null);
           }}
           onKeyDown={(e) => {
             const first = hits.find((h) => !have(h.url));
@@ -124,10 +134,19 @@ export function AddAiForm({ ais, onClose, toast }: { ais: Ai[]; onClose: () => v
           </button>
         </div>
       ) : null}
+      {unreachable ? (
+        <p className="hint danger" data-testid="add-ai-unreachable">
+          {unreachable} can't be reached: that address doesn't exist (check the spelling) or the site is down right now. Nothing was added.
+        </p>
+      ) : null}
       {notAi ? (
         <div className="row">
-          <span className="grow hint">That page doesn't look like an AI tool, so I didn't add it. If it really has a helpful AI built in:</span>
-          <button type="button" className="ghost" onClick={() => void add(notAi, normalizeHttpUrl(address)!)} data-testid="add-ai-anyway">
+          <span className="grow hint">
+            {notAi.why === 'not-ai'
+              ? "That page doesn't look like an AI tool, so I didn't add it. If it really has a helpful AI built in:"
+              : "That site doesn't let apps check it (it blocks automated visits), so I couldn't tell if it's an AI tool. If it is:"}
+          </span>
+          <button type="button" className="ghost" onClick={() => void add(notAi.name, normalizeHttpUrl(address)!)} data-testid="add-ai-anyway">
             Add anyway
           </button>
         </div>

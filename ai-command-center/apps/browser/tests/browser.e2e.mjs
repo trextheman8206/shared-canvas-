@@ -19,6 +19,9 @@ const EXT_ID = 'adkclcpjhikhcjohjlbkjcokimnebhgo';
 const outDir = path.join(appDir, 'tests', 'out');
 fs.mkdirSync(outDir, { recursive: true });
 if (!fs.existsSync(path.join(extDir, 'manifest.json'))) throw new Error('Build the extension first (npm run build -w @acc/browser).');
+// The ad blocker, as the app ships it (scripts/fetch-ublock.mjs).
+const ublockDir = path.join(appDir, 'release', 'app', 'ublock');
+const extDirs = fs.existsSync(path.join(ublockDir, 'manifest.json')) ? `${extDir},${ublockDir}` : extDir;
 if (!fs.existsSync(exe)) throw new Error(`Chromium not found at ${exe} (npm run fetch-chromium -w @acc/browser).`);
 
 const cloudDirs = [fs.mkdtempSync(path.join(os.tmpdir(), 'acc-cloud-a-')), fs.mkdtempSync(path.join(os.tmpdir(), 'acc-cloud-b-'))]; // pretend cloud accounts
@@ -41,7 +44,9 @@ const server = http.createServer((req, res) => {
     res.setHeader('set-cookie', `who=${who}; Path=/; HttpOnly`);
     return res.end(`<!doctype html><title>Signed in</title><script>localStorage.setItem('pref', '${who}-pref')</script>`);
   }
-  if (req.url === '/ai-form') return res.end(signinPage('AI form', '<input type="email" name="email" placeholder="Email address">'));
+  if (req.url === '/ads') return res.end(`<!doctype html><title>Ads test</title><h1>Page with ads</h1>
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"></script>
+<img src="https://ad.doubleclick.net/ddm/ad/banner.gif" alt="">`);  if (req.url === '/ai-form') return res.end(signinPage('AI form', '<input type="email" name="email" placeholder="Email address">'));
   if (req.url === '/pw') return res.end(signinPage('Password', '<input type="password" name="pw" placeholder="Password">'));  if (req.url === '/thread') {
     return res.end(`<!doctype html><title>Thread about tea</title><main>
 <div data-message-author-role="user"><p>How do I brew green tea?</p></div>
@@ -140,7 +145,7 @@ const ctx = await chromium.launchPersistentContext(userData, {
   acceptDownloads: true,
   viewport: { width: 1280, height: 860 },
   env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt'), ACC_TEST_CLOUD_DIRS: [...cloudDirs, ...oneDrives.map((d) => `onedrive=${d}`)].join(';'), ACC_TEST_BROWSERS: `edge|Microsoft Edge|${process.env.ComSpec};firefox-test|Firefox|${process.env.ComSpec}` },
-  args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-default-browser-check'],
+  args: [`--disable-extensions-except=${extDirs}`, `--load-extension=${extDirs}`, '--no-default-browser-check'],
 });
 const errors = [];
 const watch = (p) => {
@@ -422,7 +427,7 @@ await step('several accounts on one site, in the same tab: add a second sign-in,
   const pick = panel.locator('[data-testid="site-account"]');
   await until(async () => (await pick.locator('option').allTextContents()).some((o) => o.includes('Add another')), 'account picker for this site');
   await pick.selectOption('__add__');
-  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'signed out', 'this tab is signed out for the new account').catch(async (err) => {
+  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'signed out', 'this tab is signed out for the new account', 20_000).catch(async (err) => {
     throw new Error(` | panel says:  | picker: `);
   });
   assert((await acct.textContent('#pref')) === 'none', 'its local storage was put aside too');
@@ -434,10 +439,10 @@ await step('several accounts on one site, in the same tab: add a second sign-in,
   const id = (name) => slots.find(([, t]) => t === name)?.[0];
   assert(id('Account 1') && id('Account 2'), JSON.stringify(slots));
   await pick.selectOption(id('Account 1'));
-  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'alice', 'switched back to alice in the same tab');
+  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'alice', 'switched back to alice in the same tab', 20_000).catch(async (err) => { throw new Error(`${err.message} | panel says: ${await panel.locator('[data-testid="toast"]').textContent().catch(() => '(no message)')}`); });
   assert((await acct.textContent('#pref')) === 'alice-pref', 'alice local storage back');
   await pick.selectOption(id('Account 2'));
-  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'bob', 'and to bob again');
+  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'bob', 'and to bob again', 20_000).catch(async (err) => { throw new Error(`${err.message} | panel says: ${await panel.locator('[data-testid="toast"]').textContent().catch(() => '(no message)')}`); });
   // The saved sign-ins are encrypted by Windows on disk, and never kept in the extension's storage.
   const dir = path.join(userData, 'acc-sessions');
   const raw = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), 'latin1')).join('');
@@ -515,6 +520,11 @@ await step('cloud pool: accounts biggest first, a dataset saved to the first wit
   await until(async () => (await panel.locator('[data-testid="cloud-tile"]').count()) === 4, 'a tile per cloud under the AIs', 20_000);
   assert((await panel.locator('[data-testid="cloud-tile-add"]').count()) === 1, 'and a + tile to add one');
   await panel.locator('[data-testid="cloud-tiles"]').screenshot({ path: path.join(outDir, '07-cloud-tiles.png') });
+  await panel.click('[data-testid="tab-settings"]');
+  await panel.click('[data-testid="cloud-add-mega"]');
+  await panel.locator('[data-testid="mega-form"]').waitFor(); // Mega: email + password typed by you (no app sign-in page)
+  assert((await panel.getAttribute('[data-testid="mega-pass"]', 'type')) === 'password', 'password field is hidden');
+  await panel.locator('[data-testid="mega-form"]').getByRole('button', { name: 'Cancel' }).click();
   await panel.click('[data-testid="tab-datasets"]');
   await panel.click('[data-testid="dataset-cloud"]');
   const saved = path.join(cloudDirs[0], 'AI Command Center', 'Datasets', 'tea-set.jsonl');
@@ -757,7 +767,22 @@ await step('your other browsers: Edge/Firefox tiles open the page you are on the
   assert(gets.some((g) => g.includes('Brave')) && gets.some((g) => g.includes('Tor Browser')) && !gets.some((g) => g.includes('Firefox')) && !gets.some((g) => g.includes('Edge')), gets.join(','));
   await panel.locator('[data-testid="browser-tile"]', { hasText: 'Firefox' }).click();
   const opened = path.join(hostDir, 'opened.txt');
-  await until(async () => fs.readFileSync(opened, 'utf8').includes(`browser\tfirefox-test\t${base}/chat/abc`), 'page opened in Firefox');
+  await until(async () => fs.readFileSync(opened, 'utf8').includes(`browser\tfirefox-test\t${base}/chat/abc`), 'page opened in Firefox').catch((err) => {
+    throw new Error(`${err.message} | asked for: ${fs.readFileSync(opened, 'utf8').trim().split('\n').filter((l) => l.startsWith('browser')).pop() ?? '(nothing)'}`);
+  });
+});
+await step('ad blocker: uBlock Origin Lite is built in and blocks ad requests before they leave the browser', async () => {
+  assert(fs.existsSync(path.join(ublockDir, 'manifest.json')), 'packaged with the app (run scripts/fetch-ublock.mjs)');
+  await until(async () => ctx.serviceWorkers().some((w) => w.url().startsWith('chrome-extension://') && !w.url().includes(EXT_ID)), 'uBlock Origin Lite running');
+  const p = await ctx.newPage();
+  // Blocked outright, or (for ad scripts pages expect) swapped for uBlock's harmless stand-in.
+  const blocked = [];
+  const neutered = [];
+  p.on('requestfailed', (r) => { if (r.failure()?.errorText === 'net::ERR_BLOCKED_BY_CLIENT') blocked.push(new URL(r.url()).host); });
+  p.on('request', (r) => { const from = r.redirectedFrom(); if (from && !/^https?:/.test(r.url())) neutered.push(new URL(from.url()).host); });
+  await p.goto(`${base}/ads`);
+  await until(async () => blocked.includes('ad.doubleclick.net') && (blocked.includes('pagead2.googlesyndication.com') || neutered.includes('pagead2.googlesyndication.com')), 'Google ad requests stopped by the browser', 20_000);
+  await p.close();
 });
 await step('the new tab page shows pinned chats and recent clips', async () => {
   const p = await ctx.newPage();

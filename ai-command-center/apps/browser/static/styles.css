@@ -135,3 +135,6 @@ mark { background: rgba(122, 162, 247, 0.3); color: var(--text); border-radius: 
 
 .ai-tile.on { border-color: var(--accent); }
 
+
+.ai-big.on { border-color: var(--accent); }
+

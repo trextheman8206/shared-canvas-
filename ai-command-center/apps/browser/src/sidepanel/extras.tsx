@@ -1,7 +1,7 @@
 import { ArrowRightLeft, Download, Pencil, Plus, UserRound } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { addAccount, listAccounts, myAccountDir, openInAccount, renameAccount, type Account } from '../shared/accounts';
-import { openAi, pasteIntoTab } from '../shared/actions';
+import { ensureSiteAccess, openAi, pasteIntoTab } from '../shared/actions';
 import { htmlToMarkdown } from '../shared/markdown';
 import { readConversation, type Conversation } from '../shared/page';
 import { isWebUrl, type Ai } from '../shared/providers';
@@ -54,6 +54,8 @@ export function ChatTools({ page, ai, ais, toast }: { page: chrome.tabs.Tab; ai:
   const carry = async () => {
     const to = ais.find((a) => a.id === target);
     if (!to) return;
+    // Typing into the other AI needs access to its site: ask now, while you're clicking (once per site).
+    if (!(await ensureSiteAccess(to.homeUrl))) return toast(`Carrying a chat into ${to.name} needs your OK for its site.`);
     const conv = await readChat(page);
     if (!conv?.text) return toast("Couldn't read the chat on this page.");
     let md = chatMarkdown(conv, aiName);

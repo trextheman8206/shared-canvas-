@@ -49,6 +49,11 @@ execFileSync(
 );
 
 fs.cpSync(path.join('dist', 'extension'), path.join(app, 'extension'), { recursive: true });
+// The ad blocker: uBlock Origin Lite (GPL-3.0), from scripts/fetch-ublock.mjs. Kept in a folder with a
+// fixed name so Chromium gives it the same id after every update (its settings stay).
+const ublock = fs.existsSync('.ublock') ? fs.readdirSync('.ublock').filter((d) => fs.existsSync(path.join('.ublock', d, 'manifest.json'))).sort().pop() : null;
+if (ublock) fs.cpSync(path.join('.ublock', ublock), path.join(app, 'ublock'), { recursive: true });
+else console.warn('No ad blocker: run node scripts/fetch-ublock.mjs to add uBlock Origin Lite.');
 for (const f of ['update-chromium.ps1', 'uninstall.ps1']) fs.copyFileSync(path.join('scripts', f), path.join(app, f));
 fs.copyFileSync(path.join('launcher', 'start.html'), path.join(app, 'start.html'));
 

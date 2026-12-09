@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { openAi, openUrl } from '../shared/actions';
 import { addressOrSearch, aiForUrl, allAis } from '../shared/providers';
 import { AddAiForm, AddAiTile } from '../ui/add-ai';
+import { useSiteStates } from '../sidepanel/header';
+import { allowSite, siteFor, switchSiteAccount } from '../shared/site-accounts';
 import { AiBadge, Empty, timeAgo, Toast } from '../ui/common';
 import { useStore, useToast } from '../ui/hooks';
 
@@ -18,6 +20,7 @@ function NewTab() {
   const [q, setQ] = useState('');
   const [adding, setAdding] = useState(false);
   const [toastMsg, toast] = useToast();
+  const siteStates = useSiteStates();
 
   const go = () => {
     const url = addressOrSearch(q, settings.searchUrl);
@@ -41,22 +44,37 @@ function NewTab() {
       </form>
 
       <div className="ai-row">
-        {ais.map((a) => (
-          <button
-            key={a.id}
-            type="button"
-            className="ai-big"
-            data-testid={`newtab-ai-${a.slug}`}
-            title={`${a.homeUrl}\nSwitches to it if it's already open. Ctrl+click: open another one.`}
-            onClick={(e) => {
-              const newTab = e.ctrlKey || e.shiftKey;
-              void chrome.tabs.getCurrent().then((self) => openAi(a, { newTab, ...(self?.id !== undefined && !newTab ? { fromTabId: self.id } : {}) }));
-            }}
-          >
-            <AiBadge ai={a} size={40} />
-            <span className="clamp-1">{a.name}</span>
-          </button>
-        ))}
+        {ais.flatMap((a) => {
+          // More than one account on this AI's site: a tile per account, each opening with its own sign-in.
+          const site = siteFor(a.homeUrl);
+          const state = site ? siteStates[site.key] : undefined;
+          const slots = state && state.slots.length > 1 ? state.slots : [null];
+          return slots.map((slot) => (
+            <button
+              key={`${a.id}/${slot?.id ?? ''}`}
+              type="button"
+              className={`ai-big${slot && slot.id === state?.active ? ' on' : ''}`}
+              data-testid={slot ? 'newtab-ai-account' : `newtab-ai-${a.slug}`}
+              title={`${a.homeUrl}${slot ? `\nSigned in as ${slot.name}` : ''}\nSwitches to it if it's already open. Ctrl+click: open another one.`}
+              onClick={(e) => {
+                const newTab = e.ctrlKey || e.shiftKey;
+                void (async () => {
+                  if (slot && site && state?.active !== slot.id) {
+                    if (!(await allowSite(site))) return toast(`Switching accounts needs your OK for ${a.name}.`);
+                    const err = await switchSiteAccount(site, slot.id);
+                    if (err) return toast(err);
+                  }
+                  const self = await chrome.tabs.getCurrent();
+                  await openAi(a, { newTab, ...(self?.id !== undefined && !newTab ? { fromTabId: self.id } : {}) });
+                })();
+              }}
+            >
+              <AiBadge ai={a} size={40} />
+              <span className="clamp-1">{a.name}</span>
+              {slot ? <small className="muted clamp-1">{slot.name}</small> : null}
+            </button>
+          ));
+        })}
         <AddAiTile big open={adding} onClick={() => setAdding((v) => !v)} />
       </div>
       {adding ? <AddAiForm ais={ais} onClose={() => setAdding(false)} toast={toast} /> : null}
