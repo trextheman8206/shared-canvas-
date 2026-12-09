@@ -92,6 +92,14 @@ static class Launcher
             try { return PanelSide.Restart(); }
             catch (Exception) { return 5; }
         }
+        // Saves a cloud account after you signed in (started by the cloud pool, on its own).
+        if (args.Length >= 4 && args[0] == "--cloud-finish")
+        {
+            foreach (string a in args)
+                if (a.StartsWith("--user-data=")) Environment.SetEnvironmentVariable("ACC_BROWSER_USER_DATA", a.Substring(12));
+            try { return Cloud.Finish(args[1], args[2], args[3]); }
+            catch (Exception) { return 5; }
+        }
         // Chromium starts native messaging helpers with the calling extension's origin first.
         if (args.Length >= 1 && args[0].StartsWith("chrome-extension://", StringComparison.OrdinalIgnoreCase))
         {

@@ -71,9 +71,7 @@ export function CloudPanel({ toast }: { toast: (m: string) => void }) {
             <span className="grow clamp-1">
               {a.label} <small className="muted">{a.path ? '' : a.name}</small>
             </span>
-            <small className="muted">
-              {size(a.used)} of {size(a.total)}
-            </small>
+            <small className="muted">{a.total < 0 ? 'size unknown (used last)' : `${size(a.used)} of ${size(a.total)}`}</small>
             {a.path ? null : (
               <button type="button" className="ghost danger" title="Disconnect this account" onClick={() => void removeCloud(a.name).then((e) => (e ? toast(e) : void refresh()))}>
                 <Trash2 size={13} />

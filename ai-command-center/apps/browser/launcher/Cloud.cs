@@ -71,11 +71,12 @@ static class Cloud
         if (exe == null) { res.Err = "rclone isn't installed."; return res; }
         var psi = new ProcessStartInfo(exe, Base + args)
         {
-            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
             StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
         };
         using (var p = Process.Start(psi))
         {
+            p.StandardInput.Close(); // never wait for typed answers
             var o = p.StandardOutput.ReadToEndAsync();
             var e = p.StandardError.ReadToEndAsync();
             if (!p.WaitForExit(timeoutMs))
@@ -114,6 +115,7 @@ static class Cloud
     class Account
     {
         public string Name, Kind, Label, LocalPath;
+        public bool SizeUnknown;
         public long Total = -1, Used = -1, Free = -1;
         public Dictionary<string, object> ToJson()
         {
@@ -154,8 +156,10 @@ static class Cloud
             try
             {
                 string myDrive = Path.Combine(drive.RootDirectory.FullName, "My Drive");
+                // Google Drive for desktop reports this PC's disk size, not your Google storage, so its
+                // size counts as unknown (it's used last).
                 if (drive.IsReady && Directory.Exists(myDrive))
-                    list.Add(new Account { Name = "google-drive-desktop", Kind = "local", Label = "Google Drive (on this PC, " + drive.Name.TrimEnd('\\') + ")", LocalPath = myDrive });
+                    list.Add(new Account { Name = "google-drive-desktop", Kind = "local", Label = "Google Drive (on this PC, " + drive.Name.TrimEnd('\\') + ")", LocalPath = myDrive, SizeUnknown = true });
             }
             catch (Exception) { }
         }
@@ -166,6 +170,7 @@ static class Cloud
     {
         try
         {
+            if (a.SizeUnknown) return;
             if (a.LocalPath != null)
             {
                 var d = new DriveInfo(Path.GetPathRoot(a.LocalPath));
@@ -275,6 +280,39 @@ static class Cloud
         try { Mount(Pool()); } catch (Exception) { }
     }
 
+    /** After you signed in: saves the new account with the access rclone printed (runs on its own). */
+    public static int Finish(string name, string kind, string log)
+    {
+        if (!Kinds.ContainsKey(kind) || !Regex.IsMatch(name, "^[a-z]+[0-9]+$")) return 2;
+        string text = File.Exists(log) ? File.ReadAllText(log) : "";
+        var m = Regex.Match(text, @"--->\s*(\{.*?\})\s*<---End paste", RegexOptions.Singleline);
+        string result = Path.Combine(StateDir, "finish-" + name + ".log");
+        if (!m.Success)
+        {
+            File.WriteAllText(result, "No sign-in came back (closed tab or timed out).");
+            return 3;
+        }
+        // config_refresh_token false: we already have the sign-in, so rclone mustn't start another one.
+        var r = Run("config create " + name + " " + kind + " token " + Q(m.Groups[1].Value) + " config_refresh_token false --non-interactive", 120000);
+        // Questions rclone still has (OneDrive: which drive) get its suggested answer.
+        for (int round = 0; round < 10 && r.Exit == 0; round++)
+        {
+            Dictionary<string, object> q;
+            try { q = Json.Deserialize<Dictionary<string, object>>(r.Out); }
+            catch (Exception) { break; }
+            string state = q != null && q.ContainsKey("State") ? Convert.ToString(q["State"]) : "";
+            if (string.IsNullOrEmpty(state)) break;
+            var option = q.ContainsKey("Option") ? q["Option"] as Dictionary<string, object> : null;
+            string answer = option != null && option.ContainsKey("Default") ? Convert.ToString(option["Default"]) : "";
+            var examples = option != null && option.ContainsKey("Examples") ? option["Examples"] as System.Collections.ArrayList : null;
+            if (answer.Length == 0 && examples != null && examples.Count > 0) answer = Convert.ToString(((Dictionary<string, object>)examples[0])["Value"]);
+            r = Run("config update " + name + " --continue --state " + Q(state) + " --result " + Q(answer) + " --non-interactive", 120000);
+        }
+        File.WriteAllText(result, "exit " + r.Exit + "\n" + r.Out + "\n" + r.Err);
+        File.Delete(log); // it held the access token
+        return r.Exit == 0 ? 0 : 4;
+    }
+
     /* ── Requests from the panel ───────────────────────────────── */
 
     public static object Handle(string type, Dictionary<string, object> req)
@@ -306,8 +344,12 @@ static class Cloud
             string name = kind + n;
             string log = Path.Combine(StateDir, "add-" + name + ".log");
             if (File.Exists(log)) File.Delete(log);
-            // rclone waits for you to sign in at the address it prints; the panel opens it in a tab.
-            Detach(Shell("config create " + name + " " + kind + " --auth-no-open-browser", log));
+            // rclone waits for you to sign in at the address it prints (the panel opens it in a tab), then
+            // this launcher saves the account with the access rclone got (--cloud-finish).
+            string finish = Q(Path.Combine(Launcher.AppDir, "AI Command Center Browser.exe")) + " --cloud-finish " + name + " " + kind + " " + Q(log);
+            string testData = Environment.GetEnvironmentVariable("ACC_BROWSER_USER_DATA");
+            if (!string.IsNullOrEmpty(testData)) finish += " " + Q("--user-data=" + testData);
+            Detach("cmd.exe /s /c \"" + Q(Rclone()) + " " + Base + "authorize " + kind + " --auth-no-open-browser > " + Q(log) + " 2>&1 & " + finish + "\"");
             for (int i = 0; i < 60; i++)
             {
                 Thread.Sleep(250);
