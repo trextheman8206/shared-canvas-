@@ -17,7 +17,7 @@ static partial class Cloud
     const string CodeFolder = "Code";
     const long MaxFile = 5L * 1024 * 1024;
     static readonly HashSet<string> SkipDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-        ".git", "node_modules", ".chromium", "release", "dist", "out", "bin", "obj", ".venv", "venv", "__pycache__", ".next", ".cache", "coverage", "target", ".gradle", ".idea", ".vs",
+        ".git", "node_modules", ".chromium", ".ublock", "release", "dist", "out", "bin", "obj", ".venv", "venv", "__pycache__", ".next", ".cache", "coverage", "target", ".gradle", ".idea", ".vs",
     };
 
     [DllImport("shell32.dll")]
