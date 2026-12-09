@@ -185,6 +185,10 @@ const ENGINES: Array<[string, string]> = [
   ['Bing', 'https://www.bing.com/search?q=%s'],
   ['DuckDuckGo', 'https://duckduckgo.com/?q=%s'],
   ['Brave Search', 'https://search.brave.com/search?q=%s'],
+  ['Startpage', 'https://www.startpage.com/do/search?q=%s'],
+  ['Ecosia', 'https://www.ecosia.org/search?q=%s'],
+  ['Perplexity', 'https://www.perplexity.ai/search?q=%s'],
+  ['Yahoo', 'https://search.yahoo.com/search?p=%s'],
 ];
 
 function SettingsTab({ toast }: { toast: (m: string) => void }) {
@@ -237,10 +241,18 @@ function SettingsTab({ toast }: { toast: (m: string) => void }) {
       <QuietpostSettings toast={toast} />
 
       <h3>New tab search</h3>
+      <p className="hint">For the search box on the new tab page. The address bar has its own choice in Chromium's settings:</p>
+      <button type="button" onClick={() => void chrome.tabs.create({ url: 'chrome://settings/searchEngines' })}>
+        <SearchIcon size={14} /> Change the address bar's search engine
+      </button>
       <select
         value={settings.searchUrl}
-        onChange={(e) => void update('settings', (s): Settings => ({ ...s, searchUrl: e.target.value }))}
+        onChange={(e) => {
+          const searchUrl = e.target.value; // read it now: the menu snaps back until the setting is saved
+          void update('settings', (s): Settings => ({ ...s, searchUrl }));
+        }}
         aria-label="Search engine for the new tab page"
+        data-testid="search-engine"
       >
         {ENGINES.map(([label, url]) => (
           <option key={url} value={url}>

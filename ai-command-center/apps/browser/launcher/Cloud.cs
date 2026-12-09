@@ -120,7 +120,7 @@ static partial class Cloud
         public Dictionary<string, object> ToJson()
         {
             var d = new Dictionary<string, object> { { "name", Name }, { "kind", Kind }, { "label", Label }, { "total", Total }, { "used", Used }, { "free", Free } };
-            if (LocalPath != null) d["path"] = LocalPath;
+            if (LocalPath != null && Kind == "local") d["path"] = LocalPath; // a folder on this PC (not a cloud with a website)
             return d;
         }
     }
@@ -147,8 +147,13 @@ static partial class Cloud
         if (!string.IsNullOrEmpty(test))
         {
             int n = 1;
-            foreach (var dir in test.Split(';').Where(d => d.Length > 0))
-                list.Add(new Account { Name = "test" + n++, Kind = "local", Label = "Test folder", LocalPath = dir });
+            // "C:\dir" is a plain folder; "onedrive=C:\dir" pretends to be that kind of cloud (kept in a folder).
+            foreach (var entry in test.Split(';').Where(d => d.Length > 0))
+            {
+                var m = Regex.Match(entry, "^([a-z]+)=(.+)$");
+                string kind = m.Success && Kinds.ContainsKey(m.Groups[1].Value) ? m.Groups[1].Value : "local";
+                list.Add(new Account { Name = "test" + n++, Kind = kind, Label = kind == "local" ? "Test folder" : Kinds[kind], LocalPath = m.Success ? m.Groups[2].Value : entry });
+            }
             return list;
         }
         foreach (var drive in DriveInfo.GetDrives())
@@ -322,9 +327,49 @@ static partial class Cloud
             tried.Add(state + "|" + answer);
             r = Run("config update " + name + " --continue --state " + Q(state) + " --result " + Q(answer) + " --non-interactive", 120000);
         }
-        File.WriteAllText(result, "exit " + r.Exit + "\n" + r.Out + "\n" + r.Err);
         File.Delete(log); // it held the access token
+        // Signed in to an account that's already here (e.g. the browser was still signed in)? Don't keep a copy.
+        string same = r.Exit == 0 ? SameAccountAs(name) : null;
+        if (same != null)
+        {
+            Run("config delete " + Q(name), 30000);
+            File.WriteAllText(result, "duplicate " + same);
+            return 6;
+        }
+        File.WriteAllText(result, "exit " + r.Exit + "\n" + r.Out + "\n" + r.Err);
         return r.Exit == 0 ? 0 : 4;
+    }
+
+    /** The settings rclone saved for each account (sign-in tokens left out). */
+    static Dictionary<string, Dictionary<string, string>> ConfSections()
+    {
+        var all = new Dictionary<string, Dictionary<string, string>>();
+        if (!File.Exists(Conf)) return all;
+        Dictionary<string, string> cur = null;
+        foreach (var line in File.ReadAllLines(Conf))
+        {
+            var sec = Regex.Match(line, @"^\[(.+)\]\s*$");
+            if (sec.Success) { all[sec.Groups[1].Value] = cur = new Dictionary<string, string>(); continue; }
+            var kv = Regex.Match(line, @"^\s*([a-z_]+)\s*=\s*(.*)$");
+            if (cur != null && kv.Success && kv.Groups[1].Value != "token") cur[kv.Groups[1].Value] = kv.Groups[2].Value.Trim();
+        }
+        return all;
+    }
+
+    /** Another account of the same kind with the same drive (OneDrive's drive id), or null. */
+    static string SameAccountAs(string name)
+    {
+        var all = ConfSections();
+        Dictionary<string, string> mine;
+        if (!all.TryGetValue(name, out mine)) return null;
+        string type, drive;
+        if (!mine.TryGetValue("type", out type) || !mine.TryGetValue("drive_id", out drive) || drive.Length == 0) return null;
+        foreach (var other in all)
+        {
+            string t2, d2;
+            if (other.Key != name && other.Value.TryGetValue("type", out t2) && t2 == type && other.Value.TryGetValue("drive_id", out d2) && d2 == drive) return other.Key;
+        }
+        return null;
     }
 
     /* ── Requests from the panel ───────────────────────────────── */
@@ -380,6 +425,19 @@ static partial class Cloud
                 }
             }
             return Accounts.Fail("rclone didn't start the sign-in. Is another sign-in still open? Close that tab and try again.");
+        }
+        if (type == "cloud-add-result")
+        {
+            string name = Accounts.Str(req, "name") ?? "";
+            if (!Regex.IsMatch(name, "^[a-z]+[0-9]+$")) return Accounts.Fail("No such sign-in.");
+            string finished = Path.Combine(StateDir, "finish-" + name + ".log");
+            var r = Accounts.Ok();
+            if (!File.Exists(finished)) { r["state"] = "waiting"; return r; }
+            string text = File.ReadAllText(finished);
+            if (text.StartsWith("duplicate ")) { r["state"] = "duplicate"; r["same"] = text.Substring(10).Trim(); }
+            else if (text.StartsWith("exit 0") && Remotes().Any(a => a.Name == name)) r["state"] = "done";
+            else { r["state"] = "failed"; r["message"] = text.StartsWith("No sign-in") ? "No sign-in came back (the tab was closed or it timed out)." : "rclone couldn't save it."; }
+            return r;
         }
         if (type == "cloud-remove")
         {

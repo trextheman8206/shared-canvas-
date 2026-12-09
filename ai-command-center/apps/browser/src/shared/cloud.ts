@@ -73,28 +73,46 @@ async function closeSigninTabs(): Promise<void> {
   }
 }
 
-/** Adds a cloud account: opens its sign-in page in a tab, then waits (a few minutes) until it shows up. */
+/** Opens a sign-in page in a private window, so the site asks which account (it can't reuse the one this
+ *  browser is signed in to). Falls back to a normal tab if private windows aren't available. */
+export async function openPrivately(url: string): Promise<number | null> {
+  try {
+    const w = await chrome.windows.create({ url, incognito: true, focused: true });
+    return w?.id ?? null;
+  } catch {
+    await chrome.tabs.create({ url });
+    return null;
+  }
+}
+
+/** Adds a cloud account: its sign-in opens in a private window, then this waits (a few minutes) for the result. */
 export async function addCloudAccount(kind: string, label: string, before: number, toast: (m: string) => void, onStatus: (s: CloudStatus) => void): Promise<void> {
   const r = await addCloud(kind);
   if ('error' in r) return toast(r.error);
-  await chrome.tabs.create({ url: r.url });
-  toast(`Sign in to the ${label} account you want to add in the new tab. It shows up here when you're done.`);
-  for (let tries = 0; tries < 60; tries++) {
+  const win = await openPrivately(r.url);
+  toast(`Sign in to the ${label} account you want to add, in the private window. It asks which account, so pick the new one.`);
+  const close = async () => {
+    if (win !== null) await chrome.windows.remove(win).catch(() => null);
+    await closeSigninTabs();
+  };
+  for (let tries = 0; tries < 100; tries++) {
     await new Promise((res) => setTimeout(res, 3000));
+    const x = await call({ type: 'cloud-add-result', name: r.name });
+    const state = x.ok ? String(x['state']) : 'waiting';
+    if (state === 'waiting') continue;
+    await close();
     const s = await cloudStatus();
-    if ('error' in s) continue;
-    onStatus(s);
-    if (s.accounts.length > before) {
-      await closeSigninTabs();
-      toast(`${label} added to your clouds.`);
-      // You asked for downloads to go to the clouds: on with your first account (switch off in Settings).
-      if (before === 0 || (before === 1 && s.accounts.some((a) => a.path))) await update('settings', (x): Settings => ({ ...x, cloudDownloads: true }));
-      return;
-    }
+    if (!('error' in s)) onStatus(s);
+    if (state === 'duplicate') return toast(`That's the same ${label} account you already added, so it wasn't added again. To add another, sign in with a different account.`);
+    const why = x.ok && typeof x['message'] === 'string' ? x['message'] : "the sign-in didn't finish";
+    if (state === 'failed') return toast(`${label} wasn't added: ${why}`);
+    toast(`${label} added to your clouds.`);
+    // You asked for downloads to go to the clouds: on with your first account (switch off in Settings).
+    if (before === 0 || (before === 1 && !('error' in s) && s.accounts.some((a) => a.path))) await update('settings', (x2): Settings => ({ ...x2, cloudDownloads: true }));
+    return;
   }
-  toast(`${label} didn't show up. If the sign-in tab is still open, finish it there, then press the refresh button.`);
+  toast(`${label} didn't finish. If the sign-in window is still open, finish it there, then press the refresh button.`);
 }
-
 /** Starts signing in to a new account; returns the page to sign in on (open it in a tab). */
 export async function addCloud(kind: string): Promise<{ name: string; url: string } | { error: string }> {
   const r = await call({ type: 'cloud-add', kind });

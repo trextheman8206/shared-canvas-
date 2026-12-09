@@ -22,6 +22,7 @@ if (!fs.existsSync(path.join(extDir, 'manifest.json'))) throw new Error('Build t
 if (!fs.existsSync(exe)) throw new Error(`Chromium not found at ${exe} (npm run fetch-chromium -w @acc/browser).`);
 
 const cloudDirs = [fs.mkdtempSync(path.join(os.tmpdir(), 'acc-cloud-a-')), fs.mkdtempSync(path.join(os.tmpdir(), 'acc-cloud-b-'))]; // pretend cloud accounts
+const oneDrives = [fs.mkdtempSync(path.join(os.tmpdir(), 'acc-od-a-')), fs.mkdtempSync(path.join(os.tmpdir(), 'acc-od-b-'))]; // two pretend OneDrive accounts
 /* ── Fixture AI site ─────────────────────────────────────────────── */
 const page = (title) => `<!doctype html><html><head><meta charset="utf-8"><title>${title}</title></head><body>
 <main><h1>${title}</h1><div id="answer"><p>The answer is <strong>forty-two</strong>.</p><pre><code>print("hi")</code></pre></div>
@@ -138,7 +139,7 @@ const ctx = await chromium.launchPersistentContext(userData, {
   headless: true,
   acceptDownloads: true,
   viewport: { width: 1280, height: 860 },
-  env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt'), ACC_TEST_CLOUD_DIRS: cloudDirs.join(';'), ACC_TEST_BROWSERS: `edge|Microsoft Edge|${process.env.ComSpec};firefox-test|Firefox|${process.env.ComSpec}` },
+  env: { ...process.env, QP_FAKE_STATE: qpState, ACC_BROWSER_USER_DATA: userData, ACC_TEST_OPEN_LOG: path.join(hostDir, 'opened.txt'), ACC_TEST_CLOUD_DIRS: [...cloudDirs, ...oneDrives.map((d) => `onedrive=${d}`)].join(';'), ACC_TEST_BROWSERS: `edge|Microsoft Edge|${process.env.ComSpec};firefox-test|Firefox|${process.env.ComSpec}` },
   args: [`--disable-extensions-except=${extDir}`, `--load-extension=${extDir}`, '--no-default-browser-check'],
 });
 const errors = [];
@@ -421,7 +422,9 @@ await step('several accounts on one site, in the same tab: add a second sign-in,
   const pick = panel.locator('[data-testid="site-account"]');
   await until(async () => (await pick.locator('option').allTextContents()).some((o) => o.includes('Add another')), 'account picker for this site');
   await pick.selectOption('__add__');
-  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'signed out', 'this tab is signed out for the new account');
+  await until(async () => (await acct.textContent('#who').catch(() => '')) === 'signed out', 'this tab is signed out for the new account').catch(async (err) => {
+    throw new Error(` | panel says:  | picker: `);
+  });
   assert((await acct.textContent('#pref')) === 'none', 'its local storage was put aside too');
   await acct.goto(`${base}/login/bob`);
   await acct.goto(`${base}/account`);
@@ -507,9 +510,9 @@ await step('datasets: a chat becomes training data (who said what), downloadable
 
 await step('cloud pool: accounts biggest first, a dataset saved to the first with room, found by cloud search', async () => {
   await panel.click('[data-testid="tab-settings"]');
-  await until(async () => (await panel.locator('[data-testid="cloud-account"]').count()) === 2, 'both pretend cloud accounts listed');
+  await until(async () => (await panel.locator('[data-testid="cloud-account"]').count()) === 4, 'all pretend cloud accounts listed');
   await panel.click('[data-testid="tab-home"]');
-  await until(async () => (await panel.locator('[data-testid="cloud-tile"]').count()) === 2, 'a tile per cloud under the AIs', 20_000);
+  await until(async () => (await panel.locator('[data-testid="cloud-tile"]').count()) === 4, 'a tile per cloud under the AIs', 20_000);
   assert((await panel.locator('[data-testid="cloud-tile-add"]').count()) === 1, 'and a + tile to add one');
   await panel.locator('[data-testid="cloud-tiles"]').screenshot({ path: path.join(outDir, '07-cloud-tiles.png') });
   await panel.click('[data-testid="tab-datasets"]');
@@ -524,6 +527,33 @@ await step('cloud pool: accounts biggest first, a dataset saved to the first wit
   assert((await panel.locator('[data-testid="cloud-hit"]').first().textContent()).includes('Datasets/tea-set.jsonl'), 'hit shows its path');
 });
 
+await step('each cloud tile keeps its own sign-in: two OneDrive accounts open as alice and bob, kept separate', async () => {
+  await sw.evaluate(async (url) => {
+    const { settings } = await chrome.storage.local.get('settings');
+    await chrome.storage.local.set({ settings: { ...settings, testCloudSites: { onedrive: url } } });
+  }, `${base}/account`);
+  await panel.click('[data-testid="tab-home"]');
+  const tile = (n) => panel.locator('[data-testid="cloud-tile"]', { hasText: n });
+  await until(async () => (await tile('OneDrive 3').count()) === 1 && (await tile('OneDrive 4').count()) === 1, 'two OneDrive tiles');
+  const shows = (who) => until(async () => {
+    const pages = ctx.pages().filter((pg) => pg.url() === `${base}/account`);
+    for (const pg of pages) if ((await pg.textContent('#who').catch(() => '')) !== who) return null;
+    return pages.length ? pages : null;
+  }, `the OneDrive site signed in as ${who}`, 20_000);
+  await tile('OneDrive 3').click();
+  await panel.locator('[data-testid="signin-chooser"]').waitFor();
+  await panel.locator('[data-testid="signin-pick"]', { hasText: 'Account 1' }).click();
+  await shows('alice');
+  await panel.bringToFront();
+  await tile('OneDrive 4').click();
+  await panel.locator('[data-testid="signin-pick"]', { hasText: 'Account 2' }).click();
+  await shows('bob');
+  await panel.bringToFront();
+  await tile('OneDrive 3').click(); // remembered: no question, switches back by itself
+  await shows('alice');
+  assert((await panel.locator('[data-testid="signin-chooser"]').count()) === 0, 'asked only once');
+  for (const pg of ctx.pages().filter((p) => p.url() === `${base}/account`)) await pg.close();
+});
 await step('downloads move to the cloud pool when that is on', async () => {
   await panel.click('[data-testid="tab-settings"]');
   await panel.click('[data-testid="cloud-downloads"]');
@@ -696,6 +726,13 @@ await step('Code Hub: add a project folder (no node_modules), browse its folders
   await hub.close();
   fs.rmSync(src, { recursive: true, force: true });
 });
+await step('settings: the new tab search engine really switches', async () => {
+  await panel.click('[data-testid="tab-settings"]');
+  await panel.selectOption('[data-testid="search-engine"]', { label: 'DuckDuckGo' });
+  await until(async () => (await store('settings')).searchUrl.startsWith('https://duckduckgo.com/'), 'DuckDuckGo saved');
+  await until(async () => (await panel.inputValue('[data-testid="search-engine"]')).startsWith('https://duckduckgo.com/'), 'menu shows it');
+});
+
 await step('your other browsers: Edge/Firefox tiles open the page you are on there; Get links for the rest', async () => {
   await fixture.goto(`${base}/chat/abc`);
   await fixture.bringToFront();

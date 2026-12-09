@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { update, type Settings } from '../shared/db';
 import { openUrl } from '../shared/actions';
 import { addCloudAccount, cachedCloudStatus, CLOUD_KINDS, CLOUD_SITES, cloudName, cloudSearch, cloudStatus, mountCloud, openCloudDrive, openCloudFile, removeCloud, size, unmountCloud, type CloudAccount, type CloudHit, type CloudStatus } from '../shared/cloud';
+import { addSiteAccount, allowSite, allSites, ensureCurrentSlot, siteFor, siteState, switchSiteAccount, type SiteState } from '../shared/site-accounts';
 import { useStore } from '../ui/hooks';
 
 /** Settings → Cloud pool: your cloud accounts (biggest first), the drive, and where downloads go. */
@@ -158,15 +159,33 @@ export function CloudTiles({ toast }: { toast: (m: string) => void }) {
   const [status, setStatus] = useState<CloudStatus | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [linking, setLinking] = useState<{ cloud: CloudAccount; url: string } | null>(null);
   useEffect(() => {
     void cachedCloudStatus().then((s) => s && setStatus((cur) => cur ?? s));
     void cloudStatus().then((s) => !('error' in s) && setStatus(s));
   }, []);
   if (!status) return <small className="muted">Checking your clouds…</small>;
 
-  const open = (a: CloudAccount) => {
-    if (a.path) void openCloudFile({ account: a.name, label: a.label, path: '', size: 0, modified: '' }).then((e) => e && toast(e));
-    else if (CLOUD_SITES[a.kind]) void openUrl(CLOUD_SITES[a.kind]!, true);
+  /** Opens the cloud's website signed in as that account: each cloud tile keeps its own sign-in. */
+  const open = async (a: CloudAccount) => {
+    if (a.path) return void openCloudFile({ account: a.name, label: a.label, path: '', size: 0, modified: '' }).then((e) => e && toast(e));
+    const url = (await siteOverrides())[a.kind] ?? CLOUD_SITES[a.kind];
+    const site = siteFor(url);
+    if (!url || !site) return;
+    const links = await cloudLinks();
+    const state = await siteState(site);
+    const slot = links[a.name];
+    if (slot && state.slots.some((s) => s.id === slot)) {
+      if (state.active !== slot) {
+        if (!(await allowSite(site))) return toast(`Switching sign-ins needs your OK for ${a.label}'s site.`);
+        const err = await switchSiteAccount(site, slot);
+        if (err) return toast(err);
+      }
+      return void openUrl(url);
+    }
+    const sameKind = status.accounts.filter((x) => x.kind === a.kind && !x.path);
+    if (sameKind.length <= 1 && !state.slots.length) return void openUrl(url); // only one: the sign-in you have
+    setLinking({ cloud: a, url });
   };
   const total = status.accounts.reduce((n, a) => n + Math.max(0, a.total), 0);
   const free = status.accounts.reduce((n, a) => n + Math.max(0, a.free), 0);
@@ -195,7 +214,7 @@ export function CloudTiles({ toast }: { toast: (m: string) => void }) {
           <span className="clamp-1">Add a cloud</span>
         </button>
       </div>
-      {adding ? (
+      {linking ? <SignInChooser cloud={linking.cloud} url={linking.url} toast={toast} done={() => setLinking(null)} /> : null}      {adding ? (
         <div className="row wrap card">
           {CLOUD_KINDS.map(([kind, label]) => (
             <button
@@ -220,6 +239,75 @@ export function CloudTiles({ toast }: { toast: (m: string) => void }) {
           Together: {size(free)} free of {size(total)}. Things the app saves go to the biggest one with room.
         </small>
       ) : null}
+    </div>
+  );
+}
+const LINKS_KEY = 'cloudSiteLinks';
+/** Tests point a cloud kind at their own pretend website (hidden setting). */
+async function siteOverrides(): Promise<Record<string, string>> {
+  const { settings } = (await chrome.storage.local.get('settings')) as { settings?: { testCloudSites?: Record<string, string> } };
+  return settings?.testCloudSites ?? {};
+}
+async function cloudLinks(): Promise<Record<string, string>> {
+  return ((await chrome.storage.local.get(LINKS_KEY))[LINKS_KEY] as Record<string, string> | undefined) ?? {};
+}
+async function linkCloud(cloud: string, slot: string): Promise<void> {
+  await chrome.storage.local.set({ [LINKS_KEY]: { ...(await cloudLinks()), [cloud]: slot } });
+}
+
+/** "Which Microsoft sign-in is OneDrive 2?": asked once per cloud account, then remembered. */
+function SignInChooser({ cloud, url, toast, done }: { cloud: CloudAccount; url: string; toast: (m: string) => void; done: () => void }) {
+  const site = siteFor(url)!;
+  const [state, setState] = useState<SiteState | null>(null);
+  useEffect(() => void allSites().then((all) => setState(all[site.key] ?? { active: null, slots: [] })), [site.key]);
+  if (!state) return null;
+  const name = cloudName(cloud);
+
+  const useSlot = async (slot: string | null) => {
+    if (!(await allowSite(site))) return toast(`Switching sign-ins needs your OK for ${cloud.label}'s site.`);
+    const id = slot ?? (await ensureCurrentSlot(site));
+    if (slot && state.active !== slot) {
+      const err = await switchSiteAccount(site, slot);
+      if (err) return toast(err);
+    }
+    await linkCloud(cloud.name, id);
+    done();
+    void openUrl(url);
+  };
+  const fresh = async () => {
+    if (!(await allowSite(site))) return toast(`Switching sign-ins needs your OK for ${cloud.label}'s site.`);
+    const r = await addSiteAccount(site, name);
+    if (r.error) return toast(r.error);
+    await linkCloud(cloud.name, r.id);
+    done();
+    toast(`Signed ${site.label} out here so you can sign in as ${name}'s account. From now on its tile opens with that sign-in.`);
+    void openUrl(url);
+  };
+
+  return (
+    <div className="card stack" data-testid="signin-chooser">
+      <strong>Which {site.label} sign-in is {name}?</strong>
+      <small className="muted">Each cloud tile then opens with its own account, kept separate.</small>
+      <div className="row wrap">
+        {state.slots.length ? (
+          state.slots.map((s) => (
+            <button key={s.id} type="button" onClick={() => void useSlot(s.id)} data-testid="signin-pick">
+              {s.name}
+              {s.id === state.active ? ' (signed in now)' : ''}
+            </button>
+          ))
+        ) : (
+          <button type="button" onClick={() => void useSlot(null)} data-testid="signin-current">
+            The one signed in now
+          </button>
+        )}
+        <button type="button" className="primary" onClick={() => void fresh()} data-testid="signin-new">
+          + A new sign-in for {name}
+        </button>
+        <button type="button" className="ghost" onClick={done}>
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

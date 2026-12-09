@@ -132,7 +132,10 @@ export function QuietpostSignin({ page, onAiSite, toast }: { page: chrome.tabs.T
             <select
               aria-label="Which Quiet Post address to use"
               value={email}
-              onChange={(e) => void update('settings', (s): Settings => ({ ...s, quietpostEmail: e.target.value }))}
+              onChange={(e) => {
+                const quietpostEmail = e.target.value; // read it now, before the radio snaps back
+                void update('settings', (s): Settings => ({ ...s, quietpostEmail }));
+              }}
               data-testid="qp-address-pick"
             >
               {addressChoices(status, settings.quietpostEmail).map((a) => (

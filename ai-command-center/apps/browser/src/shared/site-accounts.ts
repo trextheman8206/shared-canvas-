@@ -189,20 +189,20 @@ export async function siteState(site: Site): Promise<SiteState> {
 }
 
 /** Keeps the account you're signed in to, signs this site out here, and starts a new one. */
-export async function addSiteAccount(site: Site): Promise<{ error: string | null; name: string }> {
+export async function addSiteAccount(site: Site, name?: string): Promise<{ error: string | null; name: string; id: string }> {
   const state = await siteState(site);
   if (!state.slots.length) state.slots.push({ id: (state.active = newId()), name: 'Account 1' });
   const error = await saveActive(site, state);
-  if (error) return { error, name: '' };
+  if (error) return { error, name: '', id: '' };
   let n = state.slots.length + 1;
   while (state.slots.some((s) => s.name === `Account ${n}`)) n++;
-  const slot = { id: newId(), name: `Account ${n}` };
+  const slot = { id: newId(), name: name?.trim() || `Account ${n}` };
   state.slots.push(slot);
   state.active = slot.id;
   await applySnapshot(site, null);
   await saveState(site.key, state);
   await reloadSite(site);
-  return { error: null, name: slot.name };
+  return { error: null, name: slot.name, id: slot.id };
 }
 
 export async function switchSiteAccount(site: Site, id: string): Promise<string | null> {
@@ -247,4 +247,15 @@ export async function removeSiteAccount(site: Site, id: string): Promise<string 
   }
   await saveState(site.key, state);
   return null;
+}
+
+/** The sign-in this site uses right now, as an account (made "Account 1" if there were none yet). */
+export async function ensureCurrentSlot(site: Site): Promise<string> {
+  const state = await siteState(site);
+  if (state.active) return state.active;
+  const id = newId();
+  state.slots.push({ id, name: 'Account 1' });
+  state.active = id;
+  await saveState(site.key, state);
+  return id;
 }
