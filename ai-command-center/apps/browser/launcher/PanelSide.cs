@@ -88,6 +88,29 @@ static class PanelSide
         return name.ToString() == "Chrome_WidgetWin_1" && GetWindowTextLength(h) > 0;
     }
 
+    /** The --user-data-dir of a command line, in any of its quoting styles:
+     *  "--user-data-dir=C:\a b\c"  or  --user-data-dir="C:\a b\c"  or  --user-data-dir=C:\abc */
+    public static string UserDataOf(string cmd)
+    {
+        if (cmd == null) return null;
+        const string flag = "--user-data-dir=";
+        int i = cmd.IndexOf(flag, StringComparison.OrdinalIgnoreCase);
+        if (i < 0) return null;
+        int s = i + flag.Length;
+        if (i > 0 && cmd[i - 1] == '"')
+        {
+            int e = cmd.IndexOf('"', s);
+            return e < 0 ? cmd.Substring(s) : cmd.Substring(s, e - s);
+        }
+        if (s < cmd.Length && cmd[s] == '"')
+        {
+            int e = cmd.IndexOf('"', s + 1);
+            return e < 0 ? cmd.Substring(s + 1) : cmd.Substring(s + 1, e - s - 1);
+        }
+        int space = cmd.IndexOf(' ', s);
+        return space < 0 ? cmd.Substring(s) : cmd.Substring(s, space - s);
+    }
+
     /** This app's browser processes: only the ones using this app's user-data folder. */
     static HashSet<uint> Browsers()
     {
@@ -96,10 +119,8 @@ static class PanelSide
         using (var q = new System.Management.ManagementObjectSearcher("SELECT ProcessId, CommandLine FROM Win32_Process WHERE Name='chrome.exe'"))
             foreach (System.Management.ManagementObject o in q.Get())
             {
-                string cmd = o["CommandLine"] as string;
-                if (cmd == null) continue;
-                var m = Regex.Match(cmd, "--user-data-dir=(\"[^\"]+\"|\\S+)", RegexOptions.IgnoreCase);
-                if (m.Success && string.Equals(m.Groups[1].Value.Trim('"').TrimEnd('\\'), data, StringComparison.OrdinalIgnoreCase))
+                string dir = UserDataOf(o["CommandLine"] as string);
+                if (dir != null && string.Equals(dir.TrimEnd('\\'), data, StringComparison.OrdinalIgnoreCase))
                     pids.Add(Convert.ToUInt32(o["ProcessId"]));
             }
         return pids;
