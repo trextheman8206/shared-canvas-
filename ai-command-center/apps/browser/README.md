@@ -19,11 +19,18 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
     (Canva, Gamma, Notion AI…). For anything else, paste its address: a page on this PC is
     added as is; a website is read once (Chromium asks your OK for that site) and added if it
     looks like an AI tool.
-- **Accounts:** Main, Account 2, Account 3… for every site. Each account is its own browser
-  profile with its own sign-ins, in its own window.
-  - The picker at the top of the panel shows which account this window is; pick another to open
-    this page in it, or *+ New account…*. The Accounts section on the AIs tab renames them.
-    *Open page here* opens the page you're on in another account.
+- **Several accounts on one site, in the same tab:** the picker at the top of the panel (always
+  visible) says which of your accounts the site in this tab uses. *+ Add another … account* saves
+  your current sign-in and signs the site out here, so you can sign in with the other one; after that,
+  switching is one click and reloads that site's tabs.
+  - Switching saves the site's cookies and its open pages' local storage for the account you leave
+    and puts back the other account's. The launcher (`launcher/Sessions.cs`) keeps them encrypted
+    with Windows' per-user protection (DPAPI) in `<User Data>\acc-sessions`, never in the
+    extension's storage. Chromium asks once per site before the panel may touch its cookies.
+  - Google sites share one sign-in (Gemini, NotebookLM…), as do ChatGPT/OpenAI and Microsoft
+    (Copilot, live.com).
+- **Separate browser profiles** (Settings): Main, Account 2… as whole separate browsers, each in
+  its own window.
   - Notes and clips are kept per account.
   - The launcher (`launcher/Accounts.cs`) does this as the extension's native messaging helper
     `com.aicommandcenter.browser`, and registers itself each time the browser starts.
@@ -42,6 +49,34 @@ Because it's a real Chromium and not a browser built into an app, sites treat it
   - **Settings:** export or import JSON (exports from the desktop app import too), which Quiet
     Post address sign-ins use, the panel's side (left or right), the new-tab search engine, and
     keyboard shortcuts.
+- **Datasets:** *Add to dataset* (under a chat) reads the chat as turns (you / the AI) on
+  ChatGPT, Gemini, Claude, Copilot, HuggingChat and Perplexity, and keeps them as Markdown. The
+  Datasets tab downloads each dataset as JSONL in the usual chat format for fine-tuning
+  (`{"messages":[{"role":"user",…},{"role":"assistant",…}]}`) or saves it to the cloud pool.
+- **Cloud pool** (Settings → Cloud pool, `launcher/Cloud.cs`, needs [rclone](https://rclone.org)):
+  OneDrive, Dropbox, Google Drive, pCloud and Box accounts, plus Google Drive for desktop's drive,
+  used as one space.
+  - Accounts are ordered biggest first. Files the app saves (datasets, and finished downloads when
+    *Move finished downloads* is on) go to the first account with room, under
+    `AI Command Center/`, so the biggest fills first, then the next.
+  - Adding an account runs `rclone authorize` and opens its sign-in page in a tab. You sign in
+    there; the launcher then saves the account in `<User Data>\acc-rclone.conf`.
+  - With [WinFsp](https://winfsp.dev), *Turn on* shows all accounts together as one drive (an rclone
+    union mount, "AI Cloud Pool"). It comes back when the browser starts.
+  - The Search tab's *Search my clouds* looks for file names in every account.
+- **AI control** (Settings → AI control, off unless you switch it on, `launcher/Bridge.cs`): AI
+  tools on this PC can use the browser. Gemini CLI and the Claude desktop app are both free.
+  - They run `AI Command Center Browser.exe --mcp`, an MCP server with the tools `list_tabs`,
+    `open_url`, `read_page`, `click`, `type`, `scroll`, `go_back`, `switch_tab`, `close_tab` and
+    `screenshot`.
+  - It reaches the browser through a named pipe that only your Windows account can open. The pipe
+    exists only while the switch is on, and the extension does the work with its own APIs; no
+    debugging port is opened.
+  - Browser and extension pages, password fields and card fields are refused. The toolbar button
+    shows "AI" while it's on, and Settings lists what was done.
+  - To connect a tool, add it to its MCP settings (`claude_desktop_config.json` or
+    `~/.gemini/settings.json`):
+    `"ai-command-center-browser": { "command": "<install folder>\\AI Command Center Browser.exe", "args": ["--mcp"] }`.
 - **Panel left or right:** the ⇆ button at the top of the panel (or Settings → Panel side).
   Chromium only changes the side while it's closed, so the launcher (`launcher/PanelSide.cs`)
   remembers the choice in `<User Data>\acc-ui.json`, exits the browser with Chromium's own Exit
